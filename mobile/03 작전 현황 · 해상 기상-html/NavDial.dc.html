@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>원형 메뉴</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&amp;family=Share+Tech+Mono&amp;family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<nav aria-label="주 메뉴 · 위아래로 끌어 회전" style="position: relative; width: 66px; height: 390px; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; font-family: 'Barlow Condensed', 'IBM Plex Sans KR', sans-serif; color: #E4E6D8" onPointerDown="{{down}}" onPointerMove="{{move}}" onPointerUp="{{up}}" onPointerCancel="{{up}}" onWheel="{{wheel}}">
+<div aria-hidden="true" style="position: absolute; left: -660px; top: -165px; width: 720px; height: 720px; box-sizing: border-box; border-radius: 360px; background: rgba(16,20,13,0.62); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.24); box-shadow: inset -1px 0 0 rgba(255,255,235,0.08), 6px 0 24px rgba(0,0,0,0.4)"></div>
+<sc-for list="{{ticks}}" as="t" hint-placeholder-count="12">
+<div aria-hidden="true" style="position: absolute; left: {{t.x}}px; top: {{t.y}}px; width: {{t.w}}px; height: 1px; background: {{t.c}}; transform: rotate({{t.a}}deg); transform-origin: 0 0; transition: {{t.tr}}"></div>
+</sc-for>
+<div aria-hidden="true" style="position: absolute; left: 59px; top: 189px; width: 0; height: 0; border-top: 6px solid transparent; border-bottom: 6px solid transparent; border-right: 7px solid #D8C28A"></div>
+<sc-for list="{{items}}" as="item" hint-placeholder-count="7">
+<a href="{{item.href}}" draggable="false" aria-label="{{item.label}}" onClick="{{item.click}}" style="position: absolute; left: {{item.x}}px; top: {{item.y}}px; width: 48px; height: 48px; box-sizing: border-box; border-radius: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; text-decoration: none; font-size: 11px; font-weight: 600; color: {{item.color}}; background: {{item.bg}}; box-shadow: {{item.ring}}; opacity: {{item.op}}; pointer-events: {{item.pe}}; transition: {{item.tr}}">
+<sc-if value="{{item.isMap}}" hint-placeholder-val="{{ false }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"></path><path d="M9 3v15M15 6v15"></path></svg></sc-if>
+<sc-if value="{{item.isBrief}}" hint-placeholder-val="{{ false }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="1"></rect><path d="M9 3h6v3H9zM8 11h8M8 15h6"></path></svg></sc-if>
+<sc-if value="{{item.isFlag}}" hint-placeholder-val="{{ false }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 21V4h12l-2 4 2 4H5"></path></svg></sc-if>
+<sc-if value="{{item.isBars}}" hint-placeholder-val="{{ false }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 20v-8M12 20V5M19 20v-11M3 20h18"></path></svg></sc-if>
+<sc-if value="{{item.isRadio}}" hint-placeholder-val="{{ false }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="6" y="8" width="12" height="13" rx="2"></rect><path d="M9 8l7-5M9 13h6M9 17h6"></path></svg></sc-if>
+<sc-if value="{{item.isUxv}}" hint-placeholder-val="{{ false }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="5" cy="5" r="2.5"></circle><circle cx="19" cy="5" r="2.5"></circle><circle cx="5" cy="19" r="2.5"></circle><circle cx="19" cy="19" r="2.5"></circle><rect x="9" y="9" width="6" height="6" rx="1"></rect></svg></sc-if>
+<sc-if value="{{item.isShip}}" hint-placeholder-val="{{ false }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 14h18l-3 6H6z"></path><path d="M6 14V9h12v5M10 9V5h4v4"></path></svg></sc-if>
+<span>{{item.label}}</span>
+</a>
+</sc-for>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"active":{"editor":"enum","options":["Main","Briefing","OpsTask","Status","Radio","Unmanned","Ship"],"default":"Main"},"$preview":{"width":66,"height":390}}'>
+const DIAL_STEP = 10;
+const DIAL_CX = -300;
+const DIAL_CY = 195;
+const DIAL_R = 324;
+const DIAL_DEFS = [
+  ['Main', '상황도', 'map'],
+  ['Briefing', '브리핑', 'brief'],
+  ['OpsTask', '임무', 'flag'],
+  ['Status', '현황', 'bars'],
+  ['Radio', '무전', 'radio'],
+  ['Unmanned', '무인체', 'uxv'],
+  ['Ship', '함내', 'ship']
+];
+class Component extends DCLogic {
+  activeKey() { return this.props.active ?? 'Main'; }
+  maxOffset() { return (DIAL_DEFS.length - 1) * DIAL_STEP; }
+  offset() {
+    const s = this.state || {};
+    if (s.offset != null) return s.offset;
+    const i = DIAL_DEFS.findIndex((d) => d[0] === this.activeKey());
+    return Math.max(0, i) * DIAL_STEP;
+  }
+  clamp(o, pad) { return Math.min(this.maxOffset() + pad, Math.max(-pad, o)); }
+  snap(o) { return Math.round(this.clamp(o, 0) / DIAL_STEP) * DIAL_STEP; }
+  renderVals() {
+    const s = this.state || {};
+    const offset = this.offset();
+    const cur = Math.round(this.clamp(offset, 0) / DIAL_STEP);
+    const here = this.activeKey();
+    const tr = s.dragging ? 'none' : 'left 260ms cubic-bezier(.2,.8,.2,1), top 260ms cubic-bezier(.2,.8,.2,1), opacity 260ms, transform 260ms cubic-bezier(.2,.8,.2,1)';
+    const items = DIAL_DEFS.map((d, i) => {
+      const a = i * DIAL_STEP - offset;
+      const rad = a * Math.PI / 180;
+      const x = DIAL_CX + DIAL_R * Math.cos(rad) - 24;
+      const y = DIAL_CY + DIAL_R * Math.sin(rad) - 24;
+      const op = Math.max(0, 1 - Math.abs(a) / 36);
+      const isCur = i === cur;
+      return {
+        href: d[0] + '.dc.html',
+        label: d[1],
+        x: x.toFixed(1),
+        y: y.toFixed(1),
+        op: op.toFixed(2),
+        pe: op < 0.25 ? 'none' : 'auto',
+        tr: tr,
+        color: isCur ? '#F0E2B4' : '#B4B89F',
+        bg: isCur ? 'rgba(216,194,138,0.22)' : 'transparent',
+        ring: isCur ? 'inset 0 0 0 1px rgba(216,194,138,0.75)' : (d[0] === here ? 'inset 0 0 0 1px rgba(216,194,138,0.3)' : 'none'),
+        isMap: d[2] === 'map', isBrief: d[2] === 'brief', isFlag: d[2] === 'flag', isBars: d[2] === 'bars',
+        isRadio: d[2] === 'radio', isUxv: d[2] === 'uxv', isShip: d[2] === 'ship',
+        click: (e) => {
+          if (this.wasDrag) { e.preventDefault(); this.wasDrag = false; return; }
+          if (i !== cur) { e.preventDefault(); this.setState({ offset: i * DIAL_STEP, dragging: false }); }
+        }
+      };
+    });
+    const ticks = [];
+    for (let k = -14; k <= DIAL_DEFS.length * 2 + 12; k++) {
+      const a = k * 5 - offset;
+      if (Math.abs(a) > 34) continue;
+      const rad = a * Math.PI / 180;
+      const major = k % 2 === 0 && k >= 0 && k <= (DIAL_DEFS.length - 1) * 2;
+      ticks.push({
+        x: (DIAL_CX + 350 * Math.cos(rad)).toFixed(1),
+        y: (DIAL_CY + 350 * Math.sin(rad)).toFixed(1),
+        a: a.toFixed(2),
+        w: major ? 8 : 4,
+        c: major ? 'rgba(216,194,138,0.65)' : 'rgba(200,205,160,0.3)',
+        tr: tr
+      });
+    }
+    return {
+      items: items,
+      ticks: ticks,
+      down: (e) => {
+        this.drag = { y: e.clientY, o: this.offset(), moved: false };
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+        this.setState({ dragging: true });
+      },
+      move: (e) => {
+        if (!this.drag) return;
+        const dy = e.clientY - this.drag.y;
+        if (Math.abs(dy) > 4) this.drag.moved = true;
+        this.setState({ offset: this.clamp(this.drag.o - dy * 0.174, 6) });
+      },
+      up: () => {
+        if (!this.drag) return;
+        this.wasDrag = this.drag.moved;
+        this.drag = null;
+        this.setState({ offset: this.snap(this.offset()), dragging: false });
+      },
+      wheel: (e) => {
+        const dir = e.deltaY > 0 ? 1 : -1;
+        this.setState({ offset: this.snap(this.offset() + dir * DIAL_STEP), dragging: false });
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>

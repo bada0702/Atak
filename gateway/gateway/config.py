@@ -1,0 +1,41 @@
+"""환경변수 설정. 기본값은 같은 PC에서 ATHENA(5001)와 함께 돌리는 경우다."""
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# 단말이 고르는 통신 프로파일 → 표적 변경분을 묶어 보내는 간격(초).
+# 위성망은 지연이 크고 요금이 비싸므로 더 길게 묶는다.
+DEFAULT_PROFILES = {'lte': 1.0, 'sat': 5.0}
+
+
+@dataclass(frozen=True)
+class Settings:
+    athena_url: str = 'https://127.0.0.1:5001'
+    athena_verify_tls: bool = False
+    data_dir: Path = ROOT / 'data'
+    token_ttl_s: int = 12 * 3600
+    app_dist: Path = ROOT.parent / 'app' / 'dist'
+    profiles: dict = field(default_factory=lambda: dict(DEFAULT_PROFILES))
+
+    @property
+    def tile_cache_dir(self) -> Path:
+        return self.data_dir / 'tiles'
+
+    @property
+    def athena_ws_url(self) -> str:
+        if self.athena_url.startswith('https://'):
+            return 'wss://' + self.athena_url[len('https://'):] + '/ws'
+        return 'ws://' + self.athena_url.removeprefix('http://') + '/ws'
+
+
+def load() -> Settings:
+    return Settings(
+        athena_url=os.environ.get('ATHENA_URL', 'https://127.0.0.1:5001').rstrip('/'),
+        # ATHENA 인증서는 자체 서명이라 기본은 검증하지 않는다. 정식 인증서를 쓰면 1 로 켠다.
+        athena_verify_tls=os.environ.get('ATHENA_VERIFY_TLS', '0') == '1',
+        data_dir=Path(os.environ.get('MOBILE_DATA_DIR', ROOT / 'data')),
+        token_ttl_s=int(float(os.environ.get('MOBILE_TOKEN_TTL_HOURS', '12')) * 3600),
+        app_dist=Path(os.environ.get('MOBILE_APP_DIST', ROOT.parent / 'app' / 'dist')),
+    )

@@ -1,0 +1,15 @@
+{
+  "name": "ATHENA Mobile",
+  "short_name": "ATHENA",
+  "description": "ATHENA 소부대 전술 단말",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#04070b",
+  "theme_color": "#04070b",
+  "lang": "ko",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

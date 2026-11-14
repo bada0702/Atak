@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>무전기</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&amp;family=Share+Tech+Mono&amp;family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#D8C28A}a:hover{color:#F0E2B4}
+</style>
+</helmet>
+<div style="position: relative; width: 844px; height: 390px; overflow: hidden; background: #0A0D08; font-family: 'Barlow Condensed', 'IBM Plex Sans KR', sans-serif; color: #E4E6D8">
+
+<svg aria-hidden="true" width="844" height="390" viewBox="0 0 844 390" style="position: absolute; left: 0; top: 0"><rect width="844" height="390" fill="#0C130F"></rect><path d="M60 0V390M120 0V390M180 0V390M240 0V390M300 0V390M360 0V390M420 0V390M480 0V390M540 0V390M600 0V390M660 0V390M720 0V390M780 0V390M0 60H844M0 120H844M0 180H844M0 240H844M0 300H844M0 360H844" stroke="#18221A"></path><path d="M0,236 C150,216 300,256 450,231 C600,206 720,236 844,221" fill="none" stroke="#22322A" stroke-dasharray="2 5"></path><path d="M560,0 C590,30 650,40 700,20 C740,5 790,15 844,0 Z" fill="#1D2216" stroke="#3A4029"></path><ellipse cx="760" cy="320" rx="70" ry="28" fill="#1D2216" stroke="#3A4029"></ellipse><path d="M0,28 C70,18 150,40 185,75 C205,100 195,130 168,142 C130,160 60,140 0,158 Z" fill="#1D2216" stroke="#3A4029"></path><circle cx="400" cy="214" r="70" fill="none" stroke="#2A3826" stroke-dasharray="3 4"></circle><circle cx="400" cy="214" r="130" fill="none" stroke="#2A3826" stroke-dasharray="3 4"></circle></svg>
+
+<div style="position: absolute; left: 0; top: 0; width: 66px; height: 390px">
+<dc-import name="NavDial" active="Radio" hint-size="66px,390px"></dc-import>
+</div>
+
+<header style="position: absolute; left: 66px; top: 6px; width: 772px; height: 36px; box-sizing: border-box; padding: 0 12px; display: flex; align-items: center; gap: 14px; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<span style="font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: #D8C28A">COMMS</span>
+<span style="flex: 1; font-size: 16px; font-weight: 600">무전 <span style="font-size: 13px; font-weight: 500; color: #A9AE94">· 갈매기 1</span></span>
+<span style="display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 3px; background: rgba(134,217,142,0.12); font-size: 13px; font-weight: 600; color: #A6E2AC"><span style="width: 6px; height: 6px; border-radius: 3px; background: #86D98E"></span>GPS <span style="font-family: 'Share Tech Mono', monospace; font-weight: 400">±3m</span></span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 14px"><span style="font-size: 11px; color: #D8C28A">HDG </span>045°</span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 13px">37°24.118′N 125°58.642′E</span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 13px; color: #D6D9C4">14:42:08</span>
+</header>
+
+<section aria-label="채널" style="position: absolute; left: 66px; top: 48px; width: 210px; height: 336px; box-sizing: border-box; padding: 12px; display: flex; flex-direction: column; gap: 6px; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: #D8C28A">CHANNELS</div>
+<button style="box-sizing: border-box; width: 100%; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; text-align: left; font-family: inherit; color: #E4E6D8; background: rgba(235,240,210,0.04); border: 1px solid rgba(200,205,160,0.12); border-radius: 4px">
+<span style="display: flex; justify-content: space-between; width: 100%; font-size: 15px; font-weight: 600"><span>CH1 지휘망</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 11px; font-weight: 400; color: #A9AE94">RX</span></span>
+<span style="font-size: 12px; color: #A9AE94">기함 · 5 · SECURE</span>
+</button>
+<button style="box-sizing: border-box; width: 100%; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; text-align: left; font-family: inherit; color: #E4E6D8; background: rgba(216,194,138,0.14); border: 1px solid rgba(216,194,138,0.7); border-radius: 4px; box-shadow: inset 3px 0 0 #D8C28A">
+<span style="display: flex; justify-content: space-between; width: 100%; font-size: 15px; font-weight: 600"><span>CH2 작전망</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 11px; font-weight: 400; color: #EBDDAE">TX/RX</span></span>
+<span style="font-size: 12px; color: #C9C3A6">K-2 · K-3 · 기함 · SECURE</span>
+</button>
+<button style="box-sizing: border-box; width: 100%; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; text-align: left; font-family: inherit; color: #E4E6D8; background: rgba(235,240,210,0.04); border: 1px solid rgba(200,205,160,0.12); border-radius: 4px">
+<span style="display: flex; justify-content: space-between; width: 100%; font-size: 15px; font-weight: 600"><span>CH3 무인체 협조</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 11px; font-weight: 400; color: #A9AE94">RX</span></span>
+<span style="font-size: 12px; color: #A9AE94">GCS · 운용요원 · SECURE</span>
+</button>
+<div style="margin-top: auto; display: flex; flex-direction: column; gap: 5px; font-size: 13px">
+<div style="display: flex; justify-content: space-between; align-items: center"><span style="color: #A9AE94">신호</span><span style="display: flex; align-items: flex-end; gap: 2px; height: 12px"><span style="width: 3px; height: 4px; background: #86D98E"></span><span style="width: 3px; height: 7px; background: #86D98E"></span><span style="width: 3px; height: 10px; background: #86D98E"></span><span style="width: 3px; height: 12px; background: rgba(200,205,160,0.2)"></span></span></div>
+<div style="display: flex; justify-content: space-between"><span style="color: #A9AE94">암호키</span><span style="color: #A6E2AC">유효 · <span style="font-family: 'Share Tech Mono', monospace">1800</span>까지</span></div>
+</div>
+</section>
+
+<section aria-label="송신" style="position: absolute; left: 284px; top: 48px; width: 238px; height: 336px; box-sizing: border-box; padding: 14px 12px; display: flex; flex-direction: column; align-items: center; gap: 12px; background: rgba(16,20,13,0.42); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 1px">
+<span style="font-size: 12px; letter-spacing: 0.16em; color: #D8C28A">ACTIVE NET</span>
+<span style="font-size: 20px; font-weight: 700">CH2 작전망</span>
+<span style="font-size: 13px; color: #A6E2AC">● 해송 송신 중</span>
+</div>
+<button aria-label="누르고 있는 동안 송신" style="width: 150px; height: 150px; border-radius: 75px; border: 2px solid #D8C28A; background: radial-gradient(circle at 50% 40%, rgba(110,128,58,0.75), rgba(40,48,22,0.85)); box-shadow: 0 0 0 6px rgba(216,194,138,0.10), inset 0 1px 0 rgba(255,255,235,0.15); color: #F1F3E4; font-family: inherit; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px">
+<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#EBDDAE" stroke-width="1.8" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+<span style="font-size: 26px; font-weight: 700; letter-spacing: 0.16em">PTT</span>
+<span style="font-size: 12px; color: #D6D9C4">누르고 말하기</span>
+</button>
+<div style="display: flex; gap: 6px; width: 100%">
+<button style="flex: 1; height: 42px; border-radius: 4px; border: 1px solid rgba(200,205,160,0.22); background: rgba(235,240,210,0.04); color: #D6D9C4; font-family: inherit; font-size: 14px">음량</button>
+<button style="flex: 1; height: 42px; border-radius: 4px; border: 1px solid rgba(255,107,91,0.6); background: rgba(160,40,30,0.35); color: #FFB3A8; font-family: inherit; font-size: 14px; font-weight: 700; letter-spacing: 0.06em">긴급 호출</button>
+</div>
+</section>
+
+<section aria-label="교신 기록" style="position: absolute; left: 530px; top: 48px; width: 308px; height: 336px; box-sizing: border-box; padding: 12px; display: flex; flex-direction: column; gap: 6px; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: #D8C28A">COMMS LOG</span><span style="font-size: 12px; color: #8E937A">단말 음성인식 · 오프라인</span></div>
+<div style="box-sizing: border-box; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; background: rgba(74,52,128,0.24); border: 1px dashed rgba(195,166,255,0.6); border-radius: 4px">
+<span style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: #DCCBFF">AI 요약 · 최근 10분</span>
+<span style="font-size: 13px; line-height: 1.45">기함이 K-2에 차단 위치 이동 준비 지시. T-031 언급 2회, 경계선 B 접근 보고.</span>
+</div>
+<div style="box-sizing: border-box; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; background: rgba(235,240,210,0.04); border: 1px solid rgba(200,205,160,0.10); border-radius: 4px">
+<div style="display: flex; justify-content: space-between; font-size: 12px"><span style="color: #D8C28A; font-weight: 600">해송 → 갈매기 1</span><span style="font-family: 'Share Tech Mono', monospace; color: #8E937A">1442</span></div>
+<span style="font-size: 13px; line-height: 1.4">갈매기 1, 해송. 14시 55분까지 WP-1 이동 준비, 이상.</span>
+</div>
+<div style="box-sizing: border-box; padding: 7px 9px; display: flex; flex-direction: column; gap: 3px; background: rgba(235,240,210,0.04); border: 1px solid rgba(200,205,160,0.10); border-radius: 4px">
+<div style="display: flex; justify-content: space-between; font-size: 12px"><span style="color: #D8C28A; font-weight: 600">매 1 GCS → 해송</span><span style="font-family: 'Share Tech Mono', monospace; color: #8E937A">1439</span></div>
+<span style="font-size: 13px; line-height: 1.4">T-031 침로 3-3-0, 경계선 B 방향 접근 중.</span>
+<div style="display: flex; gap: 4px"><a href="Target.dc.html" style="padding: 2px 8px; border-radius: 3px; background: rgba(238,220,91,0.10); border: 1px solid rgba(238,220,91,0.5); font-size: 12px; color: #EEDC5B; text-decoration: none">T-031 지도</a><span style="padding: 2px 8px; border-radius: 3px; background: rgba(235,240,210,0.06); font-family: 'Share Tech Mono', monospace; font-size: 11px; color: #A9AE94">COG 330° 추출</span></div>
+</div>
+<div style="box-sizing: border-box; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; background: rgba(235,240,210,0.04); border: 1px solid rgba(200,205,160,0.10); border-radius: 4px">
+<div style="display: flex; justify-content: space-between; font-size: 12px"><span style="color: #A9AE94; font-weight: 600">갈매기 1 → 해송</span><span style="font-family: 'Share Tech Mono', monospace; color: #8E937A">1430</span></div>
+<span style="font-size: 13px; line-height: 1.4">정시 보고. 집결점 R 대기 중, 특이사항 없음.</span>
+</div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":844,"height":390}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>작전 현황</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&amp;family=Share+Tech+Mono&amp;family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#D8C28A}a:hover{color:#F0E2B4}
+</style>
+</helmet>
+<div style="position: relative; width: 844px; height: 390px; overflow: hidden; background: #0A0D08; font-family: 'Barlow Condensed', 'IBM Plex Sans KR', sans-serif; color: #E4E6D8">
+
+<svg aria-hidden="true" width="844" height="390" viewBox="0 0 844 390" style="position: absolute; left: 0; top: 0"><rect width="844" height="390" fill="#0C130F"></rect><path d="M60 0V390M120 0V390M180 0V390M240 0V390M300 0V390M360 0V390M420 0V390M480 0V390M540 0V390M600 0V390M660 0V390M720 0V390M780 0V390M0 60H844M0 120H844M0 180H844M0 240H844M0 300H844M0 360H844" stroke="#18221A"></path><path d="M0,236 C150,216 300,256 450,231 C600,206 720,236 844,221" fill="none" stroke="#22322A" stroke-dasharray="2 5"></path><path d="M560,0 C590,30 650,40 700,20 C740,5 790,15 844,0 Z" fill="#1D2216" stroke="#3A4029"></path><ellipse cx="760" cy="320" rx="70" ry="28" fill="#1D2216" stroke="#3A4029"></ellipse><path d="M0,28 C70,18 150,40 185,75 C205,100 195,130 168,142 C130,160 60,140 0,158 Z" fill="#1D2216" stroke="#3A4029"></path><circle cx="420" cy="250" r="90" fill="none" stroke="#2A3826" stroke-dasharray="3 4"></circle><circle cx="420" cy="250" r="170" fill="none" stroke="#2A3826" stroke-dasharray="3 4"></circle><line x1="0" y1="180" x2="844" y2="110" stroke="#5A4A22" stroke-dasharray="8 5"></line></svg>
+
+<div style="position: absolute; left: 0; top: 0; width: 66px; height: 390px">
+<dc-import name="NavDial" active="Status" hint-size="66px,390px"></dc-import>
+</div>
+
+<header style="position: absolute; left: 66px; top: 6px; width: 772px; height: 36px; box-sizing: border-box; padding: 0 12px; display: flex; align-items: center; gap: 14px; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<span style="font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: #D8C28A">OPS STATUS</span>
+<span style="flex: 1; font-size: 16px; font-weight: 600">작전 현황 <span style="font-size: 13px; font-weight: 500; color: #A6E2AC">· 1단계 감시 진행</span></span>
+<span style="display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 3px; background: rgba(134,217,142,0.12); font-size: 13px; font-weight: 600; color: #A6E2AC"><span style="width: 6px; height: 6px; border-radius: 3px; background: #86D98E"></span>GPS <span style="font-family: 'Share Tech Mono', monospace; font-weight: 400">±3m</span></span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 14px"><span style="font-size: 11px; color: #D8C28A">HDG </span>045°</span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 13px">37°24.118′N 125°58.642′E</span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 13px; color: #D6D9C4">14:42:08</span>
+</header>
+
+<section aria-label="전력별 임무 시간표와 사건" style="position: absolute; left: 66px; top: 48px; width: 488px; height: 336px; box-sizing: border-box; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: #D8C28A">SYNC MATRIX</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 12px; color: #A9AE94">T+01:12 · 잔여 02:18</span></div>
+<div style="display: flex; padding-left: 64px; justify-content: space-between; width: 424px; font-family: 'Share Tech Mono', monospace; font-size: 11px; color: #8E937A"><span>1330</span><span>1430</span><span>1530</span><span>1630</span><span>1700</span></div>
+<div style="position: relative; display: flex; flex-direction: column; gap: 5px">
+<div style="display: flex; align-items: center; height: 18px"><span style="width: 64px; font-size: 13px">기함</span><div style="position: relative; width: 360px; height: 14px"><div style="position: absolute; left: 0; width: 360px; height: 14px; box-sizing: border-box; padding-left: 6px; border-radius: 2px; background: rgba(127,211,238,0.30); font-size: 11px; display: flex; align-items: center">지휘</div></div></div>
+<div style="display: flex; align-items: center; height: 18px"><span style="width: 64px; font-size: 13px">K-2</span><div style="position: relative; width: 360px; height: 14px"><div style="position: absolute; left: 0; width: 152px; height: 14px; box-sizing: border-box; padding-left: 6px; border-radius: 2px; background: rgba(200,205,160,0.12); font-size: 11px; color: #A9AE94; display: flex; align-items: center">대기</div><div style="position: absolute; left: 154px; width: 154px; height: 14px; box-sizing: border-box; padding-left: 6px; border-radius: 2px; background: rgba(110,128,58,0.75); font-size: 11px; display: flex; align-items: center">차단</div></div></div>
+<div style="display: flex; align-items: center; height: 18px"><span style="width: 64px; font-size: 13px">K-3</span><div style="position: relative; width: 360px; height: 14px"><div style="position: absolute; left: 0; width: 152px; height: 14px; box-sizing: border-box; padding-left: 6px; border-radius: 2px; background: rgba(200,205,160,0.12); font-size: 11px; color: #A9AE94; display: flex; align-items: center">대기</div><div style="position: absolute; left: 154px; width: 154px; height: 14px; box-sizing: border-box; padding-left: 6px; border-radius: 2px; background: rgba(110,128,58,0.75); font-size: 11px; display: flex; align-items: center">차단</div></div></div>
+<div style="display: flex; align-items: center; height: 18px"><span style="width: 64px; font-size: 13px">UAV-1</span><div style="position: relative; width: 360px; height: 14px"><div style="position: absolute; left: 17px; width: 172px; height: 14px; box-sizing: border-box; padding-left: 6px; border-radius: 2px; background: rgba(127,211,238,0.45); font-size: 11px; display: flex; align-items: center">T-031 정찰</div></div></div>
+<div style="display: flex; align-items: center; height: 18px"><span style="width: 64px; font-size: 13px">UAV-2</span><div style="position: relative; width: 360px; height: 14px"><div style="position: absolute; left: 0; width: 118px; height: 14px; box-sizing: border-box; padding-left: 6px; border-radius: 2px; background: rgba(127,211,238,0.45); font-size: 11px; display: flex; align-items: center">순찰</div><div style="position: absolute; left: 120px; width: 24px; height: 14px; border-radius: 2px; background: #C98A2E"></div></div></div>
+<div style="display: flex; align-items: center; height: 18px"><span style="width: 64px; font-size: 13px">USV-1</span><div style="position: relative; width: 360px; height: 14px"><div style="position: absolute; left: 0; width: 360px; height: 14px; box-sizing: border-box; padding-left: 6px; border-radius: 2px; background: rgba(127,211,238,0.45); font-size: 11px; display: flex; align-items: center">동측 감시</div></div></div>
+<div aria-hidden="true" style="position: absolute; left: 188px; top: 0; width: 236px; height: 133px; background: rgba(10,13,8,0.45)"></div>
+<div aria-hidden="true" style="position: absolute; left: 187px; top: -4px; width: 2px; height: 141px; background: #F2B85A; box-shadow: 0 0 6px rgba(242,184,90,0.6)"></div>
+</div>
+<div style="display: flex; gap: 14px; font-size: 12px; color: #A9AE94"><span style="color: #F2B85A">│ NOW 1442</span><span>어두운 영역 = 계획</span><span style="color: #E0A54F">■ 회수</span></div>
+<div style="height: 1px; background: rgba(200,205,160,0.14)"></div>
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: #D8C28A">EVENT LOG</div>
+<div style="display: flex; flex-direction: column; gap: 3px; font-size: 13px">
+<div style="display: flex; gap: 10px"><span style="font-family: 'Share Tech Mono', monospace; font-size: 12px; color: #8E937A">1441</span><span style="color: #F4C67A">UAV-2 배터리 15% · 복귀 개시</span></div>
+<div style="display: flex; gap: 10px"><span style="font-family: 'Share Tech Mono', monospace; font-size: 12px; color: #8E937A">1438</span><span><span style="color: #DCCBFF">AI</span> T-031 침로 변경 탐지 · 경계선 B 방향</span></div>
+<div style="display: flex; gap: 10px"><span style="font-family: 'Share Tech Mono', monospace; font-size: 12px; color: #8E937A">1422</span><span>USV-1 레이더 접촉 2건 등록</span></div>
+</div>
+</section>
+
+<section aria-label="해상 기상" style="position: absolute; left: 562px; top: 48px; width: 276px; height: 336px; box-sizing: border-box; padding: 12px; display: flex; flex-direction: column; gap: 9px; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: #D8C28A">MARINE WX</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 11px; color: #8E937A">기함 센서 · 1440</span></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<div style="padding: 6px 8px; display: flex; flex-direction: column; background: rgba(242,184,90,0.08); border: 1px solid rgba(242,184,90,0.3); border-radius: 4px"><span style="font-size: 12px; color: #A9AE94">파고 · 유의파고</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 22px; color: #F2B85A">1.8<span style="font-size: 13px">m</span></span></div>
+<div style="padding: 6px 8px; display: flex; flex-direction: column; background: rgba(235,240,210,0.04); border: 1px solid rgba(200,205,160,0.10); border-radius: 4px"><span style="font-size: 12px; color: #A9AE94">바람 · 돌풍 22</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 22px">NW16<span style="font-size: 13px">kn</span></span></div>
+<div style="padding: 6px 8px; display: flex; flex-direction: column; background: rgba(235,240,210,0.04); border: 1px solid rgba(200,205,160,0.10); border-radius: 4px"><span style="font-size: 12px; color: #A9AE94">기온 · 수온</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 17px">8℃ · 14℃</span></div>
+<div style="padding: 6px 8px; display: flex; flex-direction: column; background: rgba(235,240,210,0.04); border: 1px solid rgba(200,205,160,0.10); border-radius: 4px"><span style="font-size: 12px; color: #A9AE94">시정 · 조류</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 17px">6NM · SE1.2</span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="font-size: 12px; color: #A9AE94">파고 예보 · 기준선 2.0m</div>
+<div style="position: relative; display: flex; align-items: flex-end; gap: 8px; height: 50px">
+<div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 29px; border-top: 1px dashed rgba(242,184,90,0.6)"></div>
+<div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px"><span style="font-family: 'Share Tech Mono', monospace; font-size: 11px">1.8</span><div style="width: 100%; height: 26px; border-radius: 2px; background: rgba(127,211,238,0.5)"></div></div>
+<div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px"><span style="font-family: 'Share Tech Mono', monospace; font-size: 11px">2.0</span><div style="width: 100%; height: 29px; border-radius: 2px; background: rgba(127,211,238,0.5)"></div></div>
+<div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px"><span style="font-family: 'Share Tech Mono', monospace; font-size: 11px; color: #F2B85A">2.2</span><div style="width: 100%; height: 32px; border-radius: 2px; background: #C98A2E"></div></div>
+<div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px"><span style="font-family: 'Share Tech Mono', monospace; font-size: 11px; color: #F2B85A">2.4</span><div style="width: 100%; height: 36px; border-radius: 2px; background: #C98A2E"></div></div>
+</div>
+<div style="display: flex; gap: 8px; font-family: 'Share Tech Mono', monospace; font-size: 11px; color: #8E937A"><span style="flex: 1; text-align: center">NOW</span><span style="flex: 1; text-align: center">1500</span><span style="flex: 1; text-align: center">1600</span><span style="flex: 1; text-align: center">1700</span></div>
+</div>
+<div style="margin-top: auto; box-sizing: border-box; padding: 7px 8px; font-size: 13px; line-height: 1.45; background: rgba(74,52,128,0.24); border: 1px dashed rgba(195,166,255,0.6); border-radius: 4px"><span style="font-size: 12px; font-weight: 700; color: #DCCBFF">AI</span> 16시 이후 RIB 진수 기준(2.0m) 초과 예상. 차단 단계 앞당김 검토 권고.</div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":844,"height":390}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

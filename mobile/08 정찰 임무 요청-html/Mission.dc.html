@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>정찰 임무 요청</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&amp;family=Share+Tech+Mono&amp;family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#D8C28A}a:hover{color:#F0E2B4}
+</style>
+</helmet>
+<div style="position: relative; width: 844px; height: 390px; overflow: hidden; background: #0A0D08; font-family: 'Barlow Condensed', 'IBM Plex Sans KR', sans-serif; color: #E4E6D8">
+
+<svg role="img" aria-label="정찰 구역 지정 지도: T-031 주변에 사각형 요청 구역 R-1" width="844" height="390" viewBox="0 0 844 390" style="position: absolute; left: 0; top: 0">
+<rect width="844" height="390" fill="#0C130F"></rect>
+<path d="M60 0V390M120 0V390M180 0V390M240 0V390M300 0V390M360 0V390M420 0V390M480 0V390M540 0V390M600 0V390M660 0V390M720 0V390M780 0V390M0 60H844M0 120H844M0 180H844M0 240H844M0 300H844M0 360H844" stroke="#18221A"></path>
+<g transform="translate(70,0)">
+<line x1="-70" y1="156" x2="500" y2="112" stroke="#E0A43A" stroke-width="1.5" stroke-dasharray="8 5"></line>
+<polygon points="110,96 300,84 318,268 96,282" fill="rgba(216,194,138,0.10)" stroke="#D8C28A" stroke-width="2"></polygon>
+<rect x="104" y="90" width="12" height="12" fill="#0C130F" stroke="#D8C28A" stroke-width="2"></rect>
+<rect x="294" y="78" width="12" height="12" fill="#0C130F" stroke="#D8C28A" stroke-width="2"></rect>
+<rect x="312" y="262" width="12" height="12" fill="#0C130F" stroke="#D8C28A" stroke-width="2"></rect>
+<rect x="90" y="276" width="12" height="12" fill="#0C130F" stroke="#D8C28A" stroke-width="2"></rect>
+<text x="120" y="116" fill="#EBDDAE" font-family="Share Tech Mono" font-size="11">R-1 · 1.8 × 1.6NM</text>
+<path d="M205,210 C190,184 172,156 140,106" fill="none" stroke="#C3A6FF" stroke-width="1.5" stroke-dasharray="6 4" opacity="0.8"></path>
+<g transform="translate(205,212)">
+<circle cx="0" cy="-6" r="6" fill="rgba(238,220,91,0.18)" stroke="#EEDC5B" stroke-width="1.6"></circle>
+<circle cx="6" cy="0" r="6" fill="rgba(238,220,91,0.18)" stroke="#EEDC5B" stroke-width="1.6"></circle>
+<circle cx="0" cy="6" r="6" fill="rgba(238,220,91,0.18)" stroke="#EEDC5B" stroke-width="1.6"></circle>
+<circle cx="-6" cy="0" r="6" fill="rgba(238,220,91,0.18)" stroke="#EEDC5B" stroke-width="1.6"></circle>
+<circle cx="0" cy="0" r="7" fill="#26240E"></circle>
+</g>
+<text x="222" y="216" fill="#EEDC5B" font-family="Share Tech Mono" font-size="11">T-031</text>
+<circle cx="250" cy="340" r="10" fill="rgba(127,211,238,0.16)" stroke="#7FD3EE" stroke-width="2"></circle>
+<text x="266" y="344" fill="#7FD3EE" font-family="Share Tech Mono" font-size="11">K-2 OWN</text>
+</g>
+</svg>
+
+<div style="position: absolute; left: 0; top: 0; width: 66px; height: 390px">
+<dc-import name="NavDial" active="OpsTask" hint-size="66px,390px"></dc-import>
+</div>
+
+<header style="position: absolute; left: 66px; top: 6px; width: 426px; height: 36px; box-sizing: border-box; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<span style="display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: 3px; background: rgba(134,217,142,0.12); font-size: 13px; font-weight: 600; color: #A6E2AC"><span style="width: 6px; height: 6px; border-radius: 3px; background: #86D98E"></span>GPS <span style="font-family: 'Share Tech Mono', monospace; font-weight: 400">±3m</span></span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 14px"><span style="font-size: 11px; color: #D8C28A">HDG </span>045°</span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 13px">37°24.118′N 125°58.642′E</span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 13px; color: #D6D9C4">14:42</span>
+</header>
+
+<div style="position: absolute; left: 66px; top: 48px; height: 36px; box-sizing: border-box; padding: 0 12px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: #D6D9C4; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(216,194,138,0.35); border-radius: 6px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D8C28A" stroke-width="1.8" aria-hidden="true"><path d="M4 20l4-16 12 4-4 12z"></path></svg>꼭짓점을 끌어 구역 조정</div>
+
+<div style="position: absolute; left: 66px; top: 340px; display: flex; gap: 6px">
+<button style="height: 44px; box-sizing: border-box; padding: 0 14px; font-family: inherit; font-size: 14px; color: #E4E6D8; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(200,205,160,0.2); border-radius: 6px">다시 그리기</button>
+<button style="height: 44px; box-sizing: border-box; padding: 0 14px; font-family: inherit; font-size: 14px; color: #E4E6D8; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(200,205,160,0.2); border-radius: 6px">표적 중심 자동</button>
+</div>
+
+<aside style="position: absolute; left: 498px; top: 6px; width: 340px; height: 378px; box-sizing: border-box; padding: 12px; display: flex; flex-direction: column; gap: 9px; background: rgba(16,20,13,0.58); backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<div style="display: flex; justify-content: space-between; align-items: baseline">
+<div style="display: flex; align-items: baseline; gap: 8px"><span style="font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: #D8C28A">ISR REQ</span><span style="font-size: 18px; font-weight: 700">정찰 임무 요청</span></div>
+<span style="font-size: 12px; color: #A9AE94">K-2</span>
+</div>
+<div role="radiogroup" aria-label="임무 유형" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 4px; background: rgba(235,240,210,0.05); border: 1px solid rgba(200,205,160,0.12)">
+<button role="radio" aria-checked="true" style="height: 34px; border-radius: 3px; border: 1px solid #A9B46A; background: rgba(110,128,58,0.6); color: #F1F3E4; font-family: inherit; font-size: 14px; font-weight: 600">구역 정찰</button>
+<button role="radio" aria-checked="false" style="height: 34px; border-radius: 3px; border: none; background: transparent; color: #C3C7B0; font-family: inherit; font-size: 14px">표적 추적</button>
+<button role="radio" aria-checked="false" style="height: 34px; border-radius: 3px; border: none; background: transparent; color: #C3C7B0; font-family: inherit; font-size: 14px">통신 중계</button>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<label for="tgt" style="font-size: 12px; color: #A9AE94">관련 표적</label>
+<input id="tgt" value="T-031 · 미식별" style="height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(200,205,160,0.2); background: rgba(235,240,210,0.05); color: #E4E6D8; font-family: inherit; font-size: 14px">
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<label for="pri" style="font-size: 12px; color: #A9AE94">우선순위</label>
+<input id="pri" value="높음 · 15분 내" style="height: 34px; box-sizing: border-box; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(242,184,90,0.45); background: rgba(242,184,90,0.08); color: #F4C67A; font-family: inherit; font-size: 14px">
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 5px">
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: #D8C28A">APPROVAL</div>
+<ol style="margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px">
+<li style="display: flex; flex-direction: column; gap: 4px"><div style="height: 3px; background: #86D98E"></div><span style="font-size: 12px; color: #A6E2AC">작성</span></li>
+<li style="display: flex; flex-direction: column; gap: 4px"><div style="height: 3px; background: #D8C28A; box-shadow: 0 0 6px rgba(216,194,138,0.6)"></div><span style="font-size: 12px; font-weight: 600; color: #EBDDAE">기함 승인</span></li>
+<li style="display: flex; flex-direction: column; gap: 4px"><div style="height: 3px; background: rgba(200,205,160,0.2)"></div><span style="font-size: 12px; color: #8E937A">GCS 할당</span></li>
+<li style="display: flex; flex-direction: column; gap: 4px"><div style="height: 3px; background: rgba(200,205,160,0.2)"></div><span style="font-size: 12px; color: #8E937A">수행·결과</span></li>
+</ol>
+</div>
+<div style="box-sizing: border-box; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; background: rgba(74,52,128,0.24); border: 1px dashed rgba(195,166,255,0.6); border-radius: 4px">
+<div style="display: flex; gap: 6px; align-items: center"><span style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: #DCCBFF">AI 추천</span><span style="font-size: 12px; color: #B9B3CC">배정 후보 · 결정은 기함</span></div>
+<span style="font-size: 13px">UAV-1 계속 투입 권장 · 도달 2분, 잔여 18분</span>
+</div>
+<button style="margin-top: auto; height: 44px; border-radius: 4px; border: 1px solid #A9B46A; background: rgba(110,128,58,0.6); color: #F1F3E4; font-family: inherit; font-size: 16px; font-weight: 600; letter-spacing: 0.04em">기함에 요청 전송</button>
+</aside>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":844,"height":390}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

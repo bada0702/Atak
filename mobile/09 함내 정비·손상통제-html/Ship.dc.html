@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>함내 정비·손상통제</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&amp;family=Share+Tech+Mono&amp;family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#D8C28A}a:hover{color:#F0E2B4}
+</style>
+</helmet>
+<div style="position: relative; width: 844px; height: 390px; overflow: hidden; background: #0A0D08; font-family: 'Barlow Condensed', 'IBM Plex Sans KR', sans-serif; color: #E4E6D8">
+
+<svg aria-hidden="true" width="844" height="390" viewBox="0 0 844 390" style="position: absolute; left: 0; top: 0"><rect width="844" height="390" fill="#0B0F0A"></rect><path d="M30 0V390M60 0V390M90 0V390M120 0V390M150 0V390M180 0V390M210 0V390M240 0V390M270 0V390M300 0V390M330 0V390M360 0V390M390 0V390M420 0V390M450 0V390M480 0V390M510 0V390M540 0V390M570 0V390M600 0V390M630 0V390M660 0V390M690 0V390M720 0V390M750 0V390M780 0V390M810 0V390M0 30H844M0 60H844M0 90H844M0 120H844M0 150H844M0 180H844M0 210H844M0 240H844M0 270H844M0 300H844M0 330H844M0 360H844" stroke="#151B13"></path><path d="M520,70 L760,70 C800,70 830,120 838,160 C830,200 800,250 760,250 L520,250 Z" fill="none" stroke="#2A3122" stroke-width="2"></path></svg>
+
+<div style="position: absolute; left: 0; top: 0; width: 66px; height: 390px">
+<dc-import name="NavDial" active="Ship" hint-size="66px,390px"></dc-import>
+</div>
+
+<header style="position: absolute; left: 66px; top: 6px; width: 436px; height: 36px; box-sizing: border-box; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; background: rgba(16,20,13,0.58); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<span style="display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: 3px; background: rgba(134,217,142,0.12); font-size: 13px; font-weight: 600; color: #A6E2AC"><span style="width: 6px; height: 6px; border-radius: 3px; background: #86D98E"></span>GPS <span style="font-family: 'Share Tech Mono', monospace; font-weight: 400">±3m</span></span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 14px"><span style="font-size: 11px; color: #D8C28A">HDG </span>045°</span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 13px">37°24.118′N 125°58.642′E</span>
+<span style="font-family: 'Share Tech Mono', monospace; font-size: 13px; color: #D6D9C4">14:42</span>
+</header>
+
+<section aria-label="02갑판 격실 도면" style="position: absolute; left: 66px; top: 48px; width: 436px; height: 336px; box-sizing: border-box; padding: 8px 8px 10px; display: flex; flex-direction: column; gap: 6px; background: rgba(16,20,13,0.5); backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<div style="display: flex; justify-content: space-between; align-items: center">
+<div role="tablist" aria-label="갑판 선택" style="display: flex; gap: 3px; padding: 3px; border-radius: 4px; background: rgba(235,240,210,0.05); border: 1px solid rgba(200,205,160,0.12)">
+<button role="tab" aria-selected="false" style="height: 30px; padding: 0 10px; border-radius: 3px; border: none; background: transparent; color: #C3C7B0; font-family: inherit; font-size: 14px">01갑판</button>
+<button role="tab" aria-selected="true" style="height: 30px; padding: 0 10px; border-radius: 3px; border: 1px solid #A9B46A; background: rgba(110,128,58,0.6); color: #F1F3E4; font-family: inherit; font-size: 14px; font-weight: 600">02갑판</button>
+<button role="tab" aria-selected="false" style="height: 30px; padding: 0 10px; border-radius: 3px; border: none; background: transparent; color: #C3C7B0; font-family: inherit; font-size: 14px">03갑판</button>
+</div>
+<span style="font-size: 13px; color: #A9AE94">내 위치 · <span style="font-family: 'Share Tech Mono', monospace; color: #E4E6D8">2-140</span> 태그</span>
+</div>
+<svg role="img" aria-label="02갑판: CIC 서버랙 S-2 온도 경보, 보조기계실 침수, 손상통제 1팀 위치" width="420" height="232" viewBox="0 18 420 232">
+<path d="M10,40 L330,40 C370,40 405,90 412,125 C405,160 370,210 330,210 L10,210 Z" fill="rgba(20,26,17,0.6)" stroke="#6B7356" stroke-width="2"></path>
+<g fill="rgba(235,240,210,0.03)" stroke="#3A4230">
+<rect x="20" y="50" width="70" height="72"></rect><rect x="20" y="128" width="70" height="72"></rect>
+<rect x="96" y="50" width="70" height="72"></rect><rect x="96" y="128" width="70" height="72"></rect>
+<rect x="172" y="50" width="70" height="72"></rect>
+<rect x="248" y="50" width="70" height="72"></rect><rect x="248" y="128" width="70" height="72"></rect>
+<path d="M324,50 L340,50 C365,58 388,95 394,125 L324,125 Z"></path>
+<path d="M324,128 L394,128 C388,160 365,192 340,200 L324,200 Z"></path>
+</g>
+<rect x="172" y="128" width="70" height="72" fill="rgba(242,184,90,0.14)" stroke="#F2B85A" stroke-width="2"></rect>
+<rect x="20" y="128" width="70" height="72" fill="rgba(127,211,238,0.20)" stroke="#7FD3EE" stroke-width="2" stroke-dasharray="4 3"></rect>
+<g stroke="#7FD3EE" stroke-width="1" opacity="0.6"><line x1="24" y1="186" x2="86" y2="186"></line><line x1="24" y1="192" x2="86" y2="192"></line><line x1="24" y1="198" x2="86" y2="198"></line></g>
+<g font-family="Share Tech Mono" font-size="10" fill="#A9AE94">
+<text x="25" y="64">2-80 거주</text><text x="25" y="142" fill="#9FDDF0">2-80 보조기계</text>
+<text x="101" y="64">2-110 통신</text><text x="101" y="142">2-110 전원반</text>
+<text x="177" y="64">2-140 CIC</text><text x="177" y="142" fill="#F4C67A">2-140 전산</text>
+<text x="253" y="64">2-170</text><text x="253" y="142">2-170 창고</text>
+<text x="336" y="100">BOW</text>
+</g>
+<rect x="186" y="158" width="10" height="16" fill="#1A2016" stroke="#6B7356"></rect>
+<rect x="200" y="158" width="10" height="16" fill="#3A2810" stroke="#F2B85A" stroke-width="2"></rect>
+<rect x="214" y="158" width="10" height="16" fill="#1A2016" stroke="#6B7356"></rect>
+<text x="194" y="187" fill="#F4C67A" font-family="Share Tech Mono" font-size="10">S-2</text>
+<rect x="110" y="84" width="10" height="16" fill="#1A2016" stroke="#6B7356"></rect><rect x="124" y="84" width="10" height="16" fill="#1A2016" stroke="#6B7356"></rect>
+<rect x="186" y="84" width="10" height="16" fill="#1A2016" stroke="#6B7356"></rect><rect x="200" y="84" width="10" height="16" fill="#1A2016" stroke="#6B7356"></rect>
+<path d="M207,158 L207,128 L131,128 L131,100" fill="none" stroke="#C3A6FF" stroke-width="1.5" stroke-dasharray="4 3"></path>
+<text x="128" y="124" fill="#D3C0FF" font-family="Share Tech Mono" font-size="9">COOL C-2</text>
+<circle cx="60" cy="160" r="6" fill="#86D98E" stroke="#0B0F0A" stroke-width="2"></circle>
+<circle cx="72" cy="160" r="6" fill="#86D98E" stroke="#0B0F0A" stroke-width="2"></circle>
+<text x="40" y="177" fill="#A6E2AC" font-family="Share Tech Mono" font-size="9">DC-1</text>
+<circle cx="230" cy="140" r="6" fill="#F1F3E4" stroke="#D8C28A" stroke-width="3"></circle>
+</svg>
+<div style="margin-top: auto; display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: #A9AE94">
+<span style="display: inline-flex; align-items: center; gap: 5px"><span style="width: 11px; height: 11px; border: 2px solid #F2B85A; box-sizing: border-box; background: rgba(242,184,90,0.14)"></span>장비 경보</span>
+<span style="display: inline-flex; align-items: center; gap: 5px"><span style="width: 11px; height: 11px; border: 2px dashed #7FD3EE; box-sizing: border-box; background: rgba(127,211,238,0.2)"></span>침수</span>
+<span style="display: inline-flex; align-items: center; gap: 5px"><span style="width: 9px; height: 9px; border-radius: 5px; background: #86D98E"></span>손상통제반</span>
+<span style="display: inline-flex; align-items: center; gap: 5px"><span style="width: 10px; height: 10px; border-radius: 5px; background: #F1F3E4; border: 2px solid #D8C28A; box-sizing: border-box"></span>내 위치</span>
+<span style="display: inline-flex; align-items: center; gap: 5px"><span style="width: 14px; border-top: 2px dashed #C3A6FF"></span>AI 영향 경로</span>
+</div>
+</section>
+
+<aside style="position: absolute; left: 508px; top: 6px; width: 330px; height: 378px; box-sizing: border-box; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: rgba(16,20,13,0.58); backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%); border: 1px solid rgba(200,205,160,0.16); box-shadow: inset 0 1px 0 rgba(255,255,235,0.07), 0 10px 30px rgba(0,0,0,0.35); border-radius: 6px">
+<div style="display: flex; flex-direction: column; gap: 1px">
+<div style="display: flex; align-items: baseline; gap: 8px"><span style="font-size: 12px; font-weight: 600; letter-spacing: 0.16em; color: #D8C28A">MRO</span><span style="font-size: 19px; font-weight: 700">서버랙 S-2</span><span style="font-size: 14px; font-weight: 600; color: #F2B85A">온도 경보</span></div>
+<div style="font-size: 12px; color: #A9AE94">2-140 전산실 · Athena Agent · <span style="font-family: 'Share Tech Mono', monospace">00:30</span> 전</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px">
+<div style="padding: 6px 8px; display: flex; flex-direction: column; background: rgba(242,184,90,0.08); border: 1px solid rgba(242,184,90,0.35); border-radius: 4px"><span style="font-size: 11px; color: #A9AE94">흡기 온도</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 18px; color: #F2B85A">48℃</span></div>
+<div style="padding: 6px 8px; display: flex; flex-direction: column; background: rgba(235,240,210,0.04); border: 1px solid rgba(200,205,160,0.10); border-radius: 4px"><span style="font-size: 11px; color: #A9AE94">임계값</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 18px">45℃</span></div>
+<div style="padding: 6px 8px; display: flex; flex-direction: column; background: rgba(235,240,210,0.04); border: 1px solid rgba(200,205,160,0.10); border-radius: 4px"><span style="font-size: 11px; color: #A9AE94">10분 추세</span><span style="font-family: 'Share Tech Mono', monospace; font-size: 18px; color: #F2B85A">+6℃</span></div>
+</div>
+<section aria-label="AI 조치 안내" style="box-sizing: border-box; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; background: rgba(74,52,128,0.24); border: 1px dashed rgba(195,166,255,0.6); border-radius: 4px">
+<div style="display: flex; align-items: center; gap: 6px"><span style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: #DCCBFF">AI 조치 안내</span><span style="font-size: 12px; color: #B9B3CC">정비 이력 3건 · 매뉴얼 근거</span></div>
+<ol style="margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #DCD8E6">
+<li>냉각 계통 C-2 팬 상태 확인</li>
+<li>S-2 랙 전면 필터 막힘 점검</li>
+<li>48℃ 지속 시 부하를 S-1로 이관</li>
+</ol>
+<div style="font-size: 12px; color: #C6C1D6">영향 예측: C-2 공유 2-110 통신실 2대 · <span style="font-family: 'Share Tech Mono', monospace">71%</span></div>
+</section>
+<div style="margin-top: auto; display: flex; gap: 6px">
+<button style="flex: 1; height: 42px; border-radius: 4px; border: 1px solid rgba(200,205,160,0.22); background: rgba(235,240,210,0.04); color: #D6D9C4; font-family: inherit; font-size: 14px">조치 기록</button>
+<button style="flex: 1; height: 42px; border-radius: 4px; border: 1px solid #A9B46A; background: rgba(110,128,58,0.55); color: #F1F3E4; font-family: inherit; font-size: 15px; font-weight: 600">정비 요청 전송</button>
+</div>
+</aside>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":844,"height":390}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
