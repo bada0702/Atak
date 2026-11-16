@@ -2,7 +2,7 @@
 
 1) ATHENA 본체(5001)가 켜져 있으면 wss://127.0.0.1:5001/ws 로 실시간 수신.
 2) ATHENA 본체(5001)가 꺼져 있으면 D:\\개발\\athena_v4 DB/모듈을 직접 읽어
-   실제 표적 25개를 공급하고 전술 항적을 실시간 시뮬레이션.
+   DB 의 표적을 주기적으로 다시 읽어 공급한다 (위치를 추측해 움직이지 않는다).
 """
 import asyncio
 import json
@@ -16,6 +16,8 @@ from .direct import DirectProvider
 from .targets import TargetBook
 
 log = logging.getLogger('gateway.upstream')
+DIRECT_POLL_S = 3.0
+MCAST_FRESH_S = 30.0  # 이 시간 안에 멀티캐스트를 받았으면 ATHENA 와 연결된 것으로 본다
 
 
 class Upstream:
@@ -29,6 +31,7 @@ class Upstream:
         self.source = 'none'
         self.alert_level = 'GREEN'
         self.last_message_at = 0.0
+        self.last_mcast_at = 0.0
         self.status_version = 0
 
     def _set_status(self, connected: bool, source: str) -> None:
@@ -115,6 +118,8 @@ class Upstream:
                 # Direct provider 가 있으면 direct 모드로 전환
                 if self.direct and self.direct.is_available:
                     self._set_status(True, 'direct')
+                elif time.time() - self.last_mcast_at < MCAST_FRESH_S:
+                    self._set_status(True, 'multicast')
                 else:
                     self._set_status(False, 'disconnected')
             await asyncio.sleep(backoff)
@@ -134,32 +139,17 @@ class Upstream:
             except Exception as e:
                 log.error('초기 표적 로드 오류: %s', e)
 
-        last_db_fetch = time.monotonic()
-        last_step = time.monotonic()
+        # 본체가 꺼져 있으면 DB 를 주기적으로 다시 읽는다. 위치를 추측해 움직이지 않는다
+        # (관측되지 않은 위치를 관측값처럼 보여 주면 안 된다).
         while True:
             try:
-                now = time.monotonic()
-                dt = min(2.0, max(0.1, now - last_step))
-                last_step = now
-
                 if not self.upstream_connected and self.direct and self.direct.is_available:
-                    # 5초마다 DB에서 최신 표적 목록 재조회
-                    if now - last_db_fetch >= 5.0:
-                        targets = await asyncio.to_thread(self.direct.get_targets)
-                        if targets:
-                            self.book.replace_all(targets)
-                            self.last_message_at = time.time()
-                            self._set_status(True, 'direct')
-                        last_db_fetch = now
-                    else:
-                        # 1초마다 침로/속력에 따른 미세 전술 궤적 이동
-                        updated = await asyncio.to_thread(self.direct.step_targets_motion, dt)
-                        if updated:
-                            for t in updated:
-                                self.book.upsert(t)
-                            self.last_message_at = time.time()
-
-                await asyncio.sleep(1.0)
+                    targets = await asyncio.to_thread(self.direct.get_targets)
+                    if targets:
+                        self.book.replace_all(targets)
+                        self.last_message_at = time.time()
+                        self._set_status(True, 'direct')
+                await asyncio.sleep(DIRECT_POLL_S)
             except asyncio.CancelledError:
                 raise
             except Exception as e:

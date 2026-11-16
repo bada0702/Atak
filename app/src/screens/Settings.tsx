@@ -1,0 +1,302 @@
+import { useEffect, useState } from 'react';
+import { useGateway } from '../athena';
+import { api, ApiError } from '../core/api';
+import { useTac, type Theme } from '../core/tactical';
+import { ROLE_KO, type Profile, type Role, type SessionInfo } from '../types';
+import { Eyebrow } from '../ui/common';
+import { Field, Seg } from '../ui/Sheet';
+import OfflineMaps from '../ui/OfflineMaps';
+import type { BBox } from '../core/offlineMap';
+import { Page } from './Pages';
+
+/**
+ * 설정: 탭으로 나눈다 — 계정(개인 정보·비밀번호·로그아웃) · 소속·보직 · 화면·통신 · 오프라인 지도 · ATHENA 연동(멀티캐스트).
+ * 마지막으로 본 탭은 단말에 기억한다.
+ * 아이디·비밀번호를 바꿀 때는 현재 비밀번호를 확인한다.
+ * 소속·보직은 권한에 걸리는 값이라 서버가 범위를 정한다:
+ *   관리자 = 전부 · 지휘자 = 자기 계통 안에서 소속 이동, 대원으로 내려오기 · 대원 = 볼 수만 있다.
+ */
+type SettingsTab = 'account' | 'post' | 'display' | 'map' | 'link';
+const TABS: { k: SettingsTab; ko: string }[] = [
+  { k: 'account', ko: '계정' }, { k: 'post', ko: '소속·보직' }, { k: 'display', ko: '화면·통신' },
+  { k: 'map', ko: '오프라인 지도' }, { k: 'link', ko: 'ATHENA 연동' },
+];
+const TAB_KEY = 'athena_settings_tab';
+
+export default function Settings({ onClose, mapBounds }: { onClose?: () => void; mapBounds(): BBox | null }) {
+  const tac = useTac();
+  const { ctl, link } = tac;
+  const me = tac.session.user;
+  const role = me.role as Role;
+  const [busy, setBusy] = useState(false);
+  const [tab, setTabState] = useState<SettingsTab>(() => {
+    try {
+      const v = localStorage.getItem(TAB_KEY) as SettingsTab | null;
+      return v && TABS.some(t => t.k === v) ? v : 'account';
+    } catch { return 'account'; }
+  });
+  const setTab = (t: SettingsTab) => {
+    setTabState(t);
+    try { localStorage.setItem(TAB_KEY, t); } catch { /* 무시 */ }
+  };
+
+  const [profile, setProfile] = useState({ username: me.username, display_name: me.display_name, callsign: me.callsign || '', current: '' });
+  const [pw, setPw] = useState({ current: '', next: '', again: '' });
+  const [post, setPost] = useState({ unit_id: me.unit_id, role });
+
+  const save = async (body: Record<string, unknown>, ok: string | ((res: Partial<SessionInfo>) => string)): Promise<boolean> => {
+    setBusy(true);
+    try {
+      const res = await api<Partial<SessionInfo>>(tac.token, '/api/me', { method: 'PATCH', body: JSON.stringify(body) });
+      ctl.updateSession(res);
+      tac.reloadUnits();
+      tac.toast(typeof ok === 'string' ? ok : ok(res), 'ok');
+      return true;
+    } catch (e) {
+      tac.toast(e instanceof ApiError ? e.message : String(e), 'bad');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const idChanged = profile.username.trim() !== me.username;
+  const saveProfile = async () => {
+    if (!profile.username.trim() || !profile.display_name.trim()) return tac.toast('아이디와 이름을 넣으세요', 'warn');
+    if (idChanged && !profile.current) return tac.toast('아이디를 바꾸려면 현재 비밀번호를 넣으세요', 'warn');
+    const done = await save({
+      display_name: profile.display_name.trim(), callsign: profile.callsign.trim() || null,
+      ...(idChanged ? { username: profile.username.trim(), current_password: profile.current } : {}),
+    }, idChanged ? '아이디·개인 정보 변경' : '개인 정보 변경');
+    if (done) setProfile(p => ({ ...p, current: '' }));
+  };
+  const savePassword = async () => {
+    if (!pw.current) return tac.toast('현재 비밀번호를 넣으세요', 'warn');
+    if (pw.next.length < 8) return tac.toast('새 비밀번호는 8자 이상', 'warn');
+    if (pw.next !== pw.again) return tac.toast('새 비밀번호가 서로 다릅니다', 'warn');
+    const done = await save({ current_password: pw.current, new_password: pw.next }, '비밀번호 변경 · 다른 단말은 다시 로그인해야 합니다');
+    if (done) setPw({ current: '', next: '', again: '' });
+  };
+
+  // 소속·보직: 고를 수 있는 범위
+  const all = tac.units?.all || [];
+  const unitChoices = all;
+  const roleChoices: Role[] = role === 'admin' ? ['member', 'leader', 'admin'] : role === 'leader' ? ['member', 'leader'] : ['member'];
+  const postChanged = post.unit_id !== me.unit_id || post.role !== role;
+  // 지휘자가 자기 계통 밖으로 옮기면 승인 뒤 대원으로 편입된다
+  const leavesCommand = role === 'leader' && post.unit_id !== me.unit_id && !tac.canCommand(post.unit_id);
+  const pendingId = me.pending_unit_id || null;
+  const cancelJoin = async () => {
+    if (await save({ unit_id: me.unit_id }, '소속 변경 요청 취소')) setPost(p => ({ ...p, unit_id: me.unit_id }));
+  };
+  const savePost = async () => {
+    if (leavesCommand && !window.confirm(`${tac.unitName(post.unit_id)}(으)로 옮기면 승인 뒤 대원으로 편입됩니다. 계속할까요?`)) return;
+    if (post.role !== role && roleChoices.indexOf(post.role) < roleChoices.indexOf(role)
+      && !window.confirm(`보직을 ${ROLE_KO[post.role]}(으)로 내리면 스스로 되돌릴 수 없습니다. 계속할까요?`)) return;
+    const done = await save({
+      ...(post.unit_id !== me.unit_id ? { unit_id: post.unit_id } : {}),
+      ...(post.role !== role ? { role: post.role } : {}),
+    }, res => (res.user?.pending_unit_id ? `${tac.unitName(res.user.pending_unit_id)} 편입 요청 · 그 제대 지휘자가 승인하면 옮겨집니다` : '소속·보직 변경'));
+    if (done) setPost(p => ({ ...p, unit_id: me.unit_id }));
+  };
+
+  return (
+    <Page eyebrow="SETTINGS" title="설정" className={`settings settings-${tab}`} onClose={onClose}
+      sub={<>
+        · {me.callsign || me.display_name} · {ROLE_KO[role] || role}
+        <span className="page-tabs settings-tabs" role="tablist" aria-label="설정 항목">
+          {TABS.map(t => (
+            <button key={t.k} type="button" role="tab" aria-selected={tab === t.k} className={tab === t.k ? 'on' : ''} onClick={() => setTab(t.k)}>
+              {t.ko}{t.k === 'post' && pendingId ? <b>1</b> : null}
+            </button>
+          ))}
+        </span>
+      </>}>
+      {tab === 'account' && <>
+      <section className="lg panel">
+        <Eyebrow right={<span className="mono">TN {me.tn || '-'}</span>}>ACCOUNT · 개인 정보</Eyebrow>
+        <div className="scroll">
+          <Field label="아이디" hint="로그인할 때 쓰는 이름 (영문·숫자·_-.)">
+            <input className="fld-input" value={profile.username} autoCapitalize="none" autoComplete="username" maxLength={32}
+              onChange={e => setProfile({ ...profile, username: e.target.value })} />
+          </Field>
+          <Field label="이름">
+            <input className="fld-input" value={profile.display_name} maxLength={40} onChange={e => setProfile({ ...profile, display_name: e.target.value })} />
+          </Field>
+          <Field label="호출부호">
+            <input className="fld-input" value={profile.callsign} maxLength={24} onChange={e => setProfile({ ...profile, callsign: e.target.value })} />
+          </Field>
+          {idChanged && (
+            <Field label="현재 비밀번호 (아이디 변경 확인)">
+              <input className="fld-input" type="password" autoComplete="current-password" value={profile.current}
+                onChange={e => setProfile({ ...profile, current: e.target.value })} />
+            </Field>
+          )}
+        </div>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={saveProfile}>개인 정보 저장</button>
+      </section>
+
+      <section className="lg panel">
+        <Eyebrow>PASSWORD · 비밀번호 변경</Eyebrow>
+        <div className="scroll">
+          <Field label="현재 비밀번호">
+            <input className="fld-input" type="password" autoComplete="current-password" value={pw.current} onChange={e => setPw({ ...pw, current: e.target.value })} />
+          </Field>
+          <Field label="새 비밀번호 (8자 이상)">
+            <input className="fld-input" type="password" autoComplete="new-password" value={pw.next} onChange={e => setPw({ ...pw, next: e.target.value })} />
+          </Field>
+          <Field label="새 비밀번호 확인">
+            <input className="fld-input" type="password" autoComplete="new-password" value={pw.again} onChange={e => setPw({ ...pw, again: e.target.value })} />
+          </Field>
+          <p className="small muted">바꾸면 이 계정으로 로그인한 다른 단말은 모두 로그아웃됩니다. 이 단말은 그대로 유지됩니다.</p>
+        </div>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={savePassword}>비밀번호 변경</button>
+        <div className="divider" />
+        <button type="button" className="btn" onClick={ctl.logout}>로그아웃</button>
+      </section>
+      </>}
+
+      {tab === 'link' && <MulticastPanel />}
+
+      {tab === 'post' && (
+      <section className="lg panel">
+        <Eyebrow right={<span className="muted">{tac.session.unit?.name || '-'}</span>}>POST · 소속·보직</Eyebrow>
+        <div className="scroll">
+          <Field label="소속 제대">
+            <select className="fld-input" value={post.unit_id} onChange={e => setPost({ ...post, unit_id: e.target.value })}>
+              {!unitChoices.some(u => u.id === post.unit_id) && <option value={post.unit_id}>{tac.unitName(post.unit_id)}</option>}
+              {unitChoices.map(u => <option key={u.id} value={u.id}>{u.name} ({u.echelon_ko})</option>)}
+            </select>
+          </Field>
+          {pendingId && (
+            <div className="join-wait">
+              <span><b>{tac.unitName(pendingId)}</b> 편입 승인 대기 중</span>
+              <button type="button" className="btn btn-sm" disabled={busy} onClick={cancelJoin}>요청 취소</button>
+            </div>
+          )}
+          <Field label="보직">
+            <Seg value={post.role} onChange={(r: Role) => setPost({ ...post, role: r })}
+              options={roleChoices.map(r => ({ v: r, label: ROLE_KO[r] }))} />
+          </Field>
+          <p className="small muted">
+            {role === 'admin' ? '관리자는 소속을 바로 바꿉니다. 마지막 관리자는 보직을 내릴 수 없습니다.'
+              : role === 'leader' ? '자기 계통 안에서는 바로 옮깁니다. 계통 밖 제대는 그 제대 지휘자가 승인해야 옮겨지고 대원으로 편입됩니다. 보직은 스스로 올릴 수 없습니다.'
+              : '소속을 바꾸면 요청이 그 제대 지휘자에게 가고(팀 > 팀원 관리), 승인되면 옮겨져 알파·브라보 같은 팀으로 편성됩니다. 보직은 지휘자·관리자가 바꿉니다.'}
+          </p>
+        </div>
+        <div className="actions">
+          <button type="button" className="btn btn-primary" disabled={busy || !postChanged} onClick={savePost}>소속·보직 저장</button>
+        </div>
+      </section>
+      )}
+
+      {tab === 'display' && (
+      <section className="lg panel">
+        <Eyebrow>DISPLAY · 화면·통신</Eyebrow>
+        <div className="scroll">
+          <Field label="화면">
+            <Seg value={ctl.theme} onChange={(t: Theme) => ctl.setTheme(t)}
+              options={[{ v: 'day', label: '주간' }, { v: 'dusk', label: '기본' }, { v: 'night', label: '야간(적색)' }]} />
+          </Field>
+          <Field label="통신 프로파일">
+            <Seg value={link.profile} onChange={(p: Profile) => ctl.setProfile(p)}
+              options={[{ v: 'lte', label: 'LTE · 1초' }, { v: 'sat', label: '위성 · 5초' }]} />
+          </Field>
+          <p className="small muted">위성은 표적 갱신을 5초씩 묶어 보내고, 원형 메뉴의 경로 미리 계산을 하지 않아 데이터를 아낍니다.</p>
+        </div>
+      </section>
+      )}
+
+      {tab === 'map' && <OfflineMaps mapBounds={mapBounds} />}
+    </Page>
+  );
+}
+
+interface McastConfig { enabled: boolean; group: string; port: number; iface: string; ttl: number; send_contacts: boolean; send_positions: boolean }
+interface McastStatus {
+  config: McastConfig; running: boolean; error: string | null;
+  rx: number; tx: number; dropped: number; last_rx_from: string | null; last_rx_age_s: number | null;
+}
+type SendMode = 'none' | 'contacts' | 'positions' | 'both';
+
+/**
+ * ATHENA 멀티캐스트 연동. 멀티캐스트는 게이트웨이가 받고 보낸다(브라우저는 UDP 를 못 쓴다).
+ * 게이트웨이 전체 설정이라 관리자만 바꾸고, 다른 사용자는 연결 상태만 본다.
+ */
+function MulticastPanel() {
+  const tac = useTac();
+  const admin = tac.session.user.role === 'admin';
+  const [rev, setRev] = useState(0);
+  const { data } = useGateway<McastStatus>(`/api/multicast?r=${rev}`, tac.token, tac.link.profile, 5000);
+  const [form, setForm] = useState<McastConfig | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (data && !form) setForm(data.config); }, [data, form]);
+
+  const f = form || data?.config;
+  const mode: SendMode = f ? (f.send_contacts && f.send_positions ? 'both' : f.send_contacts ? 'contacts' : f.send_positions ? 'positions' : 'none') : 'none';
+  const setMode = (m: SendMode) => form && setForm({ ...form, send_contacts: m === 'contacts' || m === 'both', send_positions: m === 'positions' || m === 'both' });
+
+  const apply = async (enabled: boolean) => {
+    if (!form) return;
+    setBusy(true);
+    try {
+      const res = await api<McastStatus>(tac.token, '/api/multicast', { method: 'PUT', body: JSON.stringify({ ...form, port: Number(form.port), ttl: Number(form.ttl), enabled }) });
+      setForm(res.config);
+      setRev(r => r + 1);
+      tac.toast(!enabled ? '멀티캐스트 연결 해제' : res.running ? `멀티캐스트 연결 · ${res.config.group}:${res.config.port}` : res.error || '연결 실패', !enabled || res.running ? 'ok' : 'bad');
+    } catch (e) {
+      tac.toast(e instanceof ApiError ? e.message : String(e), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const st = data;
+  const state = !st ? '확인 중' : st.running ? '연결됨' : st.error ? '오류' : '꺼짐';
+  return (
+    <section className="lg panel">
+      <Eyebrow right={<span className={`badge ${st?.running ? 'live' : st?.error ? 'order' : 'off'}`}>{state}</span>}>MULTICAST · ATHENA 연동</Eyebrow>
+      <div className="scroll">
+        {f && (
+          <>
+            <div className="fld-grid">
+              <Field label="멀티캐스트 주소">
+                <input className="fld-input mono" value={f.group} disabled={!admin} inputMode="decimal" placeholder="239.0.0.1"
+                  onChange={e => setForm({ ...f, group: e.target.value })} />
+              </Field>
+              <Field label="포트">
+                <input className="fld-input mono" value={String(f.port)} disabled={!admin} inputMode="numeric"
+                  onChange={e => setForm({ ...f, port: e.target.value.replace(/\D/g, '') as unknown as number })} />
+              </Field>
+              <Field label="인터페이스 IP" hint="비우면 자동. 랜카드가 여럿이면 ATHENA 와 같은 망의 IP">
+                <input className="fld-input mono" value={f.iface} disabled={!admin} inputMode="decimal" placeholder="자동"
+                  onChange={e => setForm({ ...f, iface: e.target.value })} />
+              </Field>
+              <Field label="TTL" hint="1 = 같은 망 안에서만">
+                <input className="fld-input mono" value={String(f.ttl)} disabled={!admin} inputMode="numeric"
+                  onChange={e => setForm({ ...f, ttl: e.target.value.replace(/\D/g, '') as unknown as number })} />
+              </Field>
+            </div>
+            <Field label="ATHENA 로 보내기" hint="모바일 표적(접촉 보고·마커)은 공유 범위가 '전체' 인 것만 보냅니다. 받기는 항상 합니다">
+              <Seg<SendMode> value={mode} onChange={m => admin && setMode(m)}
+                options={[{ v: 'none', label: '수신만' }, { v: 'contacts', label: '모바일 표적' }, { v: 'positions', label: '팀원 위치' }, { v: 'both', label: '둘 다' }]} />
+            </Field>
+          </>
+        )}
+        {st && (
+          <p className="small muted mono">
+            수신 {st.rx}건{st.last_rx_age_s != null ? ` · 마지막 ${Math.round(st.last_rx_age_s)}초 전 (${st.last_rx_from})` : ''} · 송신 {st.tx}건{st.dropped ? ` · 버림 ${st.dropped}` : ''}
+          </p>
+        )}
+        {st?.error && <p className="small" style={{ color: 'var(--warn)' }}>{st.error}</p>}
+        {!admin && <p className="small muted">멀티캐스트 설정은 관리자만 바꿀 수 있습니다.</p>}
+      </div>
+      {admin && (
+        <div className="actions">
+          {st?.config.enabled && <button type="button" className="btn" disabled={busy} onClick={() => apply(false)}>연결 해제</button>}
+          <button type="button" className="btn btn-primary" disabled={busy || !form} onClick={() => apply(true)}>{st?.config.enabled ? '다시 연결' : '연결'}</button>
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,11 +1,21 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   ORDER_STATE, shortTime, STAGE_KO, useGateway,
-  type Channel, type ChannelMessage, type Environment, type EnvValues, type Incident, type Order, type Units,
+  type Environment, type EnvValues, type Incident, type Order,
 } from '../athena';
-import { distanceNm, pad3, parseTime, type GeoState } from '../geo';
-import { isOwnShip, statusOf, targetLabel, TYPE_KO, type LinkState, type Profile, type SessionInfo, type Target } from '../types';
-import { Empty, Eyebrow, LaterButton, mmss, TypeGlyph } from '../ui/common';
+import { activeSos, staleness, useTac } from '../core/tactical';
+import { bearingDeg, pad3, type GeoState } from '../geo';
+import { isOwnShip, STATUS, statusOf, targetLabel, TYPE_KO, type LinkState, type SessionInfo, type SharedObject, type Target } from '../types';
+import { hhmm, REQ_KO, REQ_STATE } from '../features/sheets';
+import { distKm } from '../features/missions';
+import { BDA_FRIENDLY, BDA_RESULT, BdaSheet, EQUIP_KO, ReadySheet, type BdaTarget } from '../features/CombatSheets';
+import {
+  DebriefSheet, OPEN_TASK, PLAN_TIMES, PlanSheet, TASK_OUTCOME, TASK_PRIORITY_KO, TASK_STAGES, TASK_STATE, TASK_TYPE_KO,
+  TaskSheet, taskStage, TeamSheet, type TaskDebrief, type TaskPlan,
+} from '../features/TaskSheet';
+import { HoldButton } from '../ui/Sheet';
+import { ReportsPanels, useTodoRequests } from './Shared';
+import { Empty, Eyebrow } from '../ui/common';
 import StatusBar from '../ui/StatusBar';
 
 export interface PageProps {
@@ -14,21 +24,28 @@ export interface PageProps {
   geo: GeoState;
   link: LinkState;
   now: number;
-  onProfile(p: Profile): void;
-  onLogout(): void;
   onShowTarget(id: string): void;
+  onClose?(): void;
 }
 
-function Page({ p, eyebrow, title, sub, children, className = '' }: {
-  p: PageProps; eyebrow: string; title: string; sub?: ReactNode; children: ReactNode; className?: string;
+export function Page({ eyebrow, title, sub, onClose, children, className = '' }: {
+  eyebrow: string; title: string; sub?: ReactNode; onClose?: () => void; children: ReactNode; className?: string;
 }) {
   return (
     <div className={`screen page ${className}`}>
-      <StatusBar geo={p.geo} now={p.now} link={p.link} onProfile={p.onProfile} onLogout={p.onLogout}
-        eyebrow={eyebrow} title={title} sub={sub} />
+      <StatusBar eyebrow={eyebrow} title={title} sub={sub} onClose={onClose} />
       <div className="page-body">{children}</div>
     </div>
   );
+}
+
+/** 내 제대 교신망에 짧은 보고를 올린다 (브리핑 확인·임무 진행 보고) */
+function useUnitReport() {
+  const tac = useTac();
+  return (text: string, extra: Record<string, unknown> = {}) => {
+    tac.put('msg', { channel: `unit:${tac.session.user.unit_id}`, text, ...extra }, { scope: 'unit', label: text.slice(0, 20) });
+    tac.toast(tac.link.online ? '보고 전송' : '통신 두절 · 보낼 함에 저장', tac.link.online ? 'ok' : 'warn');
+  };
 }
 
 function useEnv(p: PageProps): { env: EnvValues | null; error: string | null } {
@@ -46,789 +63,619 @@ function activeIncident(list: Incident[] | undefined): Incident | null {
   return open[0] || null;
 }
 
-function WxUnavailable({ error }: { error: string | null | undefined }) {
-  return (
-    <Empty title="ATHENA 기상 수신 불가">
-      {error ? `ATHENA 가 기상 서버에서 받지 못했습니다: ${error.slice(0, 90)}` : '기상 정보를 확인하는 중입니다.'}
-    </Empty>
-  );
+/* ───────────── 임무 (작전 브리핑 · 임무 · 요청·보고 통합) ───────────── */
+type TaskTab = 'tasks' | 'reports';
+type Sel = { k: 'task' | 'order'; id: string } | null;
+const PRI_RANK: Record<string, number> = { urgent: 0, priority: 1, routine: 2 };
+
+/** 받은 임무 중 아직 접수하지 않은 것 + 내가 검토·승인할 임무 + 처리할 요청 (다이얼 알림 수) */
+export function useTaskBadge() {
+  const tac = useTac();
+  const todoReq = useTodoRequests();
+  const me = tac.session.user;
+  const todo = Object.values(tac.objects).filter(o => o.kind === 'task' && (
+    (o.data.assignee_unit === me.unit_id && ['approved', 'assigned'].includes(String(o.data.status)) && o.author_id !== me.id)
+    || (['review', 'plan'].includes(String(o.data.status)) && tac.canCommand(o.unit_id) && (o.author_id !== me.id || me.role === 'admin'))
+  )).length;
+  return todoReq + todo;
 }
 
-/* ───────────── 02 작전 브리핑 ───────────── */
-export function Briefing(p: PageProps) {
+/** 진행 중인 ATHENA 사건 (옛 브리핑의 임무 개요). 확인하면 내 제대 교신망에 남는다 */
+function IncidentCard({ p }: { p: PageProps }) {
   const inc = useGateway<{ incidents: Incident[] }>('/api/athena/incidents', p.session.token, p.link.profile);
-  const units = useGateway<Units>('/api/units', p.session.token, p.link.profile, 120_000);
-  const rooms = useGateway<{ rooms: Channel[] }>('/api/athena/channels', p.session.token, p.link.profile, 60_000);
-  const { env, error: envErr } = useEnv(p);
   const incident = activeIncident(inc.data?.incidents);
-  const threats = p.targets.filter(t => t.status === 'enemy' || t.status === 'unidentified');
-  const top = [...threats].sort((a, b) => (b.threat_score ?? 0) - (a.threat_score ?? 0))[0];
-  const steps = incident ? incident.timeline.slice(-3) : [];
-  const chain = units.data?.chain || [];
-  const forces = [
-    ...(chain[1] ? [{ u: chain[1], role: '지휘' }] : []),
-    ...(chain[0] ? [{ u: chain[0], role: '본인' }] : []),
-    ...(units.data?.siblings || []).map(u => ({ u, role: '협조' })),
-    ...(units.data?.children || []).map(u => ({ u, role: '예하' })),
-  ];
-
+  const tac = useTac();
+  const report = useUnitReport();
+  if (!incident) return null;
+  const acks = new Set(Object.values(tac.objects)
+    .filter(o => o.kind === 'msg' && o.data.tag === 'brief-ack' && o.data.ref === incident.id).map(o => o.author_id));
+  const iAcked = acks.has(p.session.user.id);
+  const last = incident.timeline[incident.timeline.length - 1];
   return (
-    <Page p={p} eyebrow="OPORD" title="작전 브리핑" sub={incident ? `· ${incident.title}` : '· 진행 중인 사건 없음'} className="brief">
-      <section className="glass panel">
-        <Eyebrow>01 MISSION <b>임무 개요</b></Eyebrow>
-        {incident ? (
-          <>
-            <p className="lead">{incident.title}</p>
-            <div className="sub-label">방안 · 지휘관 의도</div>
-            <p className="body">{incident.plan || incident.summary || '등록된 방안이 없습니다.'}</p>
-            <div className="sub-label">작전 경과 <span className="muted">· {STAGE_KO[incident.stage] || incident.stage} 단계 · {incident.priority}</span></div>
-            <ul className="steps">
-              {steps.map((s, i) => (
-                <li key={i} className={i === steps.length - 1 ? 'now' : ''}>
-                  <span className="mono">{shortTime(s.at, p.now)}</span><span>{s.text}{i === steps.length - 1 && <em> · 최신</em>}</span>
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : <Empty title={inc.error ? 'ATHENA 연결 안 됨' : '진행 중인 사건이 없습니다'}>ATHENA 사건(킬체인·수동 등록)이 생기면 여기에 임무로 표시됩니다.</Empty>}
-        <div className="panel-foot">
-          <span className="muted">확인 <span className="mono">-/-</span></span>
-          <LaterButton stage="3단계" className="grow">브리핑 확인</LaterButton>
-        </div>
-      </section>
-
-      <section className="glass panel">
-        <Eyebrow>02 FORCES · COMMS</Eyebrow>
-        <div className="force-list">
-          {forces.map(({ u, role }) => (
-            <div key={u.id} className={`force ${role === '본인' ? 'me' : ''}`}>
-              <span>{u.name} <span className="muted">· {role}</span></span>
-              <span className="mono accent">{u.callsign || u.id}</span>
-            </div>
-          ))}
-          {!forces.length && <Empty title="편성 정보 없음">게이트웨이에 제대가 등록되지 않았습니다.</Empty>}
-        </div>
-        <div className="divider" />
-        <div className="nets">
-          {(rooms.data?.rooms || []).slice(0, 3).map((r, i) => (
-            <div key={r.id} className="net"><span>{r.name}</span><span className="mono">CH{i + 1} · {r.participant_count}명</span></div>
-          ))}
-          {!rooms.data?.rooms?.length && <div className="muted small">ATHENA 통신방이 없습니다.</div>}
-        </div>
-      </section>
-
-      <section className="glass panel">
-        <Eyebrow>03 WX · THREAT</Eyebrow>
-        {env?.live ? (
-          <>
-            <div className="wx-grid">
-              <div><small>파고</small><b className={`mono ${(env.hs ?? 0) >= 2 ? 'warn' : ''}`}>{env.hs?.toFixed(1)}m</b></div>
-              <div><small>바람</small><b className="mono">{env.wind_cardinal}{Math.round(env.wind_kts ?? 0)}</b></div>
-              <div><small>시정</small><b className="mono">{(env.visibility_km ?? -1) >= 0 ? `${(env.visibility_km! / 1.852).toFixed(0)}NM` : '--'}</b></div>
-              <div><small>해상상태</small><b className="mono">SS{env.sea_state ?? '-'}</b></div>
-              <div><small>수온</small><b className="mono">{env.sst != null ? `${Math.round(env.sst)}℃` : '--'}</b></div>
-              <div><small>주기</small><b className="mono">{env.period != null && env.period >= 0 ? `${env.period.toFixed(0)}s` : '--'}</b></div>
-            </div>
-            {!!env.impacts?.length && (
-              <div className="est-card">
-                <div className="est-head"><span className="est-tag">운용 영향</span><span className="mono">ATHENA 규칙</span></div>
-                {env.impacts.slice(0, 3).map((m, i) => <div key={i} className={`est-sub ${m.level === 'high' || m.level === 'mid' ? 'warn' : ''}`}>{m.text}</div>)}
-              </div>
-            )}
-          </>
-        ) : <WxUnavailable error={env?.error || envErr} />}
-        <div className="panel-foot">
-          {top ? (
-            <button type="button" className="threat-chip" style={{ ['--st' as string]: statusOf(top).color }} onClick={() => p.onShowTarget(top.id)}>
-              <TypeGlyph t={top} /> 위협 {threats.length}건 · 최고 <b>{targetLabel(top)}</b> ({statusOf(top).ko})
-            </button>
-          ) : <span className="muted">적·미식별 표적 없음</span>}
-        </div>
-      </section>
-    </Page>
+    <div className="incident-card">
+      <div className="ic-head">
+        <span className="ic-tag">OPORD</span>
+        <b>{incident.title}</b>
+        <span className="muted">{STAGE_KO[incident.stage] || incident.stage} · {incident.priority}</span>
+      </div>
+      {incident.plan && <p className="ic-plan">{incident.plan}</p>}
+      {last && <div className="ic-last"><span className="mono muted">{shortTime(last.at, p.now)}</span> {last.text}</div>}
+      <div className="ic-foot">
+        <span className="muted">확인 {acks.size}명</span>
+        <button type="button" className={`btn ${iAcked ? 'btn-on' : 'btn-primary'}`} disabled={iAcked}
+          onClick={() => report(`[브리핑 확인] ${incident.title}`, { tag: 'brief-ack', ref: incident.id })}>
+          {iAcked ? '확인함' : '브리핑 확인'}
+        </button>
+      </div>
+    </div>
   );
 }
 
-/* ───────────── 04 작전 임무 ───────────── */
-export function Tasks(p: PageProps) {
+export interface MissionRequest { mission: { id: string; title: string }; target?: Target | null; initial?: 'isr' }
+
+export function Tasks(p: PageProps & { focusId?: string | null; onOpen(id: string): void; onNewRequest(m?: MissionRequest): void }) {
+  const tac = useTac();
+  const [tab, setTab] = useState<TaskTab>('tasks');
+  const [sel, setSel] = useState<Sel>(p.focusId ? { k: 'task', id: p.focusId } : null);
+  const [sheet, setSheet] = useState<{ edit: SharedObject | null } | null>(null);
+  const todo = useTodoRequests();
   const { data, error } = useGateway<{ orders: Order[] }>('/api/athena/orders', p.session.token, p.link.profile);
   const orders = useMemo(() => [...(data?.orders || [])].sort((a, b) =>
     (ORDER_STATE[a.status]?.rank ?? 5) - (ORDER_STATE[b.status]?.rank ?? 5) || b.created.localeCompare(a.created)), [data]);
-  const [sel, setSel] = useState<string | null>(null);
-  const o = orders.find(x => x.id === sel) || orders[0];
-  const st = o ? ORDER_STATE[o.status] : null;
-  const onMap = o?.target && p.targets.some(t => t.id === o.target!.id);
+  const tasks = useMemo(() => Object.values(tac.objects).filter(o => o.kind === 'task').sort((a, b) =>
+    Number(OPEN_TASK(b)) - Number(OPEN_TASK(a))
+    || (PRI_RANK[String(a.data.priority)] ?? 3) - (PRI_RANK[String(b.data.priority)] ?? 3)
+    || b.created_at.localeCompare(a.created_at)), [tac.objects]);
+
+  const cur: Sel = sel && (sel.k === 'task' ? tac.objects[sel.id] : orders.some(o => o.id === sel.id)) ? sel
+    : tasks[0] ? { k: 'task', id: tasks[0].id } : orders[0] ? { k: 'order', id: orders[0].id } : null;
+
+  const tabs = (
+    <span className="page-tabs" role="tablist">
+      <button type="button" role="tab" aria-selected={tab === 'tasks'} className={tab === 'tasks' ? 'on' : ''} onClick={() => setTab('tasks')}>임무</button>
+      <button type="button" role="tab" aria-selected={tab === 'reports'} className={tab === 'reports' ? 'on' : ''} onClick={() => setTab('reports')}>
+        요청·보고{todo ? <b>{todo}</b> : null}
+      </button>
+    </span>
+  );
 
   return (
-    <Page p={p} eyebrow="TASKING" title="작전 임무" sub={`· ${p.session.user.callsign || p.session.user.display_name}`} className="tasks">
-      <section className="glass panel task-list">
-        <Eyebrow right={<span className="muted">ATHENA 명령 전체</span>}>TASK LIST</Eyebrow>
+    <Page eyebrow="TASKING" title="임무" sub={tabs} className={`tasks ${tab === 'reports' ? 'reports' : ''}`} onClose={p.onClose}>
+      {tab === 'reports' ? (
+        <ReportsPanels onOpen={p.onOpen} onNewRequest={() => p.onNewRequest()} />
+      ) : (
+        <>
+          <section className="glass panel task-list">
+            <IncidentCard p={p} />
+            <Eyebrow right={<button type="button" className="btn btn-primary btn-sm" onClick={() => setSheet({ edit: null })}>+ 새 임무</button>}>TASK LIST</Eyebrow>
+            <div className="scroll">
+              {tasks.map(o => {
+                const s = TASK_STATE[String(o.data.status)] || { ko: String(o.data.status), tone: 'off' };
+                return (
+                  <button type="button" key={o.id} className={`task ${s.tone} ${cur?.k === 'task' && cur.id === o.id ? 'on' : ''}`} onClick={() => setSel({ k: 'task', id: o.id })}>
+                    <span className="task-top">
+                      <span className="task-state">{s.ko}{o.data.mtype ? ` · ${TASK_TYPE_KO[String(o.data.mtype)] || ''}` : ''}</span>
+                      {o.data.priority === 'urgent' && <span className="task-pri">긴급</span>}
+                      <span className="mono muted">{hhmm(o.created_at)}{o.pending ? ' · 전송 대기' : ''}</span>
+                    </span>
+                    <span className="task-text">{String(o.data.title)}{o.data.assignee_name ? ` · ${String(o.data.assignee_name)}` : ''}</span>
+                  </button>
+                );
+              })}
+              {orders.length > 0 && <div className="task-sep">ATHENA 작전명령</div>}
+              {orders.map(x => {
+                const s = ORDER_STATE[x.status] || { ko: x.status, tone: 'off' };
+                return (
+                  <button type="button" key={x.id} className={`task ${s.tone} ${cur?.k === 'order' && cur.id === x.id ? 'on' : ''}`} onClick={() => setSel({ k: 'order', id: x.id })}>
+                    <span className="task-top"><span className="task-state">{s.ko}</span><span className="mono muted">{shortTime(x.created, p.now)}</span></span>
+                    <span className="task-text">{x.task}{x.target ? ` · ${x.target.tn || ''} ${x.target.name || ''}` : ''}</span>
+                  </button>
+                );
+              })}
+              {!tasks.length && !orders.length && (
+                <Empty title="임무 없음">{error ? `ATHENA 명령을 받지 못했습니다 (${error.slice(0, 60)}). ` : ''}+ 새 임무로 등록하거나 상황도에서 표적을 골라 임무를 만들 수 있습니다.</Empty>
+              )}
+            </div>
+          </section>
+
+          <section className="glass panel task-detail">
+            {cur?.k === 'task' && tac.objects[cur.id] ? (
+              <TaskDetail key={cur.id} o={tac.objects[cur.id]} p={p} onEdit={o => setSheet({ edit: o })} onOpen={p.onOpen} onNewRequest={p.onNewRequest} />
+            ) : cur?.k === 'order' ? (
+              <OrderDetail o={orders.find(x => x.id === cur.id)!} p={p} />
+            ) : <Empty title="선택한 임무 없음">+ 새 임무로 만들거나 ATHENA 명령이 하달되면 여기에 표시됩니다.</Empty>}
+          </section>
+        </>
+      )}
+      {sheet && <TaskSheet edit={sheet.edit} onClose={() => setSheet(null)} />}
+    </Page>
+  );
+}
+
+type Step = 'mission' | 'team' | 'plan' | 'result';
+const STEPS: { v: Step; label: string }[] = [
+  { v: 'mission', label: '임무' }, { v: 'team', label: '팀·지원' }, { v: 'plan', label: '계획' }, { v: 'result', label: '결과' },
+];
+const planTime = (v?: string) => (v ? `${v.slice(5, 10).replace('-', '/')} ${v.slice(11, 16)}` : '-');
+const CANCELLABLE = ['draft', 'review', 'reviewed', 'plan', 'rejected', 'approved', 'assigned', 'accepted'];
+
+/** 모바일에서 만든 임무: 임무 ID 하나로 등록 → 검토 → 편성·협조 → 계획 → 수행 → 결과 보고까지 이어진다 */
+function TaskDetail({ o, p, onEdit, onOpen, onNewRequest }: {
+  o: SharedObject; p: PageProps; onEdit(o: SharedObject): void; onOpen(id: string): void; onNewRequest(m: MissionRequest): void;
+}) {
+  const tac = useTac();
+  const me = p.session.user;
+  const d = o.data;
+  const status = String(d.status);
+  const st = TASK_STATE[status] || { ko: status, tone: 'off' };
+  const stage = taskStage(o);
+  const [step, setStep] = useState<Step>(stage >= 8 ? 'result' : stage >= 6 ? 'plan' : stage >= 4 ? 'team' : 'mission');
+  const [sheet, setSheet] = useState<'team' | 'plan' | 'debrief' | null>(null);
+  const [note, setNote] = useState('');
+
+  const canEdit = tac.canEdit(o);
+  // 검토·승인은 상위 지휘자만 (자기 임무는 스스로 승인하지 못한다)
+  const canApprove = tac.canCommand(o.unit_id) && (o.author_id !== me.id || me.role === 'admin');
+  const canWork = canEdit || (!!d.assignee_unit && d.assignee_unit === me.unit_id);
+  const target = d.target_id ? p.targets.find(t => t.id === d.target_id) || null : null;
+  const onMap = !!d.target_id && (!!target || !!tac.objects[String(d.target_id)]);
+  const log = (d.log || []) as { status: string; by: string; at: string; note?: string }[];
+  const team = (d.team || []) as { name: string; role?: string }[];
+  const plan = (d.plan || {}) as TaskPlan;
+  const phases = (d.phases || []) as { name: string; at?: string; owner?: string }[];
+  const debrief = d.debrief as TaskDebrief | undefined;
+  const requests = Object.values(tac.objects).filter(x => x.kind === 'request' && x.data.mission_id === o.id)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const hasPlan = PLAN_TIMES.some(t => plan[t.key]);
+  const mission = { id: o.id, title: String(d.title) };
+
+  const go = (next: string) => { tac.setStatus(o.id, next, note.trim()); setNote(''); };
+  const wantsNote = (canApprove && ['review', 'plan'].includes(status)) || (canWork && status === 'active');
+
+  return (
+    <>
+      <div className="td-head">
+        <div>
+          <div className="td-title">{String(d.title)}</div>
+          <div className="td-sub">등록 {o.callsign || o.author_name} · {hhmm(o.created_at)} · {o.id.slice(0, 8)}{o.pending ? ' · 전송 대기' : ''}</div>
+        </div>
+        <span className={`badge ${st.tone}`}>{st.ko}</span>
+      </div>
+      <ol className="stage-bar" aria-label="작전 진행 단계">
+        {TASK_STAGES.map((name, i) => (
+          <li key={name} className={stage === 0 ? '' : i + 1 < stage ? 'done' : i + 1 === stage ? 'now' : ''}>{name}</li>
+        ))}
+      </ol>
+      <span className="page-tabs step-tabs" role="tablist">
+        {STEPS.map(x => (
+          <button key={x.v} type="button" role="tab" aria-selected={step === x.v} className={step === x.v ? 'on' : ''} onClick={() => setStep(x.v)}>
+            {x.label}{x.v === 'team' && requests.length ? <b>{requests.length}</b> : null}
+          </button>
+        ))}
+      </span>
+
+      <div className="scroll td-body">
+        {step === 'mission' && (
+          <>
+            <div className="cards3">
+              <div className="mini"><small>임무 종류</small><b>{TASK_TYPE_KO[String(d.mtype)] || '-'}</b></div>
+              <div className="mini"><small>담당</small><b>{String(d.assignee_name || '지정 안 함')}</b></div>
+              <div className="mini"><small>우선순위</small><b>{TASK_PRIORITY_KO[String(d.priority)] || '-'}</b></div>
+            </div>
+            <dl className="kv">
+              <dt>표적</dt><dd>{String(d.target_name || '-')}{target ? ` · ${statusOf(target).ko}` : d.target_id && !onMap ? ' · 지금 지도에 없음' : ''}</dd>
+              {!!d.purpose && <><dt>목적</dt><dd>{String(d.purpose)}</dd></>}
+              {!!d.desired && <><dt>요구 결과</dt><dd>{String(d.desired)}</dd></>}
+              {!!d.note && <><dt>지시</dt><dd>{String(d.note)}</dd></>}
+            </dl>
+            <div className="td-row">
+              {onMap && <button type="button" className="btn btn-sm" onClick={() => p.onShowTarget(String(d.target_id))}>표적 지도에 표시</button>}
+              {canEdit && <button type="button" className="btn btn-sm" onClick={() => onEdit(o)}>임무 수정</button>}
+            </div>
+          </>
+        )}
+
+        {step === 'team' && (
+          <>
+            <Eyebrow right={canEdit && <button type="button" className="btn btn-sm" onClick={() => setSheet('team')}>편성 수정</button>}>FORCE</Eyebrow>
+            {team.length ? (
+              <ul className="td-list">{team.map((m, i) => <li key={i}><b>{m.name}</b><span className="muted">{m.role || ''}</span></li>)}</ul>
+            ) : <p className="muted td-empty">등록된 수행 인원이 없습니다.</p>}
+            <dl className="kv">
+              {!!d.equipment && <><dt>장비</dt><dd>{String(d.equipment)}</dd></>}
+              <dt>무인체계</dt><dd>{d.uav ? '지원 필요' : '불필요'}</dd>
+              {!!d.coord && <><dt>협조</dt><dd>{String(d.coord)}</dd></>}
+            </dl>
+            <Eyebrow right={canWork && (
+              <button type="button" className="btn btn-sm" onClick={() => onNewRequest({ mission, target, initial: d.uav ? 'isr' : undefined })}>
+                {d.uav ? '+ 무인체계·지원 요청' : '+ 지원 요청'}
+              </button>
+            )}>COORDINATION</Eyebrow>
+            {requests.length ? (
+              <ul className="td-list">
+                {requests.map(r => {
+                  const rs = REQ_STATE[String(r.data.status)] || { ko: String(r.data.status), tone: '' };
+                  return (
+                    <li key={r.id}>
+                      <button type="button" className="td-link" onClick={() => onOpen(r.id)}>
+                        <b>{REQ_KO[r.data.type as keyof typeof REQ_KO] || '요청'}</b>
+                        <span className="muted">{r.callsign || r.author_name} · {hhmm(r.created_at)}</span>
+                      </button>
+                      <span className={`req-state ${rs.tone}`}>{rs.ko}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : <p className="muted td-empty">이 임무로 올린 지원 요청이 없습니다.</p>}
+          </>
+        )}
+
+        {step === 'plan' && (
+          <>
+            <Eyebrow right={canEdit && <button type="button" className="btn btn-sm" onClick={() => setSheet('plan')}>계획 수정</button>}>PLAN</Eyebrow>
+            <div className="cards4">
+              {PLAN_TIMES.map(t => <div className="mini" key={t.key}><small>{t.label}</small><b className="mono">{planTime(plan[t.key])}</b></div>)}
+            </div>
+            {phases.length > 0 && (
+              <ul className="td-list">
+                {phases.map((x, i) => <li key={i}><span className="mono muted">{x.at || '--:--'}</span><b>{x.name}</b><span className="muted">{x.owner || ''}</span></li>)}
+              </ul>
+            )}
+            {!!d.plan_owner && <dl className="kv"><dt>계획 담당</dt><dd>{String(d.plan_owner)}</dd></dl>}
+            <Eyebrow>진행 · 변경 이력</Eyebrow>
+            {log.length ? (
+              <ul className="log">
+                {log.slice().reverse().map((l, i) => (
+                  <li key={i}><span className="mono muted">{hhmm(l.at)}</span><span className={`log-state ${TASK_STATE[l.status]?.tone || ''}`}>{TASK_STATE[l.status]?.ko || l.status}</span><span>{l.by}{l.note ? ` — ${l.note}` : ''}</span></li>
+                ))}
+              </ul>
+            ) : <p className="muted td-empty">아직 이력이 없습니다.</p>}
+          </>
+        )}
+
+        {step === 'result' && (debrief ? (
+          <>
+            <div className="cards3">
+              <div className="mini"><small>완료 여부</small><b>{TASK_OUTCOME[debrief.outcome]?.ko || debrief.outcome}</b></div>
+              <div className="mini"><small>보고</small><b>{debrief.by || '-'}</b></div>
+              <div className="mini"><small>시각</small><b className="mono">{debrief.at ? hhmm(debrief.at) : '-'}</b></div>
+            </div>
+            <dl className="kv">
+              <dt>수행 결과</dt><dd>{debrief.summary}</dd>
+              {!!debrief.notes && <><dt>특이사항</dt><dd>{debrief.notes}</dd></>}
+              {!!debrief.target_update && <><dt>표적 갱신</dt><dd>{String(d.target_name || '')} — {debrief.target_update}</dd></>}
+            </dl>
+          </>
+        ) : (
+          <p className="muted td-empty">
+            {['done', 'aborted', 'returned'].includes(status) ? '임무가 끝났습니다. 결과 보고를 제출하면 임무가 닫힙니다.' : '임무 종료 후 결과 보고를 작성합니다.'}
+          </p>
+        ))}
+      </div>
+
+      {wantsNote && (
+        <input className="fld-input td-note-in" value={note} maxLength={200} onChange={e => setNote(e.target.value)}
+          placeholder={status === 'active' ? '진행 상황·중단 사유 (선택)' : '검토 의견·반려 사유 (선택)'} />
+      )}
+      <div className="actions td-actions">
+        {status === 'draft' && canEdit && <button type="button" className="btn btn-primary" onClick={() => go('review')}>검토 요청</button>}
+        {status === 'review' && (canApprove
+          ? <><button type="button" className="btn btn-primary" onClick={() => go('reviewed')}>검토 완료 (수행 가능)</button><button type="button" className="btn" onClick={() => go('rejected')}>반려</button></>
+          : <span className="muted td-wait">상위 지휘자 검토 대기</span>)}
+        {status === 'reviewed' && canEdit && (
+          <>
+            {!team.length && <button type="button" className="btn" onClick={() => setSheet('team')}>팀 편성</button>}
+            {!hasPlan && <button type="button" className="btn" onClick={() => setSheet('plan')}>계획 등록</button>}
+            <button type="button" className="btn btn-primary" disabled={!hasPlan} title={hasPlan ? undefined : '작전계획 시각을 먼저 등록하세요'} onClick={() => go('plan')}>계획 승인 요청</button>
+          </>
+        )}
+        {status === 'plan' && (canApprove
+          ? <><button type="button" className="btn btn-primary" onClick={() => go('approved')}>계획 승인</button><button type="button" className="btn" onClick={() => go('rejected')}>반려</button></>
+          : <span className="muted td-wait">상위 지휘자 승인 대기</span>)}
+        {status === 'rejected' && canEdit && (
+          <>
+            <button type="button" className="btn btn-primary" onClick={() => go('review')}>검토 재요청</button>
+            {hasPlan && <button type="button" className="btn" onClick={() => go('plan')}>계획 승인 재요청</button>}
+          </>
+        )}
+        {['approved', 'assigned'].includes(status) && canWork && <button type="button" className="btn" onClick={() => go('accepted')}>접수</button>}
+        {['approved', 'assigned', 'accepted'].includes(status) && canWork && <button type="button" className="btn btn-primary" onClick={() => go('active')}>임무 개시</button>}
+        {status === 'active' && canWork && (
+          <>
+            <button type="button" className="btn" disabled={!note.trim()} onClick={() => go('active')}>진행 보고</button>
+            <button type="button" className="btn btn-primary" onClick={() => go('done')}>임무 종료</button>
+            <button type="button" className="btn" onClick={() => go('aborted')}>중단</button>
+          </>
+        )}
+        {['done', 'aborted'].includes(status) && canWork && <button type="button" className="btn" onClick={() => go('returned')}>복귀 확인</button>}
+        {['done', 'aborted', 'returned'].includes(status) && canWork && <button type="button" className="btn btn-primary" onClick={() => setSheet('debrief')}>결과 보고</button>}
+        {canEdit && CANCELLABLE.includes(status) && <button type="button" className="btn" onClick={() => go('cancelled')}>취소</button>}
+        {canEdit && (
+          <HoldButton className="btn btn-danger-action" ms={900} title="길게 눌러 삭제" onHold={() => { tac.del(o.id); tac.toast('임무 삭제', 'info'); }}>
+            길게 눌러 삭제
+          </HoldButton>
+        )}
+      </div>
+      {sheet === 'team' && <TeamSheet o={o} onClose={() => setSheet(null)} />}
+      {sheet === 'plan' && <PlanSheet o={o} onClose={() => setSheet(null)} />}
+      {sheet === 'debrief' && <DebriefSheet o={o} onClose={() => setSheet(null)} />}
+    </>
+  );
+}
+
+/** ATHENA 작전명령 (읽기 전용 · 진행 보고만) */
+function OrderDetail({ o, p }: { o: Order; p: PageProps }) {
+  const report = useUnitReport();
+  const st = ORDER_STATE[o.status] || { ko: o.status, tone: 'off' };
+  const onMap = o.target && p.targets.some(t => t.id === o.target!.id);
+  return (
+    <>
+      <div className="td-head">
+        <div>
+          <div className="td-title">{o.task}{o.target ? ` · ${o.target.name || o.target.tn}` : ''}</div>
+          <div className="td-sub">ATHENA · 지시 {o.log[0]?.actor || 'ATHENA'} · {shortTime(o.created, p.now)} 하달 · {o.id}{o.incident_id ? ` · ${o.incident_id}` : ''}</div>
+        </div>
+        <span className={`badge ${st.tone}`}>{st.ko}</span>
+      </div>
+      <div className="cards3">
+        <div className="mini"><small>담당</small><b>{o.assignee ? `${o.assignee.name || ''} ${o.assignee.tn || ''}` : '-'}</b></div>
+        <div className="mini"><small>표적</small><b>{o.target ? `${o.target.tn || ''} ${o.target.name || ''}` : '-'}</b></div>
+        <div className="mini"><small>교전수칙</small><b>{o.roe || '없음 (감시)'}</b></div>
+      </div>
+      <Eyebrow>LOG</Eyebrow>
+      <ul className="log">
+        {o.log.slice(-5).reverse().map((l, i) => (
+          <li key={i}><span className="mono muted">{shortTime(l.at, p.now)}</span><span className={`log-state ${ORDER_STATE[l.status]?.tone || ''}`}>{ORDER_STATE[l.status]?.ko || l.status}</span><span>{l.actor}{l.note ? ` — ${l.note}` : ''}</span></li>
+        ))}
+      </ul>
+      <div className="actions">
+        <button type="button" className="btn" disabled={!onMap} onClick={() => o.target && p.onShowTarget(o.target.id)}>표적 지도에 표시</button>
+        {(['접수', '수행 중', '완료'] as const).map(k => (
+          <button key={k} type="button" className={`btn ${k === '완료' ? 'btn-primary' : ''}`}
+            onClick={() => report(`[임무 ${k}] ${o.task}${o.target ? ` · ${o.target.tn || o.target.name || ''}` : ''}`, { tag: 'task', ref: o.id })}>{k}</button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/* ───────────── 현황 (전투 현황판) ───────────── */
+type FeedRow = { at: number; tone: 'bad' | 'warn' | 'info' | 'ok'; tag: string; text: string; id?: string };
+
+export function Status(p: PageProps) {
+  const tac = useTac();
+  const me = p.session.user;
+  const ord = useGateway<{ orders: Order[] }>('/api/athena/orders', p.session.token, p.link.profile);
+  const inc = useGateway<{ incidents: Incident[] }>('/api/athena/incidents', p.session.token, p.link.profile);
+  const { env } = useEnv(p);
+  const incident = activeIncident(inc.data?.incidents);
+  const [sheet, setSheet] = useState<{ type: 'bda'; targetId?: string } | { type: 'ready' } | null>(null);
+
+  // 기준 위치: 내 GPS, 없으면 ATHENA 자함
+  const own = p.targets.find(isOwnShip);
+  const fix = p.geo.fix;
+  const from = fix ? { lat: fix.lat, lon: fix.lon } : own ? { lat: own.latitude, lon: own.longitude } : null;
+  const km = (lat: number, lon: number) => (from ? distKm(from.lat, from.lon, lat, lon) : null);
+  const kmText = (d: number | null) => (d == null ? '-' : d < 1 ? `${Math.round(d * 1000)}m` : `${d.toFixed(d < 100 ? 1 : 0)}km`);
+
+  // ── 위협: ATHENA 표적 + 지도에 만든 접촉 보고(적·미식별)를 합쳐 가까운 순으로 ──
+  // 피아가 아군·중립이 아닌 것은 모두 위협으로 본다 (ATHENA 가 모르는 분류값을 보내도 빠지지 않게).
+  const threats = useMemo(() => {
+    const klass = (st: string) => (st === 'enemy' || st === 'danger' ? 'enemy' : 'unknown');
+    const closingOn = (lat: number, lon: number, speed?: number, heading?: number) => {
+      // 접근: 침로가 나를 향하고(±60°) 움직이고 있을 때
+      if (!from || (speed ?? 0) <= 1 || heading == null) return false;
+      return Math.abs(((bearingDeg(lat, lon, from.lat, from.lon) - heading + 540) % 360) - 180) <= 60;
+    };
+    const athena = p.targets.filter(t => !isOwnShip(t) && !['friendly', 'neutral'].includes(t.status || '')).map(t => {
+      const tn = targetLabel(t);
+      const title = t.name && t.name !== tn ? t.name : TYPE_KO[t.type || ''] || '표적';
+      const st = statusOf(t);
+      return {
+        id: t.id, title, name: `${title} (${tn})`, klass: klass(t.status || ''), color: st.color, ko: st.ko, lat: t.latitude, lon: t.longitude,
+        sub: `${tn} · ${st.ko} · ${Math.round(t.speed ?? 0)}kn${t.heading != null ? ` ${pad3(t.heading)}°` : ''}`,
+        d: km(t.latitude, t.longitude), closing: closingOn(t.latitude, t.longitude, t.speed, t.heading),
+      };
+    });
+    const seen = new Set(athena.map(x => x.id));
+    const contacts = Object.values(tac.objects)
+      .filter(o => o.kind === 'contact' && o.data.geom?.type === 'Point' && !seen.has(o.id) && !['friendly', 'neutral'].includes(String(o.data.affiliation || 'enemy')))
+      .map(o => {
+        const [lon, lat] = o.data.geom!.coordinates as [number, number];
+        const aff = String(o.data.affiliation || 'enemy');
+        const st = STATUS[aff] || { color: '#94a3b8', ko: '미분류' };
+        const title = String(o.data.label || '접촉 보고');
+        return {
+          id: o.id, title, name: title, klass: klass(aff), color: st.color, ko: st.ko, lat, lon,
+          sub: `접촉 보고 · ${st.ko} · ${o.callsign || o.author_name} ${hhmm(o.created_at)}`, d: km(lat, lon), closing: false,
+        };
+      });
+    return [...athena, ...contacts].sort((a, b) => (a.d ?? Infinity) - (b.d ?? Infinity));
+  }, [p.targets, tac.objects, from?.lat, from?.lon]); // eslint-disable-line react-hooks/exhaustive-deps
+  const enemies = threats.filter(x => x.klass === 'enemy').length;
+  const unknowns = threats.length - enemies;
+  const nearest = threats[0];
+
+  // ── 아군: 위치 보고 상태 ──
+  const pos = Object.values(tac.positions);
+  const stale = (k: 'live' | 'late' | 'lost') => pos.filter(x => staleness(x.t, p.now) === k).length;
+  const byUnit = useMemo(() => {
+    const m = new Map<string, { live: number; late: number; lost: number }>();
+    for (const x of pos) {
+      const row = m.get(x.unit_id) || { live: 0, late: 0, lost: 0 };
+      row[staleness(x.t, p.now)]++;
+      m.set(x.unit_id, row);
+    }
+    return [...m.entries()].sort((a, b) => tac.unitName(a[0]).localeCompare(tac.unitName(b[0])));
+  }, [tac.positions, Math.floor(p.now / 15_000)]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── 비상 · 임무 · 요청 ──
+  const objs = Object.values(tac.objects);
+  const sos = objs.filter(activeSos);
+  const tasks = objs.filter(o => o.kind === 'task' && OPEN_TASK(o))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const requests = objs.filter(o => o.kind === 'request' && ['sent', 'ack', 'approved'].includes(String(o.data.status)))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const waiting = requests.filter(o => ['sent', 'ack'].includes(String(o.data.status))).length;
+
+  // ── 교전 결과 · 전투력 (현장에서 입력한 보고) ──
+  const bdas = objs.filter(o => o.kind === 'bda').sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const kills = bdas.filter(o => ['destroyed', 'neutralized'].includes(String(o.data.result))).length;
+  const losses = bdas.reduce((n, o) => n + (Number(o.data.casualties) || 0), 0);
+  const bdaOf = (targetId: string) => bdas.find(o => o.data.target_id === targetId);
+  const ready = new Map<string, SharedObject>();   // 제대마다 가장 최근 보고
+  for (const o of objs.filter(x => x.kind === 'ready').sort((a, b) => b.created_at.localeCompare(a.created_at))) {
+    const u = String(o.data.unit_id || o.unit_id);
+    if (!ready.has(u)) ready.set(u, o);
+  }
+  const bdaTargets: BdaTarget[] = threats.map(x => ({ id: x.id, lon: x.lon, lat: x.lat, label: `${x.name} · ${x.ko} · ${kmText(x.d)}` }));
+  const unitRows = [...new Set([...byUnit.map(([id]) => id), ...ready.keys()])].sort((a, b) => tac.unitName(a).localeCompare(tac.unitName(b)));
+  const level = (n: number) => (n <= 25 ? 'bad' : n <= 50 ? 'warn' : 'ok');
+  const orders = (ord.data?.orders || []).filter(o => !['cancelled', 'done'].includes(o.status)).slice(0, 4);
+
+  // ── 최근 상황: ATHENA 사건 기록 + 현장 보고를 시간순으로 ──
+  const feed = useMemo(() => {
+    const rows: FeedRow[] = [];
+    for (const i of inc.data?.incidents || []) {
+      for (const e of i.timeline) rows.push({ at: Date.parse(e.at), tone: e.kind === 'killchain' ? 'warn' : 'info', tag: 'ATHENA', text: e.text });
+    }
+    for (const o of objs) {
+      const who = o.callsign || o.author_name;
+      const at = Date.parse(o.created_at);
+      if (o.kind === 'sos') rows.push({ at, tone: 'bad', tag: 'SOS', text: `${who} 비상${activeSos(o) ? '' : ' (해제)'}`, id: o.id });
+      else if (o.kind === 'contact') rows.push({ at, tone: 'warn', tag: '접촉', text: `${o.data.label || '접촉 보고'} · ${who}`, id: o.id });
+      else if (o.kind === 'request') rows.push({ at, tone: 'warn', tag: '요청', text: `${REQ_KO[o.data.type as keyof typeof REQ_KO] || '지원 요청'} · ${who} · ${REQ_STATE[String(o.data.status)]?.ko || ''}`, id: o.id });
+      else if (o.kind === 'task') rows.push({ at, tone: 'info', tag: '임무', text: `${o.data.title || '임무'} · ${TASK_STATE[String(o.data.status)]?.ko || ''}`, id: o.id });
+      else if (o.kind === 'bda') {
+        const hit = o.data.friendly && o.data.friendly !== 'none' ? ` · 아군 피해 ${BDA_FRIENDLY[String(o.data.friendly)]}${Number(o.data.casualties) ? ` ${o.data.casualties}명` : ''}` : '';
+        rows.push({ at, tone: hit ? 'bad' : 'ok', tag: '교전', text: `${o.data.target_name} ${BDA_RESULT[String(o.data.result)]?.ko || ''}${hit} · ${who}`, id: o.data.geom ? o.id : undefined });
+      } else if (o.kind === 'ready') {
+        const low = Math.min(Number(o.data.ammo), Number(o.data.fuel));
+        rows.push({ at, tone: low <= 25 || o.data.equipment === 'down' ? 'bad' : low <= 50 || o.data.equipment === 'limited' ? 'warn' : 'info', tag: '전투력',
+          text: `${o.data.unit_name} · 인원 ${o.data.present}/${o.data.total} · 탄약 ${o.data.ammo}% · 연료 ${o.data.fuel}% · ${who}` });
+      }
+    }
+    return rows.filter(r => Number.isFinite(r.at)).sort((a, b) => b.at - a.at).slice(0, 16);
+  }, [inc.data, tac.objects]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const kpi = (label: string, value: ReactNode, tone = '', sub?: ReactNode) => (
+    <div className={`sit-kpi ${tone}`}><small>{label}</small><b>{value}</b>{sub != null && <span>{sub}</span>}</div>
+  );
+  const linkTone = !p.link.online ? 'bad' : p.link.athena ? 'ok' : 'warn';
+
+  return (
+    <Page eyebrow="SITUATION" title="전투 현황" className="status"
+      sub={incident ? `· ${incident.title} · ${STAGE_KO[incident.stage] || incident.stage} 단계` : `· ${from ? (fix ? '내 위치' : '자함') : '위치 없음'} 기준 반경 15km`}
+      onClose={p.onClose}>
+      <section className="sit-kpis">
+        {kpi('적·위험', enemies, enemies ? 'bad' : '')}
+        {kpi('미식별', unknowns, unknowns ? 'warn' : '')}
+        {kpi('교전 전과', kills, kills ? 'ok' : '', losses ? `아군 피해 ${losses}명` : `보고 ${bdas.length}건`)}
+        {kpi('최근접 위협', nearest ? kmText(nearest.d) : '-', nearest ? (nearest.closing ? 'bad' : 'warn') : '', nearest ? `${nearest.title}${nearest.closing ? ' · 접근' : ''}` : '없음')}
+        {kpi('팀원 위치', `${stale('live')}/${pos.length}`, stale('lost') ? 'warn' : pos.length ? 'ok' : '', stale('lost') ? `두절 ${stale('lost')}` : stale('late') ? `지연 ${stale('late')}` : '정상')}
+        {kpi('비상 SOS', sos.length, sos.length ? 'bad pulse' : '')}
+        {kpi('대기 요청', waiting, waiting ? 'warn' : '', `임무 ${tasks.length}건 진행`)}
+        {kpi('통신', p.link.online ? (p.link.athena ? 'ATHENA' : 'GW') : '두절', linkTone, tac.outbox.pending.length ? `보낼 함 ${tac.outbox.pending.length}` : p.link.profile === 'sat' ? '위성' : 'LTE')}
+      </section>
+
+      <section className="glass panel">
+        <Eyebrow right={<button type="button" className="btn btn-primary btn-sm" onClick={() => setSheet({ type: 'bda' })}>+ 교전 결과</button>}>THREATS · 위협 표적 {threats.length}</Eyebrow>
         <div className="scroll">
-          {orders.map(x => {
-            const s = ORDER_STATE[x.status] || { ko: x.status, tone: 'off' };
+          {threats.map(x => {
+            const bda = bdaOf(x.id);
             return (
-              <button type="button" key={x.id} className={`task ${s.tone} ${o?.id === x.id ? 'on' : ''}`} onClick={() => setSel(x.id)}>
-                <span className="task-top"><span className="task-state">{s.ko}</span><span className="mono muted">{shortTime(x.created, p.now)}</span></span>
-                <span className="task-text">{x.task}{x.target ? ` · ${x.target.tn || ''} ${x.target.name || ''}` : ''}</span>
+              <button key={x.id} type="button" className="sit-row" style={{ ['--st' as string]: x.color }} onClick={() => p.onShowTarget(x.id)}>
+                <i className="sit-dot" />
+                <span className="sit-main"><b>{x.title}</b><small>{x.sub}</small></span>
+                {bda && <span className={`chip ${BDA_RESULT[String(bda.data.result)]?.tone || ''}`}>{BDA_RESULT[String(bda.data.result)]?.ko}</span>}
+                {x.closing && <span className="chip warn">접근</span>}
+                <span className="sit-range mono">{kmText(x.d)}</span>
               </button>
             );
           })}
-          {!orders.length && <Empty title={error ? 'ATHENA 연결 안 됨' : '받은 명령이 없습니다'}>{error || 'ATHENA 에서 작전명령이 하달되면 여기에 표시됩니다.'}</Empty>}
+          {!threats.length && <Empty title="위협 표적 없음">ATHENA 표적(반경 15km)과 접촉 보고에 적·미식별이 없습니다{p.link.athena === false ? ' (ATHENA 연결 끊김 — 표적이 갱신되지 않습니다)' : ''}</Empty>}
         </div>
       </section>
 
-      <section className="glass panel task-detail">
-        {o && st ? (
-          <>
-            <div className="td-head">
-              <div>
-                <div className="td-title">{o.task}{o.target ? ` · ${o.target.name || o.target.tn}` : ''}</div>
-                <div className="td-sub">지시 {o.log[0]?.actor || 'ATHENA'} · {shortTime(o.created, p.now)} 하달 · {o.id}{o.incident_id ? ` · ${o.incident_id}` : ''}</div>
-              </div>
-              <span className={`badge ${st.tone}`}>{st.ko}</span>
-            </div>
-            <div className="cards3">
-              <div className="mini"><small>담당</small><b>{o.assignee ? `${o.assignee.name || ''} ${o.assignee.tn || ''}` : '-'}</b></div>
-              <div className="mini"><small>표적</small><b>{o.target ? `${o.target.tn || ''} ${o.target.name || ''}` : '-'}</b></div>
-              <div className="mini"><small>교전수칙</small><b>{o.roe || '없음 (감시)'}</b></div>
-            </div>
-            <Eyebrow>LOG</Eyebrow>
-            <ul className="log">
-              {o.log.slice(-5).reverse().map((l, i) => (
-                <li key={i}><span className="mono muted">{shortTime(l.at, p.now)}</span><span className={`log-state ${ORDER_STATE[l.status]?.tone || ''}`}>{ORDER_STATE[l.status]?.ko || l.status}</span><span>{l.actor}{l.note ? ` — ${l.note}` : ''}</span></li>
-              ))}
-            </ul>
-            <div className="actions">
-              <button type="button" className="btn" disabled={!onMap} onClick={() => o.target && p.onShowTarget(o.target.id)}>표적 지도에 표시</button>
-              <LaterButton stage="5단계">정찰 지원 요청</LaterButton>
-              <LaterButton stage="3단계" className="btn-primary-later">진행 보고</LaterButton>
-            </div>
-          </>
-        ) : <Empty title="선택한 명령 없음" />}
-      </section>
-    </Page>
-  );
-}
-
-/* ───────────── 03 작전 현황 · 해상 기상 ───────────── */
-export function Status(p: PageProps) {
-  const ord = useGateway<{ orders: Order[] }>('/api/athena/orders', p.session.token, p.link.profile);
-  const inc = useGateway<{ incidents: Incident[] }>('/api/athena/incidents', p.session.token, p.link.profile);
-  const { env, error: envErr } = useEnv(p);
-  const orders = (ord.data?.orders || []).filter(o => o.status !== 'cancelled').slice(0, 6);
-  const start = Math.min(...orders.map(o => Date.parse(o.created)).filter(Number.isFinite), p.now - 3600_000);
-  const span = Math.max(1, p.now - start);
-  const pct = (t: number) => `${Math.max(0, Math.min(100, ((t - start) / span) * 100))}%`;
-  const events = (inc.data?.incidents || []).flatMap(i => i.timeline.map(e => ({ ...e, inc: i.title })))
-    .sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6);
-  const incident = activeIncident(inc.data?.incidents);
-  const forecast = (env?.forecast || []).filter((_, i) => i % 6 === 0).slice(0, 4);
-
-  return (
-    <Page p={p} eyebrow="OPS STATUS" title="작전 현황" sub={incident ? `· ${STAGE_KO[incident.stage] || incident.stage} 단계 진행` : ''} className="status">
       <section className="glass panel">
-        <Eyebrow right={<span className="mono muted">{shortTime(new Date(start).toISOString(), p.now)} → NOW</span>}>SYNC MATRIX</Eyebrow>
-        <div className="matrix">
-          {orders.map(o => {
-            const s = ORDER_STATE[o.status];
-            const endLog = o.status === 'done' ? o.log[o.log.length - 1]?.at : null;
-            const t0 = Date.parse(o.created);
-            const t1 = endLog ? Date.parse(endLog) : p.now;
+        <Eyebrow right={<button type="button" className="btn btn-primary btn-sm" onClick={() => setSheet({ type: 'ready' })}>+ 전투력 보고</button>}>FRIENDLY · 아군</Eyebrow>
+        <div className="scroll">
+          {sos.map(o => (
+            <button key={o.id} type="button" className="sit-row sos" onClick={() => p.onShowTarget(o.id)}>
+              <i className="sit-dot" />
+              <span className="sit-main"><b>{o.callsign || o.author_name} 비상</b><small>{tac.unitName(o.unit_id)} · {hhmm(o.created_at)} 발신</small></span>
+              <span className="chip warn">SOS</span>
+            </button>
+          ))}
+          {unitRows.map(unitId => {
+            const c = byUnit.find(([id]) => id === unitId)?.[1];
+            const r = ready.get(unitId)?.data;
             return (
-              <div key={o.id} className="mrow">
-                <span className="mname">{o.assignee?.name || o.assignee?.tn || '미배정'}</span>
-                <span className="mtrack">
-                  <span className={`mbar ${s?.tone || ''}`} style={{ left: pct(t0), width: `calc(${pct(t1)} - ${pct(t0)})` }}>{o.task}</span>
+              <div key={unitId} className="sit-row flat sit-unit">
+                <span className="sit-main">
+                  <b>{tac.unitName(unitId)}{unitId === me.unit_id && <em> 내 제대</em>}</b>
+                  {r
+                    ? <small>인원 {String(r.present)}/{String(r.total)} · 장비 <i className={EQUIP_KO[String(r.equipment)]?.tone}>{EQUIP_KO[String(r.equipment)]?.ko}</i> · {hhmm(ready.get(unitId)!.created_at)} 보고</small>
+                    : <small>전투력 보고 없음</small>}
                 </span>
+                {r && (
+                  <span className="sit-gauges">
+                    <span className={`sit-gauge ${level(Number(r.ammo))}`} title={`탄약 ${r.ammo}%`}><small>탄약</small><i><b style={{ width: `${Number(r.ammo)}%` }} /></i><em className="mono">{String(r.ammo)}</em></span>
+                    <span className={`sit-gauge ${level(Number(r.fuel))}`} title={`연료 ${r.fuel}%`}><small>연료</small><i><b style={{ width: `${Number(r.fuel)}%` }} /></i><em className="mono">{String(r.fuel)}</em></span>
+                  </span>
+                )}
+                {c && <span className="sit-counts mono" title="위치 보고: 정상 · 지연 · 두절"><b className="ok">{c.live}</b><b className={c.late ? 'warn' : 'muted'}>{c.late}</b><b className={c.lost ? 'bad' : 'muted'}>{c.lost}</b></span>}
               </div>
             );
           })}
-          {!orders.length && <Empty title="진행 중인 명령 없음">ATHENA 작전명령을 시간 막대로 표시합니다.</Empty>}
-        </div>
-        <div className="legend-row muted"><span className="now-mark">│ NOW</span><span className="mbar-key live" />수행 중<span className="mbar-key next" />접수·하달<span className="mbar-key done" />완료</div>
-        <div className="divider" />
-        <Eyebrow>EVENT LOG</Eyebrow>
-        <ul className="events">
-          {events.map((e, i) => (
-            <li key={i}><span className="mono muted">{shortTime(e.at, p.now)}</span><span className={e.kind === 'killchain' ? 'hot' : ''}>{e.text}</span></li>
-          ))}
-          {!events.length && <li className="muted">기록 없음</li>}
-        </ul>
-      </section>
+          {!unitRows.length && !sos.length && <Empty title="아군 보고 없음">팀원이 위치 공유를 켜거나 전투력 보고를 올리면 제대별 상태가 나옵니다</Empty>}
 
-      <section className="glass panel">
-        <Eyebrow right={env?.observed ? <span className="mono muted">자함 위치 · {shortTime(env.observed, p.now)}</span> : null}>MARINE WX</Eyebrow>
-        {env?.live ? (
-          <>
-            <div className="wx-tiles">
-              <div className={`tile ${(env.hs ?? 0) >= 2 ? 'warn' : ''}`}><small>파고 · 유의파고</small><b className="mono">{env.hs?.toFixed(1)}<i>m</i></b></div>
-              <div className="tile"><small>바람</small><b className="mono">{env.wind_cardinal}{Math.round(env.wind_kts ?? 0)}<i>kn</i></b></div>
-              <div className="tile"><small>수온 · 해상상태</small><b className="mono">{env.sst != null ? `${Math.round(env.sst)}℃` : '--'} · SS{env.sea_state}</b></div>
-              <div className="tile"><small>시정</small><b className="mono">{(env.visibility_km ?? -1) >= 0 ? `${(env.visibility_km! / 1.852).toFixed(0)}NM` : '--'}</b></div>
-            </div>
-            {forecast.length > 0 && (
-              <>
-                <div className="sub-label">파고 예보 · 기준선 2.0m</div>
-                <div className="bars">
-                  {forecast.map(f => (
-                    <div key={f.time} className="bar-col">
-                      <span className="mono">{f.hs?.toFixed(1) ?? '-'}</span>
-                      <span className={`bar ${(f.hs ?? 0) >= 2 ? 'warn' : ''}`} style={{ height: `${Math.min(100, ((f.hs ?? 0) / 3) * 100)}%` }} />
-                      <span className="mono muted">{f.time.slice(11, 16).replace(':', '')}</span>
-                    </div>
-                  ))}
-                  <span className="baseline" style={{ bottom: `${(2 / 3) * 100}%` }} />
-                </div>
-              </>
-            )}
-            {!!env.impacts?.length && <div className="est-card"><div className="est-sub">{env.impacts[0].text}</div></div>}
-          </>
-        ) : <WxUnavailable error={env?.error || envErr} />}
-      </section>
-    </Page>
-  );
-}
-
-/* ───────────── 05 무전 ───────────── */
-const DEFAULT_TACTICAL_CHANNELS: Channel[] = [
-  { id: 'ch1', name: '지휘·통제망 (Command Net)', status: 'live', participant_count: 3, created_at: '', freq: 'VHF 156.800 MHz' },
-  { id: 'ch2', name: '전술·작전망 (Tactical Net)', status: 'live', participant_count: 5, created_at: '', freq: 'UHF 243.000 MHz' },
-  { id: 'ch3', name: '화력·지원망 (Fire Support Net)', status: 'idle', participant_count: 2, created_at: '', freq: 'VHF 157.100 MHz' },
-  { id: 'ch4', name: '비상·구호망 (Guard / Distress)', status: 'active', participant_count: 8, created_at: '', freq: '243.0 MHz / MESH' },
-];
-
-function playTacticalRadioTone(type: 'open' | 'roger' | 'emergency') {
-  try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    if (type === 'open') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.2, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.1);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.1);
-    } else if (type === 'roger') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1320, ctx.currentTime);
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.07);
-      gain.gain.setValueAtTime(0.25, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.16);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.16);
-    } else if (type === 'emergency') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(900, ctx.currentTime);
-      osc.frequency.linearRampToValueAtTime(1500, ctx.currentTime + 0.15);
-      osc.frequency.linearRampToValueAtTime(900, ctx.currentTime + 0.3);
-      gain.gain.setValueAtTime(0.3, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.35);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.35);
-    }
-  } catch {}
-}
-
-function AudioPlayerButton({ url }: { url: string }) {
-  const [playing, setPlaying] = useState(false);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-
-  const toggle = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!audioRef.current) {
-      const a = new Audio(url);
-      a.onended = () => setPlaying(false);
-      a.onerror = () => setPlaying(false);
-      audioRef.current = a;
-    }
-    if (playing) {
-      audioRef.current.pause();
-      setPlaying(false);
-    } else {
-      audioRef.current.currentTime = 0;
-      audioRef.current.play().catch(() => setPlaying(false));
-      setPlaying(true);
-    }
-  };
-
-  return (
-    <button type="button" className={`audio-play-btn ${playing ? 'playing' : ''}`} onClick={toggle}>
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-        {playing ? <path d="M6 4h4v16H6V4zm8 0h4v16h-4V4z" /> : <polygon points="5 3 19 12 5 21 5 3" />}
-      </svg>
-      <span>{playing ? '재생 중...' : '음성 교신 재생'}</span>
-    </button>
-  );
-}
-
-export function Radio(p: PageProps) {
-  const rooms = useGateway<{ rooms: Channel[] }>('/api/athena/channels', p.session.token, p.link.profile, 15_000);
-  const fetchedList = rooms.data?.rooms || [];
-
-  const list = useMemo(() => {
-    const res = [...DEFAULT_TACTICAL_CHANNELS];
-    for (const r of fetchedList) {
-      if (!res.some(c => c.id === r.id)) res.push(r);
-    }
-    return res;
-  }, [fetchedList]);
-
-  const [sel, setSel] = useState<string>('ch1');
-  const room = list.find(r => r.id === sel) || list[0];
-
-  const hist = useGateway<{ history: ChannelMessage[] }>(
-    room ? `/api/athena/channels/${room.id}/history` : null,
-    p.session.token, p.link.profile, 4_000
-  );
-
-  const [localMsgs, setLocalMsgs] = useState<ChannelMessage[]>([]);
-  const [inputText, setInputText] = useState('');
-  const [volLevel, setVolLevel] = useState<number>(100);
-
-  // PTT 상태
-  const [transmitting, setTransmitting] = useState(false);
-  const [txDuration, setTxDuration] = useState(0);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const txTimerRef = useRef<number | null>(null);
-  const txStartRef = useRef<number>(0);
-  const recognitionRef = useRef<any>(null);
-  const transcriptRef = useRef<string>('');
-
-  const msgs = useMemo(() => {
-    const serverMsgs = hist.data?.history || [];
-    const map = new Map<string, ChannelMessage>();
-    for (const m of serverMsgs) {
-      if (m.id) map.set(String(m.id), m);
-    }
-    for (const m of localMsgs) {
-      if (m.id) map.set(String(m.id), m);
-    }
-    return Array.from(map.values()).sort((a, b) => {
-      const ta = new Date(a.timestamp || 0).getTime();
-      const tb = new Date(b.timestamp || 0).getTime();
-      return tb - ta;
-    });
-  }, [hist.data, localMsgs]);
-
-  const startPTT = async () => {
-    if (transmitting) return;
-    try {
-      playTacticalRadioTone('open');
-      transcriptRef.current = '';
-
-      const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      if (SpeechRec) {
-        try {
-          const rec = new SpeechRec();
-          rec.lang = 'ko-KR';
-          rec.continuous = true;
-          rec.interimResults = false;
-          rec.onresult = (e: any) => {
-            const last = e.results[e.results.length - 1];
-            if (last && last[0]) transcriptRef.current += ' ' + last[0].transcript;
-          };
-          rec.start();
-          recognitionRef.current = rec;
-        } catch {}
-      }
-
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const recorder = new MediaRecorder(stream);
-          audioChunksRef.current = [];
-          recorder.ondataavailable = e => {
-            if (e.data.size > 0) audioChunksRef.current.push(e.data);
-          };
-          recorder.start(100);
-          mediaRecorderRef.current = recorder;
-        } catch {}
-      }
-
-      setTransmitting(true);
-      txStartRef.current = Date.now();
-      setTxDuration(0);
-      txTimerRef.current = window.setInterval(() => {
-        setTxDuration(Math.floor((Date.now() - txStartRef.current) / 1000));
-      }, 300);
-    } catch {}
-  };
-
-  const stopPTT = async () => {
-    if (!transmitting) return;
-    playTacticalRadioTone('roger');
-    setTransmitting(false);
-    if (txTimerRef.current) {
-      window.clearInterval(txTimerRef.current);
-      txTimerRef.current = null;
-    }
-
-    const durationSec = Math.max(1, Math.round((Date.now() - txStartRef.current) / 1000));
-
-    if (recognitionRef.current) {
-      try { recognitionRef.current.stop(); } catch {}
-      recognitionRef.current = null;
-    }
-
-    let audioBlob: Blob | null = null;
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        const recorder = mediaRecorderRef.current;
-        await new Promise<void>(resolve => {
-          recorder.onstop = () => {
-            if (audioChunksRef.current.length > 0) {
-              audioBlob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-            }
-            recorder.stream?.getTracks().forEach(t => t.stop());
-            resolve();
-          };
-          recorder.stop();
-        });
-      } catch {}
-      mediaRecorderRef.current = null;
-    }
-
-    let audioUrl: string | null = null;
-    if (audioBlob) {
-      try {
-        const fd = new FormData();
-        fd.append('file', audioBlob, 'radio_voice.webm');
-        fd.append('duration', String(durationSec));
-        const res = await fetch('/api/radio/upload_voice', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${p.session.token}` },
-          body: fd,
-        });
-        if (res.ok) {
-          const d = await res.json();
-          audioUrl = d.url;
-        } else {
-          audioUrl = URL.createObjectURL(audioBlob);
-        }
-      } catch {
-        audioUrl = URL.createObjectURL(audioBlob);
-      }
-    }
-
-    const spokenText = transcriptRef.current.trim();
-    const messageText = spokenText
-      ? `🎙️ [음성 교신 ${durationSec}초] "${spokenText}"`
-      : `🎙️ [음성 교신 ${durationSec}초] 무전 송신 완료, 이상.`;
-
-    const myCallsign = p.session.user.callsign || p.session.user.display_name;
-
-    try {
-      const res = await fetch('/api/radio/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${p.session.token}`,
-        },
-        body: JSON.stringify({
-          channel_id: room.id,
-          message_text: messageText,
-          audio_url: audioUrl,
-          audio_duration: durationSec,
-          is_emergency: false,
-        }),
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setLocalMsgs(m => [{
-          id: d.message.id,
-          user_name: `${myCallsign} (나)`,
-          message_text: messageText,
-          audio_url: audioUrl,
-          audio_duration: durationSec,
-          timestamp: d.message.created_at,
-        }, ...m]);
-      } else {
-        setLocalMsgs(m => [{
-          id: `loc-${Date.now()}`,
-          user_name: `${myCallsign} (나)`,
-          message_text: messageText,
-          audio_url: audioUrl,
-          audio_duration: durationSec,
-          timestamp: new Date().toISOString(),
-        }, ...m]);
-      }
-    } catch {
-      setLocalMsgs(m => [{
-        id: `loc-${Date.now()}`,
-        user_name: `${myCallsign} (나)`,
-        message_text: messageText,
-        audio_url: audioUrl,
-        audio_duration: durationSec,
-        timestamp: new Date().toISOString(),
-      }, ...m]);
-    }
-  };
-
-  const handleSendText = async () => {
-    if (!inputText.trim()) return;
-    const text = inputText.trim();
-    setInputText('');
-    playTacticalRadioTone('roger');
-    const myCallsign = p.session.user.callsign || p.session.user.display_name;
-    try {
-      const res = await fetch('/api/radio/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${p.session.token}`,
-        },
-        body: JSON.stringify({
-          channel_id: room.id,
-          message_text: text,
-          is_emergency: false,
-        }),
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setLocalMsgs(m => [{
-          id: d.message.id,
-          user_name: `${myCallsign} (나)`,
-          message_text: text,
-          timestamp: d.message.created_at,
-        }, ...m]);
-      } else {
-        setLocalMsgs(m => [{
-          id: `txt-${Date.now()}`,
-          user_name: `${myCallsign} (나)`,
-          message_text: text,
-          timestamp: new Date().toISOString(),
-        }, ...m]);
-      }
-    } catch {
-      setLocalMsgs(m => [{
-        id: `txt-${Date.now()}`,
-        user_name: `${myCallsign} (나)`,
-        message_text: text,
-        timestamp: new Date().toISOString(),
-      }, ...m]);
-    }
-  };
-
-  const handleEmergencyCall = async () => {
-    if (!window.confirm(`[🚨 비상 긴급 무전 타전]\n'${room.name}' 채널 전체에 긴급 경보(MAYDAY / TIC)를 발령하시겠습니까?`)) return;
-    playTacticalRadioTone('emergency');
-    const myCallsign = p.session.user.callsign || p.session.user.display_name;
-    const alertMsg = `🚨 [긴급 호출 / MAYDAY] ${myCallsign}: 아군 긴급 교전 발생(TIC), 전 채널 즉각적인 기동 및 화력 지원 요망! 이상!`;
-
-    try {
-      const res = await fetch('/api/radio/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${p.session.token}`,
-        },
-        body: JSON.stringify({
-          channel_id: room.id,
-          message_text: alertMsg,
-          is_emergency: true,
-        }),
-      });
-      if (res.ok) {
-        const d = await res.json();
-        setLocalMsgs(m => [{
-          id: d.message.id,
-          user_name: `${myCallsign} (나)`,
-          message_text: alertMsg,
-          is_emergency: true,
-          timestamp: d.message.created_at,
-        }, ...m]);
-      }
-    } catch {
-      setLocalMsgs(m => [{
-        id: `emg-${Date.now()}`,
-        user_name: `${myCallsign} (나)`,
-        message_text: alertMsg,
-        is_emergency: true,
-        timestamp: new Date().toISOString(),
-      }, ...m]);
-    }
-  };
-
-  return (
-    <Page p={p} eyebrow="COMMS" title="무전" sub={`· ${p.session.user.callsign || p.session.user.display_name}`} className="radio">
-      {/* 1. 채널 목록 */}
-      <section className="glass panel">
-        <Eyebrow>TACTICAL CHANNELS</Eyebrow>
-        <div className="scroll">
-          {list.map((r, i) => (
-            <button
-              type="button"
-              key={r.id}
-              className={`channel ${room?.id === r.id ? 'on' : ''}`}
-              onClick={() => setSel(r.id)}
-            >
-              <span className="ch-top">
-                <b>{r.name}</b>
-                <span className="mono muted">{r.status === 'live' ? 'LIVE' : r.status === 'active' ? 'NET' : 'RX'}</span>
-              </span>
-              <span className="muted">
-                {r.freq ? `${r.freq} · ` : ''}참여 {r.participant_count}명
-              </span>
+          <div className="task-sep">임무·요청</div>
+          {tasks.slice(0, 5).map(o => (
+            <button key={o.id} type="button" className="sit-row" disabled={!o.data.target_id && !o.data.geom}
+              onClick={() => p.onShowTarget(String(o.data.target_id || o.id))}>
+              <span className="sit-main"><b>{String(o.data.title || '임무')}</b><small>{String(o.data.assignee_name || '담당 미지정')}{o.data.target_name ? ` · ${o.data.target_name}` : ''}</small></span>
+              <span className={`badge ${TASK_STATE[String(o.data.status)]?.tone || ''}`}>{TASK_STATE[String(o.data.status)]?.ko || String(o.data.status)}</span>
             </button>
           ))}
-        </div>
-        <dl className="kv small-kv">
-          <dt>신호</dt><dd className={p.link.online ? 'ok' : 'bad'}>{p.link.online ? (p.link.profile === 'sat' ? '위성망' : 'LTE 전술망') : '두절'}</dd>
-          <dt>암호화</dt><dd>AES-256 / TLS 보안</dd>
-        </dl>
-      </section>
-
-      {/* 2. PTT 송수신 패널 */}
-      <section className="glass panel ptt-panel">
-        <span className="eyebrow">ACTIVE NET</span>
-        <div className="net-name">{room?.name || '채널 선택'}</div>
-        <div className="muted">{room?.freq || 'VHF/UHF 전술 주파수'} · 참여 {room?.participant_count ?? 0}명</div>
-
-        {/* PTT 버튼: 누르고 있는 동안 음성 송신 (마우스 & 모바일 터치 지원) */}
-        <button
-          type="button"
-          className={`ptt ${transmitting ? 'transmitting' : ''}`}
-          onMouseDown={startPTT}
-          onMouseUp={stopPTT}
-          onTouchStart={e => { e.preventDefault(); startPTT(); }}
-          onTouchEnd={e => { e.preventDefault(); stopPTT(); }}
-          title="길게 눌러 음성 송신 (Push-To-Talk)"
-          aria-label="PTT 음성 송신"
-        >
-          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="9" y="3" width="6" height="11" rx="3" />
-            <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-          </svg>
-          <b>{transmitting ? 'TX ON' : 'PTT'}</b>
-          <span>{transmitting ? `송신 중 · ${txDuration}초` : '누르고 말하기'}</span>
-        </button>
-
-        <div className="actions" style={{ display: 'flex', gap: '8px', width: '100%', justifyContent: 'center' }}>
-          <button
-            type="button"
-            className="ptt-action-btn"
-            onClick={() => setVolLevel(v => (v === 100 ? 75 : v === 75 ? 50 : v === 50 ? 25 : v === 25 ? 0 : 100))}
-            title="수신 음량 조절"
-          >
-            {volLevel === 0 ? '🔇 음소거' : `🔊 음량 ${volLevel}%`}
-          </button>
-          <button
-            type="button"
-            className="ptt-action-btn danger"
-            onClick={handleEmergencyCall}
-            title="비상 긴급 호출 (MAYDAY / TIC 타전)"
-          >
-            🚨 긴급 호출
-          </button>
-        </div>
-      </section>
-
-      {/* 3. 교신 기록 & 문자 송신 */}
-      <section className="glass panel" style={{ display: 'flex', flexDirection: 'column' }}>
-        <Eyebrow right={<span className="muted">{room?.name}</span>}>COMMS LOG</Eyebrow>
-        <div className="scroll" style={{ flex: 1, minHeight: 0 }}>
-          {msgs.map((m, i) => (
-            <div key={m.id || i} className={`msg ${m.is_emergency ? 'emergency' : ''}`}>
-              <div className="msg-head">
-                <b>{m.user_name || '참여자'}</b>
-                <span className="mono muted">{shortTime(m.timestamp, p.now)}</span>
-              </div>
-              <div style={{ wordBreak: 'break-word' }}>
-                {m.message_text || (m.file_name ? `파일: ${m.file_name}` : '')}
-              </div>
-              {m.audio_url && (
-                <AudioPlayerButton url={m.audio_url} />
-              )}
+          {requests.slice(0, 4).map(o => (
+            <button key={o.id} type="button" className="sit-row" disabled={!o.data.geom} onClick={() => p.onShowTarget(o.id)}>
+              <span className="sit-main"><b>{REQ_KO[o.data.type as keyof typeof REQ_KO] || '지원 요청'}</b><small>{o.callsign || o.author_name} · {hhmm(o.created_at)}</small></span>
+              <span className={`badge ${REQ_STATE[String(o.data.status)]?.tone || ''}`}>{REQ_STATE[String(o.data.status)]?.ko || String(o.data.status)}</span>
+            </button>
+          ))}
+          {orders.map(o => (
+            <div key={o.id} className="sit-row flat">
+              <span className="sit-main"><b>{o.task}</b><small>ATHENA 명령 · {o.assignee?.name || o.assignee?.tn || '미배정'}</small></span>
+              <span className={`badge ${ORDER_STATE[o.status]?.tone || ''}`}>{ORDER_STATE[o.status]?.ko || o.status}</span>
             </div>
           ))}
-          {!msgs.length && <Empty title="교신 기록 없음">이 채널에 남은 대화가 없습니다. PTT를 눌러 교신을 시작하세요.</Empty>}
+          {!tasks.length && !requests.length && !orders.length && <p className="small muted pad">진행 중인 임무·요청이 없습니다</p>}
         </div>
-
-        {/* 무전 텍스트 송신 입력란 */}
-        <form
-          className="chat-input-row"
-          onSubmit={e => {
-            e.preventDefault();
-            handleSendText();
-          }}
-        >
-          <input
-            type="text"
-            value={inputText}
-            onChange={e => setInputText(e.target.value)}
-            placeholder="무전 교신 내용 입력 (Enter 송신)..."
-          />
-          <button type="submit" className="chat-send-btn">
-            송신
-          </button>
-        </form>
       </section>
-    </Page>
-  );
-}
 
-/* ───────────── 07 무인체 현황 ───────────── */
-const UXV = /UAV|USV|UUV|UGV|무인|드론|RQ-|MQ-|SITL/i;
-
-export function Unmanned(p: PageProps) {
-  const own = p.targets.find(isOwnShip);
-  const list = p.targets.filter(t => t.status === 'friendly' && !isOwnShip(t) && UXV.test(`${t.name || ''} ${t.symbol || ''} ${t.tn || ''}`));
-  return (
-    <Page p={p} eyebrow="UXV" title="무인체 현황" sub={`· ${list.length}대 · 보기·요청 전용`} className="uxv">
-      {list.length ? list.slice(0, 6).map(t => {
-        const upd = parseTime(t.last_update);
-        return (
-          <section key={t.id} className="glass panel uxv-card">
-            <div className="uxv-head"><TypeGlyph t={t} size={18} /><b>{targetLabel(t)}</b><span className="muted">{t.name !== targetLabel(t) ? t.name : ''}</span>
-              <span className="badge track">{TYPE_KO[t.type || ''] || t.type}</span></div>
-            <div className="muted">침로 {pad3(t.heading ?? 0)}° · {Math.round(t.speed ?? 0)}kn{t.type === 'aircraft' && t.altitude ? ` · 고도 ${Math.round(t.altitude)}m` : ''}</div>
-            <div className="meter-label"><span>배터리·연료</span><span className="muted">ATHENA 미제공</span></div>
-            <div className="meter"><span style={{ width: 0 }} /></div>
-            <div className="cards2">
-              <div className="mini"><small>기함까지</small><b className="mono">{own ? `${distanceNm(own.latitude, own.longitude, t.latitude, t.longitude).toFixed(1)}NM` : '--'}</b></div>
-              <div className="mini"><small>갱신</small><b className="mono">{mmss(upd, p.now)}</b></div>
-            </div>
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => p.onShowTarget(t.id)}>지도에서 보기</button>
-              <LaterButton stage="5단계">임무 요청</LaterButton>
-            </div>
-          </section>
-        );
-      }) : (
-        <section className="glass panel wide">
-          <Empty title="ATHENA 에 무인체로 식별되는 아군 표적이 없습니다">
-            이름·부호에 UAV·USV·UUV·무인·드론이 들어간 아군 표적을 무인체로 봅니다. 배터리·링크 상태는 ATHENA 가 아직 받지 않아 6단계(무인체 연동)에서 추가합니다.
-          </Empty>
-        </section>
-      )}
-    </Page>
-  );
-}
-
-/* ───────────── 09 함내 ───────────── */
-export function Ship(p: PageProps) {
-  return (
-    <Page p={p} eyebrow="SHIP" title="함내 정비·손상통제" className="ship">
-      <section className="glass panel wide">
-        <Empty title="함정 내부 체계 연동이 필요합니다">
-          구획도·장비 경보·정비 이력은 함정 내부 체계(정비 DB·장비 센서)에서 와야 하며, ATHENA 에는 이 정보가 없습니다. 연동 대상이 정해지면 추가합니다.
-        </Empty>
+      <section className="glass panel">
+        <Eyebrow right={<span className="muted">최근 순</span>}>LOG · 최근 상황</Eyebrow>
+        <div className="scroll">
+          {feed.map((r, i) => (
+            <button key={i} type="button" className={`sit-feed ${r.tone}`} disabled={!r.id} onClick={() => r.id && p.onShowTarget(r.id)}>
+              <span className="mono muted">{shortTime(new Date(r.at).toISOString(), p.now)}</span>
+              <span className="sit-tag">{r.tag}</span>
+              <span className="sit-text">{r.text}</span>
+            </button>
+          ))}
+          {!feed.length && <Empty title="기록 없음">접촉 보고·요청·비상과 ATHENA 사건 기록이 여기에 쌓입니다</Empty>}
+        </div>
+        <div className="sit-wx mono">
+          <span className="wx-tag">WX</span>
+          {env?.live
+            ? <>파고 <b className={(env.hs ?? 0) >= 2 ? 'warn' : ''}>{env.hs?.toFixed(1)}m</b> · 풍 {env.wind_cardinal} {Math.round(env.wind_kts ?? 0)}kn{(env.visibility_km ?? -1) >= 0 ? ` · 시정 ${(env.visibility_km! / 1.852).toFixed(0)}NM` : ''}</>
+            : <span className="muted">기상 수신 불가</span>}
+        </div>
       </section>
+
+      {sheet?.type === 'bda' && <BdaSheet targets={bdaTargets} initialId={sheet.targetId} onClose={() => setSheet(null)} />}
+      {sheet?.type === 'ready' && <ReadySheet onClose={() => setSheet(null)} />}
     </Page>
   );
 }

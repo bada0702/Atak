@@ -8,10 +8,12 @@
  * ATHENA 쪽 형상이 바뀌면 이 파일도 같이 고쳐야 한다.
  */
 import { isOwnShip, statusOf, type Target } from '../types';
+import { LAND_SYMBOLS, LAND_VIEWBOX, landBody, type LandIcon } from './land';
 
 export type Frame = 'friend' | 'hostile' | 'unknown' | 'neutral';
-export type SymbolBase = 'air' | 'surface' | 'subsurface' | 'land' | 'space' | 'bearing';
-export type SymbolMark = 'dot' | 'none' | 'helicopter' | 'command' | 'missile' | 'torpedo' | 'text' | 'ew' | 'asw';
+/** unit = 지상 부대(육군·해병, MIL-STD-2525 틀) — land.ts */
+export type SymbolBase = 'air' | 'surface' | 'subsurface' | 'land' | 'space' | 'bearing' | 'unit';
+export type SymbolMark = 'dot' | 'none' | 'helicopter' | 'command' | 'missile' | 'torpedo' | 'text' | 'ew' | 'asw' | LandIcon;
 
 export interface SymbolDef {
   id: string;
@@ -46,16 +48,22 @@ export const BUILTIN: SymbolDef[] = [
   B('ballistic_missile', '탄도미사일', 'space', 'missile', 51, 'space'),
   B('ew_bearing', 'EW 방위선', 'bearing', 'ew', 60, 'ew_bearing'),
   B('asw_bearing', 'ASW 방위선', 'bearing', 'asw', 61, 'asw_bearing'),
+  // 육군·해병 지상 부대 (부호 id = 병과 기호)
+  ...LAND_SYMBOLS.map((l, i) => B(l.id, l.name, 'unit', l.id, 100 + i, 'land')),
 ];
 
+/** 해군·공통 부호 중 단말에서 고를 수 있는 것 (접촉 보고 팔레트) */
+export const NAVY_PICK = ['ship', 'command_ship', 'submarine', 'usv', 'uuv', 'aircraft', 'helicopter', 'uav', 'missile', 'land', 'land_point'];
+
 let defs = new Map(BUILTIN.map(d => [d.id, d]));
+export const symbolDef = (id: string) => defs.get(id);
 let version = 0;
 export const symbolVersion = () => version;
 
-/** ATHENA 에서 받은 부호 목록으로 바꾼다 (사용자 정의 부호 반영) */
+/** ATHENA 에서 받은 부호 목록을 더한다 (사용자 정의 부호 반영). 내장 육군·해병 부호는 그대로 둔다. */
 export function setSymbols(list: SymbolDef[] | undefined) {
   if (!list?.length) return;
-  defs = new Map(list.map(d => [d.id, d]));
+  defs = new Map([...BUILTIN, ...list.filter(d => d.base !== 'unit')].map(d => [d.id, d]));
   version += 1;
 }
 
@@ -138,7 +146,8 @@ const BEARING: Record<string, string> = {
   asw: '<path d="M8 15 Q12 19 16 15 M5.5 12.5 Q12 19 18.5 12.5"/>',
 };
 
-function symbolBody(d: SymbolDef, frame: Frame): { stroke: string; fill: string } {
+function symbolBody(d: SymbolDef, frame: Frame, echelon?: string, hq?: boolean): { stroke: string; fill: string } {
+  if (d.base === 'unit') return landBody(d.mark as LandIcon, frame, echelon, hq);
   if (d.base === 'bearing') return { stroke: BEARING[d.mark] ?? BEARING.ew, fill: '<circle cx="12" cy="12" r="1.5"/>' };
   let stroke = frameShape(d.base, frame);
   if (d.base === 'land') stroke += P([[C - R - 1.5, C + R + 2.6], [C + R + 1.5, C + R + 2.6]]);
@@ -148,9 +157,10 @@ function symbolBody(d: SymbolDef, frame: Frame): { stroke: string; fill: string 
 }
 
 /** 어두운 테두리를 먼저 그려 밝은 지도 위에서도 묻히지 않게 한다 (ATHENA symbolSvg 와 같음) */
-function symbolSvg(d: SymbolDef, frame: Frame, color: string, px: number): string {
-  const { stroke, fill } = symbolBody(d, frame);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke-linejoin="round" stroke-linecap="round">`
+export function symbolSvg(d: SymbolDef, frame: Frame, color: string, px: number, echelon?: string, hq?: boolean): string {
+  const { stroke, fill } = symbolBody(d, frame, echelon, hq);
+  const vb = d.base === 'unit' ? LAND_VIEWBOX : '0 0 24 24';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="${vb}" fill="none" stroke-linejoin="round" stroke-linecap="round">`
     + `<g stroke="#000" stroke-opacity="0.65" stroke-width="4">${stroke}</g><g fill="#000" fill-opacity="0.65" stroke="#000" stroke-opacity="0.65" stroke-width="2.4">${fill}</g>`
     + `<g stroke="${color}" stroke-width="2">${stroke}</g><g fill="${color}" stroke="none">${fill}</g></svg>`;
 }
@@ -164,7 +174,7 @@ export const TARGET_ICON_PX = 27;
 /** 표적 심볼의 이름(같은 이름 = 같은 그림) */
 export function iconKey(t: Target): string {
   if (isOwnShip(t)) return `own|${OWN_COLOR}`;
-  return `sym|${version}|${symbolOf(t).id}|${frameOf(t.status)}|${statusOf(t).color}`;
+  return `sym|${version}|${symbolOf(t).id}|${frameOf(t.status)}|${statusOf(t).color}|${t.echelon || ''}|${t.hq ? 1 : 0}`;
 }
 
 /** 표적 심볼 SVG (px 크기) */
@@ -174,7 +184,7 @@ export function targetSvg(t: Target, px: number): string {
       + `<g stroke="#000" stroke-opacity="0.65" stroke-width="4">${OWN_SHIP}</g><g stroke="${OWN_COLOR}" stroke-width="2">${OWN_SHIP}</g>`
       + `<circle cx="12" cy="12" r="1.4" fill="${OWN_COLOR}"/></svg>`;
   }
-  return symbolSvg(symbolOf(t), frameOf(t.status), statusOf(t).color, px);
+  return symbolSvg(symbolOf(t), frameOf(t.status), statusOf(t).color, px, t.echelon, t.hq);
 }
 
 export const svgUri = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;

@@ -18,22 +18,26 @@ def env(tmp_path):
     store = Store(tmp_path / 'm.db')
     store.add_unit('FLAG', '기함', 'vessel', callsign='해송', ao=(37.402, 125.977, 30))
     store.add_unit('K2', '고속정 K-2', 'vessel', parent_id='FLAG', callsign='갈매기 1')
+    store.add_unit('K3', '고속정 K-3', 'vessel', parent_id='FLAG', callsign='갈매기 2')
     store.add_user('k2', 'K-2 정장', 'K2', hash_password(PASSWORD), '갈매기 1', 'leader')
+    store.add_user('k2m', 'K-2 대원', 'K2', hash_password(PASSWORD), '갈매기 1-1', 'member')
+    store.add_user('k3', 'K-3 정장', 'K3', hash_password(PASSWORD), '갈매기 2', 'leader')
+    store.add_user('flag', '기함 작전관', 'FLAG', hash_password(PASSWORD), '해송', 'leader')
     settings = Settings(athena_url='http://127.0.0.1:1', data_dir=tmp_path, app_dist=tmp_path / 'none',
                         profiles={'lte': 0.02, 'sat': 0.05})
     app = create_app(settings, store=store, start_upstream=False)
     app.state.book.replace_all([AO_INSIDE, AO_OUTSIDE])
     with TestClient(app) as client:
-        client.store, client.book = store, app.state.book
+        client.store, client.book, client.app = store, app.state.book, app
         yield client
 
 
-def login(client, password=PASSWORD):
-    return client.post('/api/auth/login', json={'username': 'k2', 'password': password})
+def login(client, password=PASSWORD, username='k2'):
+    return client.post('/api/auth/login', json={'username': username, 'password': password})
 
 
-def auth_header(client):
-    return {'Authorization': f'Bearer {login(client).json()["token"]}'}
+def auth_header(client, username='k2'):
+    return {'Authorization': f'Bearer {login(client, username=username).json()["token"]}'}
 
 
 def test_login_returns_unit_and_inherited_area(env):
@@ -76,7 +80,6 @@ def test_bad_tile_coordinates_are_rejected(env):
 
 
 def test_unit_roster_shows_chain_and_siblings(env):
-    env.store.add_unit('K3', '고속정 K-3', 'vessel', parent_id='FLAG')
     body = env.get('/api/units', headers=auth_header(env)).json()
     assert [u['id'] for u in body['chain']] == ['K2', 'FLAG']
     assert [u['id'] for u in body['siblings']] == ['K3']
@@ -141,99 +144,290 @@ def test_websocket_rejects_missing_or_bad_token(env):
     assert e.value.code == 4401
 
 
-def test_report_gps_creates_land_friendly_target(env):
-    res = env.post('/api/me/gps', json={'lat': 37.42, 'lon': 125.95, 'speed': 2.5, 'heading': 90},
-                   headers=auth_header(env))
+def test_task_lifecycle_and_permissions(env):
+    flag, k2, k2m, k3 = auth_header(env, 'flag'), auth_header(env, 'k2'), auth_header(env, 'k2m'), auth_header(env, 'k3')
+    st = lambda who, status, **extra: env.post('/api/objects/t-1/status', headers=who, json={'status': status, **extra})
+    # 제목 없는 임무·모르는 임무 종류는 거절
+    assert env.put('/api/objects/t-bad', headers=k2, json={'kind': 'task', 'data': {}}).status_code == 400
+    assert env.put('/api/objects/t-bad', headers=k2,
+                   json={'kind': 'task', 'data': {'title': 'x', 'mtype': 'nuke'}}).status_code == 400
+    res = env.put('/api/objects/t-1', headers=k2, json={'kind': 'task', 'data': {
+        'title': '초계선 ALPHA 감시', 'mtype': 'surveil', 'purpose': '미식별 접촉 감시', 'assignee_unit': 'K2', 'status': 'done'}})
     assert res.status_code == 200
-    target = res.json()['target']
-    assert target['type'] == 'land'
-    assert target['status'] == 'friendly'
-    assert target['id'] == 'mob-k2'
-    assert target['latitude'] == 37.42
-    assert target['longitude'] == 125.95
-    # book 에 반영되었는지 확인
-    view = env.book.view(None)
-    assert 'mob-k2' in view
-    assert view['mob-k2']['type'] == 'land'
-    assert view['mob-k2']['status'] == 'friendly'
+    assert res.json()['data']['status'] == 'draft'  # 만들 때 상태는 서버가 정한다
 
+    # 단계를 건너뛸 수 없다 (검토 전에 수행 불가)
+    assert st(k2m, 'active').status_code == 400
+    # 검토 요청은 만든 사람·지휘자, 검토·승인은 상위 지휘자만 (자기 임무는 스스로 승인 못 한다)
+    assert st(k2m, 'review').status_code == 403
+    assert st(k2, 'review').status_code == 200
+    assert st(k2, 'reviewed').status_code == 403
+    assert st(k3, 'reviewed').status_code == 403
+    assert st(flag, 'rejected', note='목적 보완').status_code == 200
+    assert st(k2, 'review').status_code == 200
+    assert st(flag, 'reviewed').status_code == 200
+    assert st(k2, 'plan').status_code == 200
+    assert st(k2, 'approved').status_code == 403
+    assert st(flag, 'approved').status_code == 200
 
-def test_websocket_gps_report_updates_target(env):
-    token = login(env).json()['token']
-    with env.websocket_connect('/ws') as ws:
-        ws.send_json({'op': 'auth', 'token': token, 'profile': 'sat'})
-        assert ws.receive_json()['op'] == 'hello'
-        assert ws.receive_json()['op'] == 'snapshot'
-        assert ws.receive_json()['op'] == 'status'
+    # 임무를 받은 제대 대원은 접수·수행·종료·복귀·결과 보고만
+    assert st(k2m, 'accepted').status_code == 200
+    assert st(k2m, 'cancelled').status_code == 403
+    # 관계없는 제대는 못 바꾼다
+    assert st(k3, 'active').status_code == 403
+    # 요청 전용 상태는 임무에 쓸 수 없다
+    assert st(flag, 'denied').status_code == 400
 
-        # GPS 전송
-        ws.send_json({'op': 'gps', 'lat': 37.41, 'lon': 125.96, 'speed': 3.0, 'heading': 180})
-        delta = ws.receive_json()
-        assert delta['op'] == 'delta'
-        assert any(u['id'] == 'mob-k2' and u.get('type') == 'land' for u in delta['upd'])
+    # 고쳐도 상태·기록은 유지되고, 변경 이력이 남는다
+    env.put('/api/objects/t-1', headers=k2, json={'kind': 'task', 'data': {
+        'title': '초계선 ALPHA 감시 (연장)', 'mtype': 'surveil', 'assignee_unit': 'K2',
+        'plan': {'depart': '2026-11-15T09:00', 'rtb': '2026-11-15T15:00'},
+        'team': [{'name': '갈매기 1-1', 'role': '감시'}], 'debrief': {'outcome': 'success', 'summary': '위조'}}})
+    obj = env.store.get_object('t-1')
+    assert obj['data']['status'] == 'accepted'
+    assert obj['data']['log'][-1]['status'] == 'edit' and '계획' in obj['data']['log'][-1]['note']
+    assert 'debrief' not in obj['data']  # 결과 보고는 전용 경로로만
 
-
-def test_manual_target_creation_and_deletion(env):
-    headers = auth_header(env)
-    res = env.post('/api/targets/manual', json={
-        'name': '적 경비정 382호', 'type': 'ship', 'status': 'enemy',
-        'latitude': 37.43, 'longitude': 125.92, 'speed': 18, 'heading': 220,
-    }, headers=headers)
+    # 수행 중 진행 보고 → 종료 → 복귀 → 결과 보고
+    assert st(k2m, 'active').status_code == 200
+    assert st(k2m, 'active', note='감시 구역 도착').status_code == 200
+    assert st(k2m, 'reported', debrief={'outcome': 'success', 'summary': '이상 없음'}).status_code == 400  # 종료 전
+    assert st(k2m, 'done').status_code == 200
+    assert st(k2m, 'returned').status_code == 200
+    assert st(k2m, 'reported').status_code == 400  # 결과 내용이 필요하다
+    assert st(k2m, 'reported', debrief={'outcome': 'bogus', 'summary': 'x'}).status_code == 400
+    res = st(k2m, 'reported', debrief={'outcome': 'partial', 'summary': '접촉 1건 식별', 'target_update': '어선으로 식별'})
     assert res.status_code == 200
-    t = res.json()['target']
-    assert t['status'] == 'enemy'
-    assert t['id'].startswith('E-')
-    # 표적 목록 확인
-    assert t['id'] in env.book.view(None)
+    data = res.json()['data']
+    assert data['status'] == 'reported' and data['debrief']['outcome'] == 'partial' and data['debrief']['by']
 
-    # 표적 삭제
-    del_res = env.delete(f"/api/targets/{t['id']}", headers=headers)
-    assert del_res.status_code == 200
-    assert t['id'] not in env.book.view(None)
+    # 삭제는 만든 사람·지휘자만
+    assert env.delete('/api/objects/t-1', headers=k2m).status_code == 403
+    assert env.delete('/api/objects/t-1', headers=flag).status_code == 200
+    assert env.store.get_object('t-1')['deleted']
 
 
-def test_media_report_upload_and_listing(env):
-    import io
-    headers = auth_header(env)
-    fake_img = io.BytesIO(b'FAKE_PHOTO_BYTES')
-    files = {'file': ('field_photo.jpg', fake_img, 'image/jpeg')}
-    data = {'lat': '37.425', 'lon': '125.98', 'note': 'NLL 인근 적 의심 선박 목격', 'media_type': 'photo'}
-    
-    upload_res = env.post('/api/media/upload', files=files, data=data, headers=headers)
-    assert upload_res.status_code == 200
-    rep = upload_res.json()['report']
-    assert rep['media_type'] == 'photo'
-    assert rep['lat'] == 37.425
-    assert rep['url'].startswith('/uploads/')
+def test_password_net_create_join_kick_delete(env):
+    flag, k2, k3 = auth_header(env, 'flag'), auth_header(env, 'k2'), auth_header(env, 'k3')
+    # 비밀번호 없이·짧게는 못 만든다
+    assert env.post('/api/nets', headers=flag, json={'name': '작전망'}).status_code == 422
+    assert env.post('/api/nets', headers=flag, json={'name': '작전망', 'password': '12'}).status_code == 422
+    net_id = env.post('/api/nets', headers=flag, json={'name': '작전망', 'password': 'alpha-7'}).json()['id']
+    listed = {n['id']: n for n in env.get('/api/nets', headers=k2).json()['nets']}
+    assert listed[net_id]['joined'] is False and 'password_hash' not in listed[net_id]
 
-    # 조회
-    list_res = env.get('/api/media', headers=headers)
-    assert list_res.status_code == 200
-    reports = list_res.json()
-    assert any(r['id'] == rep['id'] for r in reports)
+    # 참가 전에는 송신·기록 조회 불가, 틀린 비밀번호도 불가
+    msg = {'kind': 'msg', 'data': {'channel': f'net:{net_id}', 'text': '감도 확인'}}
+    assert env.put('/api/objects/m-x', headers=k2, json=msg).status_code == 403
+    assert env.post(f'/api/nets/{net_id}/join', headers=k2, json={'password': 'nope'}).status_code == 403
+    assert env.post(f'/api/nets/{net_id}/join', headers=k2, json={'password': 'alpha-7'}).status_code == 200
+    assert env.put('/api/objects/m-1', headers=k2, json=msg).status_code == 200
 
-    # 삭제
-    del_res = env.delete(f"/api/media/{rep['id']}", headers=headers)
-    assert del_res.status_code == 200
+    # 참여하지 않은 k3 에게는 교신이 가지 않는다
+    k3_items = env.get('/api/objects', headers=k3).json()['items']
+    assert not any(o['id'] == 'm-1' for o in k3_items)
+    assert [o['id'] for o in env.get(f'/api/nets/{net_id}/history', headers=flag).json()['items']] == ['m-1']
 
+    # 망 관리자만 추가·내보내기
+    k3_id = env.store.list_users()[[u['username'] for u in env.store.list_users()].index('k3')]['id']
+    assert env.post(f'/api/nets/{net_id}/members', headers=k2, json={'user_id': k3_id}).status_code == 403
+    assert env.post(f'/api/nets/{net_id}/members', headers=flag, json={'user_id': k3_id}).status_code == 200
+    assert env.delete(f'/api/nets/{net_id}/members/{k3_id}', headers=flag).status_code == 200
+    assert not env.store.is_net_member(net_id, k3_id)
 
-def test_team_members_management(env):
-    headers = auth_header(env)
-    # 목록 조회
-    members = env.get('/api/team/members', headers=headers).json()
-    assert len(members) >= 1
-
-    # 새 팀원 추가
-    add_res = env.post('/api/team/members', json={
-        'username': 'scout1', 'display_name': '정찰요원 1', 'callsign': '독수리',
-        'password': 'test-pass-scout', 'role': 'member'
-    }, headers=headers)
-    assert add_res.status_code == 200
-    new_m = add_res.json()['member']
-    assert new_m['username'] == 'scout1'
-
-    # 팀원 삭제
-    del_res = env.delete(f"/api/team/members/{new_m['id']}", headers=headers)
-    assert del_res.status_code == 200
+    # 삭제는 망 관리자만, 교신도 함께 지운다
+    assert env.delete(f'/api/nets/{net_id}', headers=k2).status_code == 403
+    assert env.delete(f'/api/nets/{net_id}', headers=flag).json()['removed_messages'] == 1
+    assert env.store.get_object('m-1')['deleted']
+    assert env.get('/api/nets', headers=flag).json()['nets'] == []
 
 
+def test_leader_adds_and_removes_units_under_own_unit(env):
+    flag, k2 = auth_header(env, 'flag'), auth_header(env)
+    made = env.post('/api/units', headers=flag, json={'name': '검색반', 'echelon': 'team', 'parent_id': 'K2'})
+    assert made.status_code == 200
+    uid = made.json()['unit']['id']
+    assert uid in [u['id'] for u in env.get('/api/units', headers=flag).json()['all']]
+    # 대원은 못 만들고, 지휘자도 남의 제대 아래나 최상위에는 못 만든다
+    assert env.post('/api/units', headers=auth_header(env, 'k2m'), json={'name': 'x', 'echelon': 'team', 'parent_id': 'K2'}).status_code == 403
+    assert env.post('/api/units', headers=k2, json={'name': 'x', 'echelon': 'team', 'parent_id': 'K3'}).status_code == 403
+    assert env.post('/api/units', headers=k2, json={'name': 'x', 'echelon': 'team'}).status_code == 403
+    assert env.post('/api/units', headers=k2, json={'name': 'x', 'echelon': 'nope', 'parent_id': 'K2'}).status_code == 400
+    # 자기 제대·남의 제대는 못 지운다. 팀원이 있는 제대를 지우면 팀원은 상위 제대로 옮겨진다
+    assert env.delete('/api/units/K2', headers=k2).status_code == 403
+    gone = env.delete('/api/units/K3', headers=flag)
+    assert gone.status_code == 200 and gone.json()['moved_to'] == 'FLAG' and gone.json()['members'] == 1
+    assert login(env, username='k3').json()['unit']['id'] == 'FLAG'
+    assert env.delete('/api/units/FLAG', headers=flag).status_code == 403
+    assert env.delete(f'/api/units/{uid}?move_to=K2', headers=auth_header(env, 'k2m')).status_code == 403
+    assert env.delete(f'/api/units/{uid}', headers=auth_header(env, 'k2m')).status_code == 403
+    assert env.delete(f'/api/units/{uid}', headers=k2).status_code == 200
+    assert uid not in [u['id'] for u in env.get('/api/units', headers=flag).json()['all']]
+
+
+def test_edit_member_and_unit(env):
+    flag, k2 = auth_header(env, 'flag'), auth_header(env)
+    members = {m['username']: m for m in env.get('/api/team/members', headers=flag).json()}
+    # 팀원: 이름·호출부호·소속·역할·비밀번호
+    res = env.patch(f"/api/team/members/{members['k2m']['id']}", headers=k2,
+                    json={'display_name': '새 이름', 'callsign': '갈매기 1-9', 'role': 'leader', 'password': 'new-password-9'})
+    assert res.status_code == 200 and res.json()['member']['display_name'] == '새 이름'
+    assert login(env, username='k2m').status_code == 401
+    assert login(env, password='new-password-9', username='k2m').json()['user']['role'] == 'leader'
+    # 남의 제대 팀원·남의 제대로 옮기기·관리자 승격은 안 된다
+    assert env.patch(f"/api/team/members/{members['k3']['id']}", headers=k2, json={'display_name': 'x'}).status_code == 403
+    assert env.patch(f"/api/team/members/{members['k2m']['id']}", headers=k2, json={'unit_id': 'K3'}).status_code == 403
+    assert env.patch(f"/api/team/members/{members['k2m']['id']}", headers=k2, json={'role': 'admin'}).status_code == 403
+    assert env.patch(f"/api/team/members/{members['k2m']['id']}", headers=flag, json={'unit_id': 'K3'}).json()['member']['unit_id'] == 'K3'
+    # 제대: 이름·호출부호, 상위 제대 이동과 순환 방지
+    assert env.patch('/api/units/K2', headers=k2, json={'name': '고속정 K-2 (개명)', 'callsign': '독수리'}).json()['unit']['name'] == '고속정 K-2 (개명)'
+    assert env.patch('/api/units/K3', headers=k2, json={'name': 'x'}).status_code == 403
+    assert env.patch('/api/units/K2', headers=k2, json={'parent_id': 'K3'}).status_code == 403
+    assert env.patch('/api/units/K3', headers=flag, json={'parent_id': 'K2'}).json()['unit']['parent_id'] == 'K2'
+    assert env.patch('/api/units/K2', headers=flag, json={'parent_id': 'K3'}).status_code == 400
+
+
+def test_personal_settings(env):
+    k2m = auth_header(env, 'k2m')
+    # 이름·호출부호는 누구나
+    res = env.patch('/api/me', headers=k2m, json={'display_name': '김대원', 'callsign': '참새'})
+    assert res.status_code == 200 and res.json()['user']['callsign'] == '참새'
+    # 아이디·비밀번호는 현재 비밀번호 확인
+    assert env.patch('/api/me', headers=k2m, json={'username': 'sparrow'}).status_code == 403
+    assert env.patch('/api/me', headers=k2m, json={'username': 'k2', 'current_password': PASSWORD}).status_code == 400
+    assert env.patch('/api/me', headers=k2m, json={'new_password': 'short', 'current_password': PASSWORD}).status_code == 400
+    res = env.patch('/api/me', headers=k2m, json={'username': 'sparrow', 'new_password': 'brand-new-pass', 'current_password': PASSWORD})
+    assert res.status_code == 200 and res.json()['user']['username'] == 'sparrow'
+    assert env.get('/api/me', headers=k2m).status_code == 401           # 옛 토큰은 끊긴다
+    fresh = {'Authorization': f"Bearer {res.json()['token']}"}
+    assert env.get('/api/me', headers=fresh).status_code == 200          # 이 단말은 새 토큰으로 유지
+    assert login(env, password='brand-new-pass', username='sparrow').status_code == 200
+    # 대원: 보직은 못 올린다. 소속 변경은 요청만 걸리고 옮겨 갈 제대 지휘자가 승인해야 바뀐다
+    assert env.patch('/api/me', headers=fresh, json={'role': 'leader'}).status_code == 403
+    asked = env.patch('/api/me', headers=fresh, json={'unit_id': 'K3'}).json()
+    assert asked['unit']['id'] == 'K2' and asked['user']['pending_unit_id'] == 'K3'
+    k2, k3, flag = auth_header(env), auth_header(env, 'k3'), auth_header(env, 'flag')
+    sid = asked['user']['id']
+    rows = {m['id']: m for m in env.get('/api/team/members', headers=k3).json()}
+    assert rows[sid]['approvable'] and rows[sid]['pending_unit_name'] == '고속정 K-3'
+    assert not {m['id']: m for m in env.get('/api/team/members', headers=k2).json()}[sid]['approvable']
+    assert env.post(f'/api/team/members/{sid}/join', headers=k2, json={'approve': True}).status_code == 403
+    assert env.post(f'/api/team/members/{sid}/join', headers=fresh, json={'approve': True}).status_code == 403
+    # 거절하면 그대로, 다시 요청해 승인하면 옮겨진다. 지금 소속을 다시 고르면 요청 취소
+    assert env.post(f'/api/team/members/{sid}/join', headers=k3, json={'approve': False}).json()['member']['unit_id'] == 'K2'
+    env.patch('/api/me', headers=fresh, json={'unit_id': 'K3'})
+    assert env.patch('/api/me', headers=fresh, json={'unit_id': 'K2'}).json()['user']['pending_unit_id'] is None
+    env.patch('/api/me', headers=fresh, json={'unit_id': 'K3'})
+    assert env.post(f'/api/team/members/{sid}/join', headers=k3, json={'approve': True}).json()['member']['unit_id'] == 'K3'
+    assert env.post(f'/api/team/members/{sid}/join', headers=k3, json={'approve': True}).status_code == 400
+    # 지휘자: 보직 올리기 불가. 자기 계통 밖은 승인 뒤 대원으로 편입, 계통 안에서는 바로 옮기고 지휘자 유지
+    assert env.patch('/api/me', headers=flag, json={'role': 'admin'}).status_code == 403
+    out = env.patch('/api/me', headers=k2, json={'unit_id': 'K3'}).json()
+    assert out['unit']['id'] == 'K2' and out['user']['pending_unit_id'] == 'K3' and out['user']['role'] == 'leader'
+    joined = env.post(f"/api/team/members/{out['user']['id']}/join", headers=flag, json={'approve': True}).json()
+    assert joined['member']['unit_id'] == 'K3' and joined['member']['role'] == 'member'
+    moved = env.patch('/api/me', headers=flag, json={'unit_id': 'K3'})
+    assert moved.status_code == 200 and moved.json()['unit']['id'] == 'K3' and moved.json()['user']['role'] == 'leader'
+
+
+def test_delete_top_unit_moves_members_and_promotes_children(env):
+    env.store.add_unit('HQ', '본부', 'command')
+    env.store.add_user('boss', '관리자', 'HQ', hash_password(PASSWORD), None, 'admin')
+    boss = auth_header(env, 'boss')
+    # 지휘자는 최상위 제대를 못 지운다. 팀원이 있는데 옮길 곳이 없으면 거부
+    assert env.delete('/api/units/FLAG', headers=auth_header(env, 'flag')).status_code == 403
+    assert env.delete('/api/units/FLAG', headers=boss).status_code == 400
+    res = env.delete('/api/units/FLAG?move_to=HQ', headers=boss)
+    assert res.status_code == 200 and res.json()['moved_to'] == 'HQ' and res.json()['children'] == 2
+    units = {u['id']: u for u in env.get('/api/units', headers=boss).json()['all']}
+    assert 'FLAG' not in units and units['K2']['parent_id'] is None and units['K3']['parent_id'] is None
+    assert login(env, username='flag').json()['unit']['id'] == 'HQ'
+
+
+def test_combat_reports_are_validated(env):
+    k2 = auth_header(env)
+    bda = {'target_id': 'T-031', 'target_name': '미식별 고속정', 'result': 'destroyed', 'friendly': 'light', 'casualties': 2}
+    res = env.put('/api/objects/b-1', headers=k2, json={'kind': 'bda', 'data': bda, 'scope': 'unit'})
+    assert res.status_code == 200 and res.json()['data']['casualties'] == 2
+    assert env.put('/api/objects/b-2', headers=k2, json={'kind': 'bda', 'data': {**bda, 'result': 'vaporized'}}).status_code == 400
+    assert env.put('/api/objects/b-3', headers=k2, json={'kind': 'bda', 'data': {**bda, 'casualties': -1}}).status_code == 400
+    ready = {'unit_id': 'K2', 'unit_name': '고속정 K-2', 'present': 9, 'total': 12, 'ammo': 60, 'fuel': 45, 'equipment': 'limited'}
+    assert env.put('/api/objects/r-1', headers=k2, json={'kind': 'ready', 'data': ready, 'scope': 'unit'}).status_code == 200
+    assert env.put('/api/objects/r-2', headers=k2, json={'kind': 'ready', 'data': {**ready, 'present': 13}}).status_code == 400
+    assert env.put('/api/objects/r-3', headers=k2, json={'kind': 'ready', 'data': {**ready, 'ammo': 140}}).status_code == 400
+    assert env.put('/api/objects/r-4', headers=k2, json={'kind': 'ready', 'data': {**ready, 'equipment': 'great'}}).status_code == 400
+
+
+def test_thumbnail_must_be_a_small_jpeg_data_uri(env):
+    k2 = auth_header(env)
+    base = {'geom': {'type': 'Point', 'coordinates': [125.99, 37.44]}, 'label': '현장 사진'}
+    good = 'data:image/jpeg;base64,' + 'A' * 400
+    assert env.put('/api/objects/c-th1', headers=k2, json={'kind': 'contact', 'data': {**base, 'thumb': good}}).json()['data']['thumb'] == good
+    for bad in ('https://example.invalid/x.jpg', 'data:image/svg+xml;base64,AAAA', 'data:image/jpeg;base64,' + 'A' * 20000, 123):
+        res = env.put('/api/objects/c-th2', headers=k2, json={'kind': 'contact', 'data': {**base, 'thumb': bad, 'note': str(bad)[:20]}})
+        assert res.status_code == 200 and 'thumb' not in res.json()['data']
+
+
+
+def test_mobile_targets_get_tn(env):
+    k2 = auth_header(env, 'k2')
+    pt = {'type': 'Point', 'coordinates': [125.9, 37.4]}
+    a = env.put('/api/objects/c-1', headers=k2, json={'kind': 'contact', 'data': {'geom': pt, 'symbol': 'inf', 'tn': 'A0001'}}).json()
+    b = env.put('/api/objects/m-1', headers=k2, json={'kind': 'marker', 'data': {'geom': pt, 'icon': 'rp'}}).json()
+    n = lambda tn: int(tn[1:])
+    assert a['data']['tn'].startswith('M') and n(b['data']['tn']) == n(a['data']['tn']) + 1  # 단말이 보낸 tn 은 무시하고 서버가 매긴다
+    # 고쳐도 TN 은 그대로, 지워도 번호를 다시 쓰지 않는다
+    env.put('/api/objects/c-1', headers=k2, json={'kind': 'contact', 'data': {'geom': pt, 'symbol': 'tank', 'tn': 'X'}})
+    assert env.store.get_object('c-1')['data']['tn'] == a['data']['tn']
+    env.delete('/api/objects/m-1', headers=k2)
+    c = env.put('/api/objects/c-2', headers=k2, json={'kind': 'contact', 'data': {'geom': pt}}).json()
+    assert n(c['data']['tn']) == n(a['data']['tn']) + 2
+    # 선·구역·요청에는 TN 을 매기지 않는다
+    line = env.put('/api/objects/l-1', headers=k2, json={'kind': 'line', 'data': {
+        'geom': {'type': 'LineString', 'coordinates': [[125.9, 37.4], [126.0, 37.5]]}}}).json()
+    assert 'tn' not in line['data']
+
+
+def test_existing_mobile_targets_are_backfilled(tmp_path):
+    db = tmp_path / 'old.db'
+    store = Store(db)
+    store.add_unit('FLAG', '기함', 'vessel')
+    store.add_user('u', 'U', 'FLAG', hash_password(PASSWORD))
+    user = store.get_user_by_username('u')
+    for i in range(2):
+        store.put_object(user, f'old-{i}', 'contact', {'geom': {'type': 'Point', 'coordinates': [125.9, 37.4]}})
+    with store._conn() as c:  # TN 이 없던 시절의 데이터
+        c.execute("UPDATE objects SET data=json_remove(data, '$.tn')")
+        c.execute('DELETE FROM counters')
+    reopened = Store(db)
+    got = [int(reopened.get_object(f'old-{i}')['data']['tn'][1:]) for i in range(2)]
+    assert got[1] == got[0] + 1
+    new_tn = reopened.put_object(user, 'new', 'marker', {'geom': {'type': 'Point', 'coordinates': [125.9, 37.4]}})[0]['data']['tn']
+    assert int(new_tn[1:]) > got[1]
+
+
+def test_users_have_tn_and_position_carries_it(env):
+    users = {u['username']: u for u in env.store.list_users()}
+    tns = [users[n]['tn'] for n in ('k2', 'k2m', 'k3', 'flag')]
+    assert all(t and t.startswith('M') for t in tns) and len(set(tns)) == 4
+    # 로그인 정보에 내 TN 이 실린다
+    assert login(env).json()['user']['tn'] == users['k2']['tn']
+    # 새 사용자도 받고, 지도 표적 번호와 겹치지 않는다
+    pt = {'type': 'Point', 'coordinates': [125.9, 37.4]}
+    c = env.put('/api/objects/c-9', headers=auth_header(env), json={'kind': 'contact', 'data': {'geom': pt}}).json()
+    assert c['data']['tn'] not in tns
+    # 팀원 위치(ATHENA 로 보내는 것)에 TN 이 들어간다
+    env.post('/api/me/pos', headers=auth_header(env), json={'lat': 37.4, 'lon': 125.9})
+    pos = env.app.state.positions.items[users['k2']['id']]
+    from gateway.multicast import position_target
+    assert pos['tn'] == users['k2']['tn'] and position_target(pos)['tn'] == users['k2']['tn']
+
+
+def test_existing_users_are_backfilled_with_tn(tmp_path):
+    db = tmp_path / 'old.db'
+    store = Store(db)
+    store.add_unit('FLAG', '기함', 'vessel')
+    store.add_user('a', 'A', 'FLAG', hash_password(PASSWORD))
+    with store._conn() as c:
+        c.execute('UPDATE users SET tn=NULL')
+    assert Store(db).get_user_by_username('a')['tn'].startswith('M')

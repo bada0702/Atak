@@ -1,30 +1,32 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useGateway, type Environment } from './athena';
+import { useOutbox } from './core/outbox';
+import { clock, trailLengthKm, useTrails } from './core/trail';
+import { activeSos, TacProvider, useTac, type Ctl, type Tac, type Theme } from './core/tactical';
 import type { Reference } from './estimate';
-import { age, distanceNm, useGeolocation } from './geo';
-import MapView, { type LngLat, type MapHandle, type MapViewState } from './map/MapView';
-import { setSymbols, type SymbolDef } from './map/ntds';
+import { SosBanner, SosButton } from './features/Sos';
+import NavPanel, { fmtT, type NavMode } from './features/NavPanel';
+import { requestRoute, useRoute } from './route/useRoute';
+import { fmtM, type RouteResponse } from './route/engine';
+import { geomCenter, hhmm, madeTargetName, ObjectDetail, ObjectSheet, RequestSheet, type Draft, type DraftKind } from './features/sheets';
+import { age, bearingDeg, distanceNm, mgrs, pad3, useGeolocation } from './geo';
+import { MARKERS, markerSvg } from './map/marks';
+import MapView, { type BaseLayer, type LngLat, type MapHandle, type MapViewState, type ScreenPt } from './map/MapView';
+import { setSymbols, svgUri, type SymbolDef } from './map/ntds';
 import MapScreen from './screens/MapScreen';
-import { Briefing, Radio, Ship, Status, Tasks, Unmanned, type PageProps } from './screens/Pages';
-import {
-  BloodhoundBar,
-  CreateHostileModal,
-  DropPinModal,
-  EmergencyBeaconOverlay,
-  MediaCaptureModal,
-  MediaViewerModal,
-  MedevacModal,
-  SupportModal,
-  TakQuickbar,
-  TeamModal,
-  type MarkerPin,
-  type MedevacReport,
-  type SupportReport,
-} from './screens/TakTools';
+import { Status, Tasks, useTaskBadge, type PageProps } from './screens/Pages';
+import { Comms, Team } from './screens/Shared';
+import WeatherScreen from './screens/Weather';
+import Copilot from './screens/Copilot';
+import Settings from './screens/Settings';
+import { distKm } from './features/missions';
+import { TaskSheet } from './features/TaskSheet';
 import { loadSession, refreshSession, saveSession } from './session';
-import { isOwnShip, type MediaReport, type SessionInfo } from './types';
+import { isOwnShip, statusOf, targetLabel, TYPE_KO, type SessionInfo, type SharedObject, type Target } from './types';
 import Login from './ui/Login';
 import NavDial, { type ScreenKey } from './ui/NavDial';
+import RadialMenu, { type RadialItem } from './ui/RadialMenu';
+import { ToastProvider, useToast } from './ui/Toast';
 import { useLink } from './useLink';
 
 function useNow(ms = 1000) {
@@ -46,6 +48,21 @@ function useViewport() {
   return size;
 }
 
+/** 단말 설정 (이 단말에만 저장) */
+function usePref<T extends string | boolean>(key: string, initial: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw == null ? initial : (typeof initial === 'boolean' ? (raw === '1') as T : raw as T);
+    } catch { return initial; }
+  });
+  const set = useCallback((x: T) => {
+    setV(x);
+    try { localStorage.setItem(key, typeof x === 'boolean' ? (x ? '1' : '0') : String(x)); } catch { /* 무시 */ }
+  }, [key]);
+  return [v, set];
+}
+
 export default function App() {
   const [session, setSession] = useState<SessionInfo | null>(loadSession);
 
@@ -65,155 +82,124 @@ export default function App() {
     refreshSession(s).then(fresh => (fresh ? signIn(fresh) : signOut()));
   }, [signOut]);
 
-  if (!session) return <Login onLogin={signIn} />;
-  return <Tactical key={session.token} session={session} onLogout={signOut} />;
+  return (
+    <ToastProvider>
+      {session ? <Tactical key={session.user.id} session={session} onLogout={signOut} onSession={signIn} /> : <Login onLogin={signIn} />}
+    </ToastProvider>
+  );
 }
 
-type Follow = { kind: 'me' } | { kind: 'target'; id: string } | null;
-const DIAL_W = 66;
-const GAP = 6;
+type Follow = { kind: 'me' } | { kind: 'target'; id: string } | { kind: 'pos'; id: string } | null;
+type Guide = { kind: 'target' | 'pos' | 'obj'; id: string } | { kind: 'point'; at: LngLat; label: string } | null;
+type Mode = { type: 'place'; kind: DraftKind | 'request' } | { type: 'draw'; kind: 'line' | 'area'; pts: LngLat[] } | null;
+type SheetState =
+  | { type: 'object'; draft: Draft }
+  | { type: 'request'; at: LngLat | null; target?: Target | null; initial?: Parameters<typeof RequestSheet>[0]['initial']; mission?: { id: string; title: string } }
+  | { type: 'task'; targetId: string }
+  | { type: 'detail'; id: string }
+  | null;
+type Radial = { x: number; y: number; items: RadialItem[]; title: string; subtitle?: string; armed: boolean; routeKey?: string } | null;
 
-function Tactical({ session, onLogout }: { session: SessionInfo; onLogout(): void }) {
-  const { targets, link, setProfile, sendGps } = useLink(session.token, onLogout);
+const DIAL_W = 72;
+const GAP = 6;
+const POS_INTERVAL = { lte: 3000, sat: 12000 };
+const POS_HEARTBEAT_MS = 20_000;
+
+/* 원형 메뉴 아이콘 */
+const I = {
+  marker: <svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>,
+  contact: <svg viewBox="0 0 24 24"><path d="M12 3l9 9-9 9-9-9z" /><path d="M12 8v5M12 16v.5" /></svg>,
+  request: <svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" /><circle cx="12" cy="12" r="9" /></svg>,
+  guide: <svg viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z" /></svg>,
+  route: <svg viewBox="0 0 24 24"><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M8 19h7a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7" /></svg>,
+  walk: <svg viewBox="0 0 24 24"><circle cx="13" cy="4" r="2" /><path d="M10 21l2-6 3 3v3M9 12l2-4 4 2 2 3M11 8l-3 2-1 3" /></svg>,
+  car: <svg viewBox="0 0 24 24"><path d="M4 16v-4l2-5h12l2 5v4z" /><circle cx="7.5" cy="16.5" r="1.8" /><circle cx="16.5" cy="16.5" r="1.8" /><path d="M4 12h16" /></svg>,
+  measure: <svg viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z" /><path d="M7 13l2 2M10 10l2 2M13 7l2 2" /></svg>,
+  area: <svg viewBox="0 0 24 24"><path d="M4 7l7-4 9 5-2 11-11 2z" /></svg>,
+  line: <svg viewBox="0 0 24 24"><path d="M3 18l6-8 5 4 7-10" /><circle cx="3" cy="18" r="1.5" /><circle cx="21" cy="4" r="1.5" /></svg>,
+  share: <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M8.2 11l7.6-3.8M8.2 13l7.6 3.8" /></svg>,
+  detail: <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 9h8M8 13h8M8 17h5" /></svg>,
+  lock: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></svg>,
+  isr: <svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>,
+  fires: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3" /><path d="M12 1v5M12 18v5M1 12h5M18 12h5" /></svg>,
+  msg: <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" /></svg>,
+  photo: <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2" /><circle cx="12" cy="13.5" r="3.5" /><path d="M8 7l2-3h4l2 3" /></svg>,
+  me: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><circle cx="12" cy="12" r="8" /></svg>,
+  info: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>,
+  plus: <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>,
+  med: <svg viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z" /></svg>,
+  edit: <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></svg>,
+  del: <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>,
+};
+const markerIcon = (id: string) => <img src={svgUri(markerSvg(id, 48))} width={24} height={24} alt="" />;
+
+function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLogout(): void; onSession(s: SessionInfo): void }) {
+  const toast = useToast();
+  const user = session.user;
+  const { targets, objects, positions, link, setProfile, sendPos, applyLocal } = useLink(session.token, user.id, onLogout);
+  const outbox = useOutbox(session.token, user.id, (e, reason) => toast(`${e.label} 거절됨: ${reason}`, 'bad', 6000), (res) => {
+    // 객체를 돌려준 응답만 반영한다 (삭제 응답 {success, id} 는 객체가 아니다)
+    if (res && res.id && res.data && typeof res.data === 'object') applyLocal(res);
+  });
   const geo = useGeolocation();
   const now = useNow();
   const vp = useViewport();
   const map = useRef<MapHandle>(null);
+
+  const [sharing, setSharing] = usePref('athena_mobile_share', true);
+  const [theme, setTheme] = usePref<Theme>('athena_mobile_theme', 'dusk');
+  const [navMode, setNavMode] = usePref<NavMode>('athena_nav_mode', 'walk');
+  const [mySymbol, setMySymbol] = usePref('athena_mobile_symbol', 'per');
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  const ctl: Ctl = { setProfile, logout: onLogout, updateSession: patch => onSession({ ...session, ...patch }), sharing, setSharing, theme, setTheme, mySymbol, setMySymbol };
+
   const [screen, setScreen] = useState<ScreenKey>('map');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [follow, setFollow] = useState<Follow>(null);
-  const [base, setBase] = useState<'vector' | 'sat'>('vector');
-  const [view, setView] = useState<MapViewState>({ zoom: 7, bearing: 0, lat: 37.2 });
+  const [base, setBase] = useState<BaseLayer>('vector');
+  const [view3d, setView3d] = usePref<boolean>('athena_map_3d', false);
+  const cycleBase = () => setBase(b => (b === 'vector' ? 'osm' : b === 'osm' ? 'sat' : 'vector'));
+  const [view, setView] = useState<MapViewState>({ zoom: 11, bearing: 0, lat: 37.45 });
   const [measuring, setMeasuring] = useState(false);
   const [measure, setMeasure] = useState<LngLat[]>([]);
+  const [mode, setMode] = useState<Mode>(null);
+  const [radial, setRadial] = useState<Radial>(null);
+  const [sheet, setSheet] = useState<SheetState>(null);
+  const [taskFocus, setTaskFocus] = useState<string | null>(null);
+  const openTask = (id: string) => { setTaskFocus(id); setScreen('tasks'); };
+  const [guide, setGuide] = useState<Guide>(null);
+  const [trail, setTrail] = useState<{ key: string; label: string } | null>(null);
+  const [asideCollapsed, setAsideCollapsed] = useState(() => window.innerHeight > window.innerWidth);
 
-  // 스마트폰 GPS 아테나 육상표적 송신 상태 (기본 켜짐)
-  const [gpsBeaconActive, setGpsBeaconActive] = useState(true);
+  const list = useMemo(() => Object.values(targets), [targets]);
+  const own = list.find(isOwnShip);
+  const selected = selectedId ? targets[selectedId] ?? null : null;
+  const mySos = Object.values(objects).some(o => activeSos(o) && o.author_id === user.id);
 
-  // ATAK 전술 도구 상태
-  const [bloodhoundId, setBloodhoundId] = useState<string | null>(null);
-  const [beaconActive, setBeaconActive] = useState(false);
-  const [droppingPin, setDroppingPin] = useState(false);
-  const [pendingPinPt, setPendingPinPt] = useState<LngLat | null>(null);
-  const [markers, setMarkers] = useState<MarkerPin[]>([]);
-  const [medevacOpen, setMedevacOpen] = useState(false);
-  const [supportModalOpen, setSupportModalOpen] = useState(false);
+  // 추정·유도의 기준: 단말 GPS 가 있으면 내 위치, 없으면 ATHENA 자함
+  const reference: Reference | null = geo.fix
+    ? { lat: geo.fix.lat, lon: geo.fix.lon, speed: (geo.fix.speed ?? 0) * 1.94384, heading: geo.fix.heading ?? 0, label: '내 위치' }
+    : own ? { lat: own.latitude, lon: own.longitude, speed: own.speed ?? 0, heading: own.heading ?? 0, label: '자함' } : null;
 
-  // 현장 미디어(사진/동영상) 및 적 표적 수동 등록/팀원 관리 상태
-  const [droppingHostile, setDroppingHostile] = useState(false);
-  const [pendingHostilePt, setPendingHostilePt] = useState<LngLat | null>(null);
-  const [mediaReports, setMediaReports] = useState<MediaReport[]>([]);
-  const [mediaCaptureOpen, setMediaCaptureOpen] = useState(false);
-  const [viewingMedia, setViewingMedia] = useState<MediaReport | null>(null);
-  const [teamModalOpen, setTeamModalOpen] = useState(false);
-
-  // 오른쪽 상황 요약 창 접기/펼치기 상태 (기본 열림: false)
-  const [asideCollapsed, setAsideCollapsed] = useState(false);
-
-  const fetchMediaReports = useCallback(async () => {
-    try {
-      const res = await fetch('/api/media', {
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setMediaReports(data.reports || []);
-      }
-    } catch { /* offline */ }
-  }, [session.token]);
-
+  // ── 내 위치 보고 (팀 공유 · ATHENA 에는 올리지 않는다) ──
+  const lastPos = useRef(0);
+  const report = useCallback((force = false) => {
+    if (!sharing || !geo.fix) return;
+    const t = Date.now();
+    if (!force && t - lastPos.current < POS_INTERVAL[link.profile]) return;
+    if (sendPos({
+      lat: geo.fix.lat, lon: geo.fix.lon, accuracy: geo.fix.accuracy, heading: geo.fix.heading, speed: geo.fix.speed,
+      symbol: mySymbol, state: mySos ? 'sos' : null,
+    })) lastPos.current = t;
+  }, [sharing, geo.fix, link.profile, sendPos, mySymbol, mySos]);
+  useEffect(() => { report(); }, [report]);
+  useEffect(() => { report(true); }, [mySos, mySymbol, link.online]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 게이트웨이에 다시 붙으면 보낼 함을 바로 비운다
+  useEffect(() => { if (link.online) outbox.flush(); }, [link.online]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    fetchMediaReports();
-  }, [fetchMediaReports]);
-
-  const handleDeleteTarget = async (id: string) => {
-    if (!window.confirm(`표적 [${id}]을(를) 격파·삭제하시겠습니까?\n이 조치는 전술 네트워크 및 아테나 본체 전체에 반영됩니다.`)) return;
-    try {
-      const res = await fetch(`/api/targets/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
-      if (res.ok) {
-        if (selectedId === id) setSelectedId(null);
-        if (bloodhoundId === id) setBloodhoundId(null);
-        if (follow?.kind === 'target' && follow.id === id) setFollow(null);
-      } else {
-        const err = await res.json().catch(() => ({}));
-        alert(`표적 삭제 실패: ${err.detail || res.statusText}`);
-      }
-    } catch (e: any) {
-      alert(`네트워크 통신 오류: ${e.message}`);
-    }
-  };
-
-  const handleDeleteMedia = async (id: string) => {
-    try {
-      const res = await fetch(`/api/media/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
-      if (res.ok) {
-        setViewingMedia(null);
-        fetchMediaReports();
-      }
-    } catch { /* offline */ }
-  };
-
-  // 스마트폰 GPS 신호를 표적으로 만들어 아테나에 육상표적으로 실시간 송신
-  const lastSentRef = useRef<number>(0);
-  useEffect(() => {
-    if (!gpsBeaconActive || !geo.fix) return;
-    const nowTs = Date.now();
-    if (nowTs - lastSentRef.current < 2500) return;
-    lastSentRef.current = nowTs;
-
-    const payload = {
-      lat: geo.fix.lat,
-      lon: geo.fix.lon,
-      heading: geo.fix.heading,
-      speed: geo.fix.speed,
-      altitude: 0,
-      accuracy: geo.fix.accuracy,
-    };
-
-    // 1) WebSocket 실시간 전송 (게이트웨이 delta)
-    sendGps(payload);
-
-    // 2) HTTP 전송 (아테나 본체 및 DB 직접 연동 보장)
-    fetch('/api/me/gps', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.token}`,
-      },
-      body: JSON.stringify(payload),
-    }).catch(() => { /* offline fallback */ });
-  }, [geo.fix, gpsBeaconActive, sendGps, session.token]);
-
-  // 주기적 전송 타이머 (정지 상태에서도 5초마다 위치 갱신)
-  useEffect(() => {
-    if (!gpsBeaconActive || !geo.fix) return;
-    const interval = window.setInterval(() => {
-      const payload = {
-        lat: geo.fix!.lat,
-        lon: geo.fix!.lon,
-        heading: geo.fix!.heading,
-        speed: geo.fix!.speed,
-        altitude: 0,
-        accuracy: geo.fix!.accuracy,
-      };
-      sendGps(payload);
-      fetch('/api/me/gps', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.token}`,
-        },
-        body: JSON.stringify(payload),
-      }).catch(() => { /* offline */ });
-    }, 5000);
-    return () => window.clearInterval(interval);
-  }, [geo.fix, gpsBeaconActive, sendGps, session.token]);
+    const id = window.setInterval(() => report(true), POS_HEARTBEAT_MS);
+    return () => window.clearInterval(id);
+  }, [report]);
 
   const envRes = useGateway<Environment>('/api/athena/environment', session.token, link.profile, 60_000);
   // ATHENA 표적 부호 정의(사용자 정의 포함) — 지도·목록 심볼을 ATHENA 와 같게 그린다
@@ -226,50 +212,310 @@ function Tactical({ session, onLogout }: { session: SessionInfo; onLogout(): voi
   }, [symRes.data]);
   const wx = envRes.data ? (envRes.data.points.find(pt => pt.kind === 'own') || envRes.data.points[0])?.env ?? null : null;
 
-  const list = useMemo(() => Object.values(targets), [targets]);
-  const own = list.find(isOwnShip);
-  const selected = selectedId ? targets[selectedId] ?? null : null;
+  // 아테나 모바일 전술 반경: 내 위치 기준 반경 20km (약 10.8 NM) 이내 적군·아군 정보 필터링 (ATHENA 화면 기준과 맞춤)
+  const TACTICAL_RADIUS_KM = 20;
+  const TACTICAL_RADIUS_NM = TACTICAL_RADIUS_KM / 1.852;
 
-  // 추정의 기준: 단말 GPS 가 있으면 내 위치, 없으면 ATHENA 자함
-  const reference: Reference | null = geo.fix
-    ? { lat: geo.fix.lat, lon: geo.fix.lon, speed: (geo.fix.speed ?? 0) * 1.94384, heading: geo.fix.heading ?? 0, label: '내 위치' }
-    : own ? { lat: own.latitude, lon: own.longitude, speed: own.speed ?? 0, heading: own.heading ?? 0, label: '자함' } : null;
+  const tacticalList = useMemo(() => {
+    const all = Object.values(targets);
+    if (!reference) return all;
+    return all.filter(t => {
+      if (isOwnShip(t)) return true; // 자함은 항상 포함
+      const d = distanceNm(reference.lat, reference.lon, t.latitude, t.longitude);
+      return d <= TACTICAL_RADIUS_NM;
+    });
+  }, [targets, reference, TACTICAL_RADIUS_NM]);
 
-  // 처음 한 번: 작전구역이 없으면 기준 위치(내 위치·자함)와 그 주변 200NM 안의 표적이 모두 보이게 맞춘다
+  // 상황 요약·위협 추정에 쓰는 목록: ATHENA 표적 + 지도에 만든 접촉 보고.
+  // 접촉 보고는 ATHENA 표적이 아니라 공유 객체라서, 따로 넣지 않으면 지도에는 보이는데 목록에는 없다.
+  const summaryList = useMemo(() => {
+    const ids = new Set(tacticalList.map(t => t.id));
+    const contacts: Target[] = Object.values(objects)
+      .filter(o => o.kind === 'contact' && o.data.geom?.type === 'Point' && !ids.has(o.id))
+      .map(o => {
+        const [lon, lat] = o.data.geom!.coordinates as [number, number];
+        return {
+          id: o.id, tn: o.data.tn ? String(o.data.tn) : undefined, name: madeTargetName(o), status: String(o.data.affiliation || 'unidentified'),
+          symbol: o.data.symbol ? String(o.data.symbol) : undefined, type: 'ship',
+          latitude: lat, longitude: lon, speed: 0, source_type: 'contact', last_update: o.updated_at || o.created_at,
+        };
+      });
+    return [...tacticalList, ...contacts];
+  }, [tacticalList, objects]);
+
+  // 전술 반경 작전구역(AO) 링: 20km
+  const tacticalAo = useMemo(() => {
+    if (session.ao) return session.ao;
+    if (reference) return { lat: reference.lat, lon: reference.lon, radius_nm: TACTICAL_RADIUS_NM, from_unit: `반경 ${TACTICAL_RADIUS_KM}km` };
+    return null;
+  }, [session.ao, reference, TACTICAL_RADIUS_NM]);
+
+  // 처음 시작 시: 전체 대한민국 지도가 아니라 내 위치(또는 자함/작전구역) 기준 반경 20km 영역에 맞춰 지도 표시
   const centered = useRef(false);
   useEffect(() => {
-    if (centered.current || session.ao || !list.length) return;
-    const ref = reference;
-    const near = list.filter(t => !ref || distanceNm(ref.lat, ref.lon, t.latitude, t.longitude) <= 200);
-    const pts: [number, number][] = near.map(t => [t.longitude, t.latitude]);
-    if (ref) pts.push([ref.lon, ref.lat]);
-    map.current?.fitPoints(pts);
+    if (centered.current) return;
+    const ref = reference || (session.ao ? { lat: session.ao.lat, lon: session.ao.lon } : null) || (own ? { lat: own.latitude, lon: own.longitude } : null);
+    if (!ref) return;
+
+    // 반경 20km 범위에 맞춰 뷰포트 맞춤 (1도 위도 ≈ 111km)
+    const R_KM = 20;
+    const dLat = R_KM / 111.0;
+    const dLon = R_KM / (111.0 * Math.cos((ref.lat * Math.PI) / 180));
+    const boxPts: [number, number][] = [
+      [ref.lon - dLon, ref.lat - dLat],
+      [ref.lon + dLon, ref.lat + dLat],
+    ];
+    map.current?.fitPoints(boxPts);
     centered.current = true;
-  }, [list, reference, session.ao]);
+  }, [reference, session.ao, own]);
 
   // 추적 고정: 대상이 움직이면 지도도 따라간다
-  const followTarget = follow?.kind === 'target' ? targets[follow.id] : undefined;
+  const followPt: LngLat | null = follow?.kind === 'target' && targets[follow.id] ? [targets[follow.id].longitude, targets[follow.id].latitude]
+    : follow?.kind === 'pos' && positions[follow.id] ? [positions[follow.id].lon, positions[follow.id].lat]
+      : follow?.kind === 'me' && geo.fix ? [geo.fix.lon, geo.fix.lat] : null;
   useEffect(() => {
-    if (followTarget) map.current?.easeTo(followTarget.longitude, followTarget.latitude);
-  }, [followTarget?.latitude, followTarget?.longitude]);
-  useEffect(() => {
-    if (follow?.kind === 'me' && geo.fix) map.current?.easeTo(geo.fix.lon, geo.fix.lat);
-  }, [follow, geo.fix]);
+    if (followPt) map.current?.easeTo(followPt[0], followPt[1]);
+  }, [followPt?.[0], followPt?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const select = (id: string | null) => {
-    setSelectedId(id);
-    if (id) setAsideCollapsed(false); // 표적을 선택하면 상세 정보가 보이도록 자동으로 펼친다
-    if (follow?.kind === 'target' && follow.id !== id) setFollow(null);
-    const t = id ? targets[id] : null;
-    if (t) map.current?.easeTo(t.longitude, t.latitude);
+  const flyTo = (lon: number, lat: number, zoom?: number) => {
+    setScreen('map');
+    map.current?.flyTo(lon, lat, zoom ?? Math.max(view.zoom, 11));
   };
   const showTarget = (id: string) => {
-    setScreen('map');
     setAsideCollapsed(false);
-    const t = targets[id];
     setSelectedId(id);
-    if (t) map.current?.flyTo(t.longitude, t.latitude, Math.max(view.zoom, 9));
+    const t = targets[id];
+    if (t) flyTo(t.longitude, t.latitude, Math.max(view.zoom, 9));
+    else {
+      // 지도에 만든 접촉 보고·마커를 표적으로 건 임무
+      const g = objects[id]?.data.geom;
+      if (g) { const c = geomCenter(g); setSelectedId(null); flyTo(c[0], c[1], Math.max(view.zoom, 13)); }
+    }
   };
+  const focusObject = (id: string) => {
+    const g = objects[id]?.data.geom;
+    if (g) { const c = geomCenter(g); flyTo(c[0], c[1]); }
+  };
+  const showPosition = (uid: string) => {
+    const p = positions[uid];
+    if (p) { flyTo(p.lon, p.lat, Math.max(view.zoom, 13)); setFollow({ kind: 'pos', id: uid }); }
+  };
+  const locateMe = () => {
+    if (geo.fix) { setFollow({ kind: 'me' }); flyTo(geo.fix.lon, geo.fix.lat, Math.max(view.zoom, 13)); }
+    else if (own) flyTo(own.longitude, own.latitude, 10);
+    else toast(geo.error || 'GPS 위치를 잡는 중입니다', 'warn');
+  };
+  const myLngLat = (): LngLat | null => (geo.fix ? [geo.fix.lon, geo.fix.lat] : null);
+
+  // ── 공유 조작 ──
+  const openDraft = (kind: DraftKind, at: LngLat, data?: Draft['data']) =>
+    setSheet({ type: 'object', draft: { kind, geom: { type: 'Point', coordinates: at }, data } });
+  const shareText = (text: string, at?: LngLat) => {
+    const msg = { channel: 'all', text, ...(at ? { geom: { type: 'Point' as const, coordinates: at } } : {}) };
+    // TacProvider 밖이라 직접 만든다 (교신망 전체 공유)
+    tacPut.current?.('msg', msg, { label: '교신 · 전체망' });
+    toast(link.online ? '전체망에 공유' : '통신 두절 · 보낼 함에 저장', link.online ? 'ok' : 'warn');
+  };
+  const tacPut = useRef<Tac['put'] | null>(null);
+
+  const targetSummary = (t: Target) => {
+    const st = statusOf(t);
+    return `[표적] ${targetLabel(t)} ${st.ko} ${TYPE_KO[t.type || ''] || ''} · ${mgrs(t.latitude, t.longitude)} · ${pad3(t.heading ?? 0)}° ${Math.round(t.speed ?? 0)}kn`;
+  };
+  const reportAtTarget = (t: Target) => openDraft('contact', [t.longitude, t.latitude], {
+    label: targetLabel(t), note: `ATHENA 표적 ${t.id} 관측`, affiliation: t.status === 'danger' ? 'enemy' : t.status || 'unidentified',
+    symbol: t.symbol || t.type || 'ship',
+  });
+
+  // ── 이동 경로(항적) ──
+  const teamPositions = useMemo(() => Object.values(positions).filter(p => p.user_id !== user.id), [positions, user.id]);
+  const trails = useTrails(geo.fix, list, teamPositions);
+  const trailPts = useMemo(() => (trail ? trails.get(trail.key).slice() : null), [trail, trails]);
+  const toggleTrail = (key: string, label: string) => {
+    if (trail?.key === key) return setTrail(null);
+    setTrail({ key, label });
+    if (trails.get(key).length < 2) toast(`${label}: 아직 기록된 경로가 없습니다. 이동하면 여기부터 그려집니다`, 'info', 5000);
+  };
+  const trailItem = (key: string, label: string, text = '이동 경로'): RadialItem => ({
+    key: 'trail', label: trail?.key === key ? '경로 끄기' : text, icon: I.line, onSelect: () => toggleTrail(key, label),
+  });
+
+  // ── 원형 메뉴 ──
+  // ── 원형 메뉴 '경로': 내 위치에서 직선 · 도보 · 차량. 메뉴를 열면 바로 계산을 시작해 거리·시간을 항목 이름에 채운다 ──
+  const routeLabels = (res: RouteResponse | null, failed: string | null) => (m: 'walk' | 'drive') => {
+    const ko = m === 'walk' ? '도보 경로' : '차량 경로';
+    if (!reference) return `${ko} · 내 위치 없음`;
+    if (failed) return `${ko} · 계산 실패`;
+    if (!res) return `${ko} · 계산 중…`;
+    const r = res.routes[m];
+    return r ? `${ko} · ${fmtM(r.dist + r.offStart + r.offEnd)} · ${fmtT(r.time)}` : `${ko} · 경로 없음`;
+  };
+  const routeItem = (g: NonNullable<Guide>, to: LngLat, label = (m: 'walk' | 'drive') => routeLabels(null, null)(m)): RadialItem => {
+    const go = (m: NavMode) => { setNavMode(m); setGuide(g); setScreen('map'); };
+    const straight = reference ? distanceNm(reference.lat, reference.lon, to[1], to[0]) * 1852 : null;
+    return {
+      key: 'route', label: '경로', icon: I.route, children: [
+        { key: 'line', label: straight != null ? `직선 유도선 · ${fmtM(straight)} · ${pad3(bearingDeg(reference!.lat, reference!.lon, to[1], to[0]))}°` : '직선 유도선', icon: I.guide, onSelect: () => go('line') },
+        { key: 'walk', label: label('walk'), icon: I.walk, onSelect: () => go('walk') },
+        { key: 'drive', label: label('drive'), icon: I.car, onSelect: () => go('drive') },
+      ],
+    };
+  };
+  /** 메뉴를 열고 도보·차량 경로를 미리 계산해, 끝나면 열린 메뉴의 '경로' 항목 이름을 바꾼다 (같은 메뉴가 열려 있을 때만) */
+  const openWithRoute = (menu: NonNullable<Radial>, g: NonNullable<Guide>, to: LngLat) => {
+    const key = `${to[0].toFixed(5)},${to[1].toFixed(5)}:${Date.now()}`;
+    const patch = (label: (m: 'walk' | 'drive') => string) => (r: Radial) =>
+      r && r.routeKey === key ? { ...r, items: r.items.map(it => (it.key === 'route' ? routeItem(g, to, label) : it)) } : r;
+    // 위성망이거나 60km 넘게 멀면 미리 계산하지 않는다 (타일 데이터 절약) — 고르면 그때 계산한다
+    const far = reference ? distanceNm(reference.lat, reference.lon, to[1], to[0]) * 1.852 > 60 : true;
+    const skip = !reference || link.profile === 'sat' || far;
+    const plain = (m: 'walk' | 'drive') => (!reference ? routeLabels(null, null)(m) : m === 'walk' ? '도보 경로' : '차량 경로');
+    setRadial({ ...menu, routeKey: key, items: menu.items.map(it => (it.key === 'route' ? routeItem(g, to, skip ? plain : undefined) : it)) });
+    if (skip || !reference) return;
+    requestRoute(session.token, [reference.lon, reference.lat], to, ['walk', 'drive'])
+      .then(res => setRadial(patch(routeLabels(res, null))))
+      .catch(e => setRadial(patch(routeLabels(null, e instanceof Error ? e.message : String(e)))));
+  };
+
+  const pointMenu = (at: ScreenPt, pt: LngLat, armed: boolean) => openWithRoute({
+    x: at.x, y: at.y, armed, title: '지점 메뉴', subtitle: `MGRS ${mgrs(pt[1], pt[0], 4)}`,
+    items: [
+      { key: 'marker', label: '마커', icon: I.marker, onSelect: () => openDraft('marker', pt),
+        children: MARKERS.map(m => ({ key: m.id, label: m.ko, icon: markerIcon(m.id), onSelect: () => openDraft('marker', pt, { icon: m.id }) })) },
+      { key: 'contact', label: '접촉 보고', icon: I.contact, tone: 'danger', onSelect: () => openDraft('contact', pt) },
+      { key: 'request', label: '요청', icon: I.request, tone: 'warn', onSelect: () => setSheet({ type: 'request', at: pt, initial: 'isr' }),
+        children: [
+          { key: 'medevac', label: '후송', icon: I.med, tone: 'danger', onSelect: () => setSheet({ type: 'request', at: pt, initial: 'medevac' }) },
+          { key: 'isr', label: '정찰', icon: I.isr, onSelect: () => setSheet({ type: 'request', at: pt, initial: 'isr' }) },
+          { key: 'fires', label: '화력', icon: I.fires, onSelect: () => setSheet({ type: 'request', at: pt, initial: 'fires' }) },
+          { key: 'qrf', label: '증원', icon: I.plus, onSelect: () => setSheet({ type: 'request', at: pt, initial: 'qrf' }) },
+          { key: 'cas', label: '근접항공', icon: I.guide, onSelect: () => setSheet({ type: 'request', at: pt, initial: 'cas' }) },
+          { key: 'resupply', label: '재보급', icon: I.detail, onSelect: () => setSheet({ type: 'request', at: pt, initial: 'resupply' }) },
+        ] },
+      routeItem({ kind: 'point', at: pt, label: `지점 ${mgrs(pt[1], pt[0], 4)}` }, pt),
+      { key: 'measure', label: '측정', icon: I.measure, onSelect: () => { setMeasuring(true); setMeasure([pt]); } },
+      { key: 'area', label: '구역', icon: I.area, onSelect: () => setMode({ type: 'draw', kind: 'area', pts: [pt] }) },
+      { key: 'line', label: '선', icon: I.line, onSelect: () => setMode({ type: 'draw', kind: 'line', pts: [pt] }) },
+      trailItem('me', '내 이동 경로', '내 경로'),
+      { key: 'share', label: '좌표 공유', icon: I.share, onSelect: () => {
+        const text = `📍 MGRS ${mgrs(pt[1], pt[0], 5)}`;
+        navigator.clipboard?.writeText(text).catch(() => {});
+        shareText(text, pt);
+      } },
+    ],
+  }, { kind: 'point', at: pt, label: `지점 ${mgrs(pt[1], pt[0], 4)}` }, pt);
+
+  const targetMenu = (t: Target, at: ScreenPt) => {
+    const linkedObj = objects[t.id] || Object.values(objects).find(o =>
+      (o.data?.target_id === t.id || (o.kind === 'contact' && o.data?.geom?.type === 'Point' && distKm(o.data.geom.coordinates[1], o.data.geom.coordinates[0], t.latitude, t.longitude) <= 0.8))
+    );
+    openWithRoute({
+      x: at.x, y: at.y, armed: false, title: targetLabel(t), subtitle: `${statusOf(t).ko} ${TYPE_KO[t.type || ''] || ''} · ${Math.round(t.speed ?? 0)}kn`,
+      items: [
+        { key: 'detail', label: '상세', icon: I.detail, onSelect: () => setAsideCollapsed(false) },
+        { key: 'lock', label: follow?.kind === 'target' && follow.id === t.id ? '고정 해제' : '추적 고정', icon: I.lock,
+          onSelect: () => setFollow(f => (f?.kind === 'target' && f.id === t.id ? null : { kind: 'target', id: t.id })) },
+        routeItem({ kind: 'target', id: t.id }, [t.longitude, t.latitude]),
+        trailItem(`t:${t.id}`, targetLabel(t)),
+        trailItem('me', '내 이동 경로', '내 경로'),
+        ...(!isOwnShip(t) ? [{
+          key: 'del', label: '삭제', icon: I.del, tone: 'danger' as const,
+          onSelect: () => {
+            const delId = linkedObj ? linkedObj.id : t.id;
+            if (window.confirm(`'${t.name || targetLabel(t)}' 표적을 삭제하시겠습니까?`)) {
+              outbox.enqueue({ key: `obj:${delId}`, method: 'DELETE', path: `/api/objects/${encodeURIComponent(delId)}`, label: '표적 삭제' });
+              applyLocal({ id: delId, deleted: true });
+              toast('표적이 삭제되었습니다', 'ok');
+            }
+          }
+        }] : []),
+      ],
+    }, { kind: 'target', id: t.id }, [t.longitude, t.latitude]);
+  };
+
+  const objectMenu = (o: SharedObject, at: ScreenPt) => {
+    const label = o.data.label || (o.kind === 'contact' ? '접촉 보고' : o.kind === 'marker' ? '마커' : '표적');
+    const oc = o.data.geom ? geomCenter(o.data.geom) as LngLat : null;
+    const open = (menu: NonNullable<Radial>) => (oc ? openWithRoute(menu, { kind: 'obj', id: o.id }, oc) : setRadial(menu));
+    open({
+      x: at.x, y: at.y, armed: false, title: label, subtitle: `${o.callsign || o.author_name} · ${hhmm(o.created_at)}`,
+      items: [
+        { key: 'detail', label: '상세', icon: I.detail, onSelect: () => setSheet({ type: 'detail', id: o.id }) },
+        // 수정: 만든 사람·지휘자·관리자 (권한은 서버가 다시 확인한다)
+        ...(['marker', 'contact', 'line', 'area'].includes(o.kind) && o.data.geom && (o.author_id === user.id || user.role !== 'member') ? [{
+          key: 'edit', label: '수정', icon: I.edit,
+          onSelect: () => setSheet({ type: 'object', draft: { kind: o.kind as DraftKind, geom: o.data.geom!, id: o.id, data: o.data, scope: o.scope } }),
+        }] : []),
+        ...(oc ? [routeItem({ kind: 'obj', id: o.id }, oc)] : []),
+        {
+          key: 'del', label: '삭제', icon: I.del, tone: 'danger',
+          onSelect: () => {
+            if (window.confirm('이 표적을 삭제하시겠습니까?')) {
+              outbox.enqueue({ key: `obj:${o.id}`, method: 'DELETE', path: `/api/objects/${encodeURIComponent(o.id)}`, label: '표적 삭제' });
+              applyLocal({ id: o.id, deleted: true });
+              toast('표적이 삭제되었습니다', 'ok');
+            }
+          }
+        },
+      ]
+    });
+  };
+
+  const positionMenu = (uid: string, at: ScreenPt) => {
+    const p = positions[uid];
+    if (!p) return;
+    openWithRoute({
+      x: at.x, y: at.y, armed: false, title: p.callsign || p.display_name, subtitle: `팀원 · ${age(p.t, Date.now())} 전 보고`,
+      items: [
+        { key: 'msg', label: '교신', icon: I.msg, onSelect: () => setScreen('radio') },
+        routeItem({ kind: 'pos', id: uid }, [p.lon, p.lat]),
+        { key: 'lock', label: '지도 고정', icon: I.lock, onSelect: () => setFollow({ kind: 'pos', id: uid }) },
+        trailItem(`p:${uid}`, p.callsign || p.display_name),
+        { key: 'info', label: '위치 정보', icon: I.info, onSelect: () => toast(`${p.callsign || p.display_name} · MGRS ${mgrs(p.lat, p.lon, 5)} · ${age(p.t, Date.now())} 전 보고${p.accuracy ? ` · ±${p.accuracy}m` : ''}`, 'info', 6000) },
+        { key: 'medevac', label: '후송 요청', icon: I.med, tone: 'danger', onSelect: () => setSheet({ type: 'request', at: [p.lon, p.lat], initial: 'medevac' }) },
+      ],
+    }, { kind: 'pos', id: uid }, [p.lon, p.lat]);
+  };
+
+  const onPick = (pt: LngLat) => {
+    if (!mode) return;
+    if (mode.type === 'place') {
+      setMode(null);
+      if (mode.kind === 'request') setSheet({ type: 'request', at: pt });
+      else openDraft(mode.kind, pt);
+    } else {
+      setMode({ ...mode, pts: [...mode.pts, pt] });
+    }
+  };
+  const finishDraw = () => {
+    if (mode?.type !== 'draw') return;
+    const need = mode.kind === 'line' ? 2 : 3;
+    if (mode.pts.length < need) { toast(`점을 ${need}개 이상 찍으세요`, 'warn'); return; }
+    setSheet({ type: 'object', draft: {
+      kind: mode.kind,
+      geom: mode.kind === 'line' ? { type: 'LineString', coordinates: mode.pts } : { type: 'Polygon', coordinates: [[...mode.pts, mode.pts[0]]] },
+    } });
+    setMode(null);
+  };
+
+  // ── 유도선 ──
+  const guideTo: { at: LngLat; label: string } | null = (() => {
+    if (!guide) return null;
+    if (guide.kind === 'point') return { at: guide.at, label: guide.label };
+    if (guide.kind === 'target') { const t = targets[guide.id]; return t ? { at: [t.longitude, t.latitude], label: targetLabel(t) } : null; }
+    if (guide.kind === 'pos') { const p = positions[guide.id]; return p ? { at: [p.lon, p.lat], label: p.callsign || p.display_name } : null; }
+    const o = objects[guide.id];
+    return o?.data.geom ? { at: geomCenter(o.data.geom), label: o.data.label || (o.kind === 'sos' ? `SOS ${o.callsign || o.author_name}` : '공유 지점') } : null;
+  })();
+  const guideLine: [LngLat, LngLat] | null = guideTo && reference ? [[reference.lon, reference.lat], guideTo.at] : null;
+  // 도로 경로 (도보·차량): 유도 대상이 정해지면 둘 다 계산해 거리·시간을 비교하고, 고른 방식을 지도에 그린다
+  const nav = useRoute(session.token, reference ? [reference.lon, reference.lat] : null, guideTo?.at ?? null);
+  const navRoute = guideTo && navMode !== 'line' ? nav.res?.routes[navMode] ?? null : null;
+  const mapRoute = useMemo(() => (navRoute ? {
+    mode: navRoute.mode, coords: navRoute.coords, end: navRoute.end,
+    start: reference ? [reference.lon, reference.lat] as LngLat : navRoute.start,
+    turns: navRoute.steps.filter(st => !['depart', 'arrive', 'straight'].includes(st.turn)).map(st => st.at),
+  } : null), [navRoute, reference?.lon, reference?.lat]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 지도 가운데를 패널에 가리지 않는 영역으로 맞춘다
   const portrait = vp.h > vp.w;
@@ -281,223 +527,224 @@ function Tactical({ session, onLogout }: { session: SessionInfo; onLogout(): voi
       : portrait
         ? { left: DIAL_W, right: 0, top: 90, bottom: Math.round(vp.h * 0.46) }
         : { left: DIAL_W + 60, right: asideW + GAP * 2, top: 90, bottom: 0 };
+  // 경로 안내 패널(오른쪽 · 세로 화면은 위)이 열려 있으면 그만큼 비워 두고 경로를 맞춘다 (패널에 가려지지 않게)
+  const navOpen = !!guideTo && screen === 'map';
+  const NAV_PANEL_W = 360 + 52 + GAP * 2;
+  const mapPadding = !navOpen ? padding
+    : portrait ? { ...padding, top: padding.top + Math.round(vp.h * 0.4) }
+      : { ...padding, right: padding.right + Math.min(NAV_PANEL_W, Math.max(0, vp.w - padding.left - padding.right - 240)) };
 
   const pageProps: PageProps = {
-    session, targets: list, geo, link, now, onProfile: setProfile, onLogout, onShowTarget: showTarget,
+    session, targets: tacticalList, geo, link, now, onShowTarget: showTarget,
+    onClose: () => setScreen('map'),
   };
 
-  const bloodhoundTarget = bloodhoundId ? targets[bloodhoundId] : null;
-  const bloodhoundLine: [LngLat, LngLat] | null = bloodhoundTarget && reference
-    ? [[reference.lon, reference.lat], [bloodhoundTarget.longitude, bloodhoundTarget.latitude]]
-    : null;
+  const mapObjects = useMemo(() => Object.values(objects).filter(o => o.kind !== 'msg' && o.kind !== 'bda' && o.kind !== 'ready'
+    && !(o.kind === 'sos' && !activeSos(o))
+    && !(o.kind === 'request' && ['done', 'cancelled', 'denied'].includes(String(o.data.status)))), [objects]);
+
+  const picking = !!mode;
 
   return (
-    <div className={`app ${asideCollapsed ? 'aside-collapsed' : ''}`}>
-      <MapView ref={map} token={session.token} targets={list} me={geo.fix} ao={session.ao} selectedId={selectedId}
-        base={base} padding={padding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
-        bloodhoundLine={bloodhoundLine} markers={markers} mediaReports={mediaReports}
-        droppingPin={droppingPin} droppingHostile={droppingHostile}
-        onSelect={select} onUserMove={() => setFollow(null)} onView={setView}
-        onMeasurePoint={pt => setMeasure(m => (m.length >= 2 ? [pt] : [...m, pt]))}
-        onDropPinClick={pt => { setPendingPinPt(pt); setDroppingPin(false); }}
-        onDropHostileClick={pt => { setPendingHostilePt(pt); setDroppingHostile(false); }}
-        onMediaClick={rep => setViewingMedia(rep)} />
-      <div className="map-grid" aria-hidden />
-      {screen !== 'map' && <div className="page-veil" />}
-
-      {/* ATAK 비상 비콘 오버레이 */}
-      <EmergencyBeaconOverlay active={beaconActive} geo={geo} onDeactivate={() => setBeaconActive(false)} />
-
-      {/* ATAK 블러드하운드 인터셉트 HUD 바 */}
-      {bloodhoundTarget && (
-        <BloodhoundBar target={bloodhoundTarget} reference={reference} onClose={() => setBloodhoundId(null)} />
-      )}
-
-      {/* 핀 드롭 모달 */}
-      {pendingPinPt && (
-        <DropPinModal
-          lat={pendingPinPt[1]}
-          lon={pendingPinPt[0]}
-          onClose={() => setPendingPinPt(null)}
-          onAdd={pin => { setMarkers(m => [...m, pin]); setPendingPinPt(null); }}
-        />
-      )}
-
-      {/* 적 표적 수동 등록 모달 */}
-      {pendingHostilePt && (
-        <CreateHostileModal
-          lat={pendingHostilePt[1]}
-          lon={pendingHostilePt[0]}
-          token={session.token}
-          onClose={() => setPendingHostilePt(null)}
-          onCreated={() => setPendingHostilePt(null)}
-        />
-      )}
-
-      {/* 스마트폰 현장 사진/동영상 촬영 모달 */}
-      {mediaCaptureOpen && (
-        <MediaCaptureModal
-          token={session.token}
-          geo={geo}
-          onClose={() => setMediaCaptureOpen(false)}
-          onUploaded={() => {
-            setMediaCaptureOpen(false);
-            fetchMediaReports();
+    <TacProvider ctl={ctl} session={session} geo={geo} link={link} now={now} targets={targets} objects={objects}
+      positions={positions} outbox={outbox} applyLocal={applyLocal}>
+      <TacBridge onPut={fn => { tacPut.current = fn; }} />
+      <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''}`}>
+        <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} ao={tacticalAo} selectedId={selectedId}
+          base={base} view3d={view3d} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
+          guideLine={navRoute ? null : guideLine} route={mapRoute} trail={trailPts} positions={teamPositions} objects={mapObjects} now={now}
+          draft={mode?.type === 'draw' ? { kind: mode.kind, pts: mode.pts } : null} picking={picking}
+          onPick={onPick}
+          onSelect={(id, at) => {
+            setSelectedId(id);
+            if (follow?.kind === 'target' && follow.id !== id) setFollow(null);
+            const t = id ? targets[id] : null;
+            if (t && at) targetMenu(t, at);
           }}
-        />
-      )}
-
-      {/* 현장 미디어 상세 뷰어 모달 */}
-      {viewingMedia && (
-        <MediaViewerModal
-          report={viewingMedia}
-          token={session.token}
-          onClose={() => setViewingMedia(null)}
-          onDeleted={handleDeleteMedia}
-        />
-      )}
-
-      {/* 팀원 편성 및 관리 모달 */}
-      {teamModalOpen && (
-        <TeamModal
-          token={session.token}
-          currentUserId={session.user.id}
-          onClose={() => setTeamModalOpen(false)}
-        />
-      )}
-
-      {/* 9-Line MEDEVAC 모달 */}
-      {medevacOpen && (
-        <MedevacModal
-          geo={geo}
-          onClose={() => setMedevacOpen(false)}
-          onSubmit={(rep: MedevacReport) => {
-            alert(`[9-Line MEDEVAC 전송 완료]\n위치: ${rep.line1_location}\n우선순위: ${rep.line3_precedence}`);
-            setMedevacOpen(false);
+          onPositionTap={positionMenu}
+          onObjectTap={(id, at) => {
+            const o = objects[id];
+            if (o && at) objectMenu(o, at);
+            else setSheet({ type: 'detail', id });
           }}
-        />
-      )}
+          onLongPress={(at, pt, armed) => { if (screen === 'map' && !mode) pointMenu(at, pt, armed); }}
+          onUserMove={() => setFollow(null)} onView={setView}
+          onMeasurePoint={pt => setMeasure(m => (m.length >= 2 ? [pt] : [...m, pt]))} />
+        <div className="map-grid" aria-hidden />
+        {screen !== 'map' && <div className="page-veil" />}
 
-      {/* 전술 지원 요청 모달 (지원인력, 드론, 폭격기, 보급) */}
-      {supportModalOpen && (
-        <SupportModal
-          geo={geo}
-          target={selected}
-          callsign={session.user.callsign}
-          onClose={() => setSupportModalOpen(false)}
-          onSubmit={(rep: SupportReport) => {
-            if (rep.lat != null && rep.lon != null) {
-              const pinType: 'rp' | 'poi' | 'danger' | 'lz' =
-                rep.category === 'personnel' ? 'rp' :
-                rep.category === 'drone' ? 'poi' :
-                rep.category === 'bomber' ? 'danger' : 'lz';
+        <Dial active={screen} onChange={k => { setScreen(k); setMeasuring(false); setMode(null); }}
+          sos={<SosButton myActive={mySos} fallback={() => map.current?.center() ?? null} onRaise={() => report(true)} />} />
 
-              const newPin: MarkerPin = {
-                id: rep.id,
-                lat: rep.lat,
-                lon: rep.lon,
-                label: `[${rep.categoryName}] ${rep.subType.split('(')[0].trim()}`,
-                type: pinType,
-                createdAt: rep.createdAt,
-              };
-              setMarkers(m => [...m, newPin]);
-            }
-
-            alert(
-              `[전술 지원 요청 타전 완료]\n` +
-              `■ 구분: [${rep.categoryName}] ${rep.subType}\n` +
-              `■ 우선순위: ${rep.priority}\n` +
-              `■ 지원 지점: ${rep.location}\n` +
-              `■ 무전/호출: ${rep.callsign}\n` +
-              (rep.remarks ? `■ 요청사항: ${rep.remarks}\n` : '') +
-              `\n사령부 C2 통제소 및 지원부대에 전술 데이터가 전송되었으며 지도에 마커가 등록되었습니다.`
-            );
-            setSupportModalOpen(false);
-          }}
-        />
-      )}
-
-      <NavDial active={screen} onChange={k => { setScreen(k); setMeasuring(false); }} />
-
-      {/* ATAK 상단 전술 메뉴바 (지도 제어: 확대/축소/위성/측정/내위치 + 전술 기능: 추적/적등록/카메라/마킹/팀원/지원요청/구호/비콘) */}
-      {screen === 'map' && (
-        <div className="tak-topbar">
-          <TakQuickbar
-            base={base}
-            measuring={measuring}
-            followingMe={follow?.kind === 'me'}
-            canLocate={!!geo.fix || !!own}
-            onZoomIn={() => map.current?.zoomBy(1)}
-            onZoomOut={() => map.current?.zoomBy(-1)}
-            onToggleBase={() => setBase(b => (b === 'sat' ? 'vector' : 'sat'))}
-            onToggleMeasure={() => { setMeasuring(m => !m); setMeasure([]); }}
-            onLocate={() => {
-              if (geo.fix) {
-                setFollow({ kind: 'me' });
-                map.current?.flyTo(geo.fix.lon, geo.fix.lat, 12);
-              } else if (own) {
-                map.current?.flyTo(own.longitude, own.latitude, 10);
-              }
+        {screen === 'map' && (
+          <MapScreen session={session} targets={summaryList} geo={geo} link={link} now={now} view={view} base={base}
+            followingMe={follow?.kind === 'me'} measuring={measuring} measure={measure} wx={wx}
+            selected={selected} followingTarget={follow?.kind === 'target' && follow.id === selectedId}
+            reference={reference}
+            controls={{
+              zoomBy: d => map.current?.zoomBy(d),
+              resetNorth: () => map.current?.resetNorth(),
+              locate: locateMe,
+              toggleBase: cycleBase,
+              toggleMeasure: () => { setMeasuring(m => !m); setMeasure([]); },
             }}
-            hasTarget={!!selectedId}
-            bloodhoundOn={bloodhoundId === selectedId && !!selectedId}
-            beaconOn={beaconActive}
-            droppingPin={droppingPin}
-            droppingHostile={droppingHostile}
-            onToggleBloodhound={() => {
-              if (bloodhoundId === selectedId) setBloodhoundId(null);
-              else if (selectedId) setBloodhoundId(selectedId);
+            onSelect={id => {
+              // 접촉 보고 줄: 표적 상세 대신 그 보고의 상세를 열고 지도를 옮긴다
+              if (id && !targets[id] && objects[id]) { setSelectedId(null); focusObject(id); setSheet({ type: 'detail', id }); return; }
+              setSelectedId(id);
+              if (id) { setAsideCollapsed(false); const t = targets[id]; if (t) map.current?.easeTo(t.longitude, t.latitude); }
             }}
-            onToggleBeacon={() => setBeaconActive(b => !b)}
-            onToggleDropPin={() => { setDroppingPin(d => !d); setDroppingHostile(false); }}
-            onToggleDropHostile={() => { setDroppingHostile(h => !h); setDroppingPin(false); }}
-            onOpenMediaCapture={() => setMediaCaptureOpen(true)}
-            onOpenTeamModal={() => setTeamModalOpen(true)}
-            onOpenSupportModal={() => setSupportModalOpen(true)}
-            onOpenMedevac={() => setMedevacOpen(true)}
-          />
-        </div>
-      )}
+            onFollowTarget={() => selected && setFollow(f => (f?.kind === 'target' && f.id === selected.id ? null : { kind: 'target', id: selected.id }))}
+            onOpenStatus={() => setScreen('status')}
+            onRequestAt={(type, t) => setSheet({ type: 'request', at: null, target: t, initial: type })}
+            onTaskAt={t => setSheet({ type: 'task', targetId: t.id })}
+            onOpenTask={openTask}
+            onReportAt={reportAtTarget}
+            onShareTarget={t => shareText(targetSummary(t), [t.longitude, t.latitude])}
+            onGuide={t => setGuide({ kind: 'target', id: t.id })}
+            asideCollapsed={asideCollapsed}
+            onToggleAside={() => setAsideCollapsed(c => !c)} />
+        )}
 
-      {screen === 'map' && (
-        <MapScreen session={session} targets={list} geo={geo} link={link} now={now} view={view} base={base}
-          followingMe={follow?.kind === 'me'} measuring={measuring} measure={measure} wx={wx}
-          selected={selected} followingTarget={follow?.kind === 'target' && follow.id === selectedId}
-          reference={reference}
-          gpsBeaconActive={gpsBeaconActive}
-          onToggleGpsBeacon={() => setGpsBeaconActive(a => !a)}
-          controls={{
-            zoomBy: d => map.current?.zoomBy(d),
-            resetNorth: () => map.current?.resetNorth(),
-            locate: () => {
-              if (geo.fix) {
-                setFollow({ kind: 'me' });
-                map.current?.flyTo(geo.fix.lon, geo.fix.lat, 12);
-              } else if (own) map.current?.flyTo(own.longitude, own.latitude, 10);
-            },
-            toggleBase: () => setBase(b => (b === 'sat' ? 'vector' : 'sat')),
-            toggleMeasure: () => { setMeasuring(m => !m); setMeasure([]); },
-          }}
-          onSelect={select}
-          onFollowTarget={() => selected && setFollow(f => (f?.kind === 'target' && f.id === selected.id ? null : { kind: 'target', id: selected.id }))}
-          onOpenStatus={() => setScreen('status')}
-          onProfile={setProfile} onLogout={onLogout}
-          onDeleteTarget={handleDeleteTarget}
-          asideCollapsed={asideCollapsed}
-          onToggleAside={() => setAsideCollapsed(c => !c)} />
-      )}
-      {screen === 'brief' && <Briefing {...pageProps} />}
-      {screen === 'tasks' && <Tasks {...pageProps} />}
-      {screen === 'status' && <Status {...pageProps} />}
-      {screen === 'radio' && <Radio {...pageProps} />}
-      {screen === 'uxv' && <Unmanned {...pageProps} />}
-      {screen === 'ship' && <Ship {...pageProps} />}
+        {screen === 'map' && (
+          <>
+            <div className="map-controls lg" role="toolbar" aria-label="지도 조작">
+              <button type="button" className="mc-compass" onClick={() => map.current?.resetNorth()} aria-label="북쪽 위로">
+                <svg className="needle" viewBox="0 0 24 24" style={{ transform: `rotate(${-view.bearing}deg)` }} aria-hidden="true">
+                  <path className="tip" d="M12 2l4 10h-8z" /><path className="tail" d="M12 22l-4-10h8z" />
+                </svg>
+                <span className="mc-deg">{pad3((360 - view.bearing) % 360)}°</span>
+              </button>
+              <button type="button" onClick={() => map.current?.zoomBy(1)} aria-label="확대">
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+              </button>
+              <button type="button" onClick={() => map.current?.zoomBy(-1)} aria-label="축소">
+                <svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
+              </button>
+              <button type="button" className={`mc-3d ${view3d ? 'on' : ''}`} onClick={() => setView3d(!view3d)}
+                aria-pressed={view3d} aria-label="3D 지도" title={view3d ? '3D 끄기 (평면 지도)' : '3D 지도: 지형·건물 입체, 두 손가락으로 기울이기'}>
+                <span>{view3d ? '3D' : '2D'}</span>
+              </button>
+              <button
+                type="button"
+                className={`mc-base-btn ${base !== 'vector' ? 'on' : ''}`}
+                onClick={cycleBase}
+                aria-label="지도 레이어 전환"
+                title={`지도 레이어: ${base === 'vector' ? '전술지도' : base === 'osm' ? 'OSM (오픈스트리트맵)' : '위성지도'} (클릭 시 순환)`}
+              >
+                {base === 'vector' ? (
+                  <svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z" /><path d="M3 13l9 5 9-5" /></svg>
+                ) : base === 'osm' ? (
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14.5 14.5 0 0 1 0 18M12 3a14.5 14.5 0 0 0 0 18" /></svg>
+                ) : (
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" /><path d="M2 12h20" /></svg>
+                )}
+                <span className="mc-base-label">{base === 'vector' ? '전술' : base === 'osm' ? 'OSM' : '위성'}</span>
+              </button>
+              <button type="button" className={follow?.kind === 'me' ? 'on' : ''} onClick={locateMe} aria-label="내 위치">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></svg>
+              </button>
+            </div>
+          </>
+        )}
 
-      {!link.online && (
-        <div className="offline-banner" role="status">
-          통신 두절 · 재연결 중{link.lastMessageAt ? ` · ${age(link.lastMessageAt, now)} 전 정보 표시 중` : ''}
-        </div>
-      )}
-    </div>
+        {trail && trailPts && !mode && screen === 'map' && (
+          <div className="mode-bar lg trail-bar" role="status">
+            <span>
+              <b>{trail.label}</b>
+              {trailPts.length >= 2
+                ? <> · {clock(trailPts[0].t)}–{clock(trailPts[trailPts.length - 1].t)} · {trailLengthKm(trailPts).toFixed(trailLengthKm(trailPts) < 10 ? 2 : 1)}km</>
+                : ' · 기록 대기 중'}
+            </span>
+            {trailPts.length >= 2 && (
+              <button type="button" className="btn" onClick={() => { const q = trailPts[trailPts.length - 1]; flyTo(q.lon, q.lat, Math.max(view.zoom, 13)); }}>현재 위치로</button>
+            )}
+            {trail.key === 'me' && trailPts.length > 0 && (
+              <button type="button" className="btn" onClick={() => { if (window.confirm('내 이동 경로 기록을 지울까요?')) trails.clear('me'); }}>기록 지우기</button>
+            )}
+            <button type="button" className="btn" onClick={() => setTrail(null)}>닫기</button>
+          </div>
+        )}
+
+        {mode && (
+          <div className="mode-bar lg" role="status">
+            {mode.type === 'place' ? (
+              <>
+                <span>지도를 눌러 <b>{mode.kind === 'marker' ? '마커' : mode.kind === 'contact' ? '접촉 보고' : '요청'}</b> 위치를 정하세요</span>
+                {geo.fix && <button type="button" className="btn" onClick={() => onPick([geo.fix!.lon, geo.fix!.lat])}>내 위치</button>}
+              </>
+            ) : (
+              <>
+                <span><b>{mode.kind === 'line' ? '선' : '구역'} 그리기</b> · 점 {mode.pts.length}개</span>
+                <button type="button" className="btn" disabled={!mode.pts.length} onClick={() => setMode({ ...mode, pts: mode.pts.slice(0, -1) })}>되돌리기</button>
+                <button type="button" className="btn btn-primary" onClick={finishDraw}>완료</button>
+              </>
+            )}
+            <button type="button" className="btn" onClick={() => setMode(null)}>취소</button>
+          </div>
+        )}
+
+        {guideTo && screen === 'map' && (
+          <NavPanel label={guideTo.label} to={guideTo.at} from={reference} speedKn={reference?.speed ?? 0} mode={navMode} onMode={setNavMode}
+            route={nav} onClose={() => setGuide(null)} onFit={pts => map.current?.fitPoints(pts)} />
+        )}
+
+        <SosBanner onFocus={focusObject} onGuide={id => { setGuide({ kind: 'obj', id }); setScreen('map'); }} />
+
+        {screen === 'weather' && <WeatherScreen onClose={() => setScreen('map')} />}
+        {screen === 'ai' && (
+          <Copilot onClose={() => setScreen('map')} onShowPosition={showPosition}
+            onShowTarget={id => (objects[id]?.kind === 'task' ? openTask(id) : showTarget(id))} />
+        )}
+        {screen === 'team' && <Team onShowPosition={showPosition} onClose={() => setScreen('map')} />}
+        {screen === 'radio' && <Comms onClose={() => setScreen('map')} />}
+        {screen === 'tasks' && (
+          <Tasks {...pageProps} focusId={taskFocus} onOpen={id => setSheet({ type: 'detail', id })}
+            onNewRequest={m => setSheet({ type: 'request', at: myLngLat(), target: m?.target, initial: m?.initial, mission: m?.mission })} />
+        )}
+        {screen === 'status' && <Status {...pageProps} />}
+        {screen === 'settings' && <Settings onClose={() => setScreen('map')} mapBounds={() => map.current?.bounds() ?? null} />}
+
+        {radial && <RadialMenu {...radial} onClose={() => setRadial(null)} />}
+        {sheet?.type === 'object' && <ObjectSheet draft={sheet.draft} onClose={() => setSheet(null)} />}
+        {sheet?.type === 'request' && <RequestSheet at={sheet.at} target={sheet.target} initial={sheet.initial} mission={sheet.mission} onClose={() => setSheet(null)} />}
+        {sheet?.type === 'task' && <TaskSheet initialTargetId={sheet.targetId} onClose={() => setSheet(null)} onSaved={openTask} />}
+        {sheet?.type === 'detail' && (
+          <ObjectDetail id={sheet.id} onClose={() => setSheet(null)}
+            onEdit={draft => setSheet({ type: 'object', draft })}
+            onGuide={id => { setGuide({ kind: 'obj', id }); setScreen('map'); }}
+            onFocus={id => { focusObject(id); setSheet(null); }}
+            onTask={id => setSheet({ type: 'task', targetId: id })} />
+        )}
+
+        {!link.online && (
+          <div className="offline-banner" role="status">
+            통신 두절 · 재연결 중{link.lastMessageAt ? ` · ${age(link.lastMessageAt, now)} 전 정보 표시 중` : ''}{outbox.pending.length ? ` · 보낼 함 ${outbox.pending.length}건` : ''}
+          </div>
+        )}
+      </div>
+    </TacProvider>
   );
+}
+
+/** TacProvider 의 put 을 바깥(App) 에서 쓰게 넘겨 준다 */
+function TacBridge({ onPut }: { onPut(fn: Tac['put']): void }) {
+  const tac = useTac();
+  onPut(tac.put);
+  return null;
+}
+
+/** 화면 다이얼 + 알림 수: 내가 처리할 요청, 최근 10분 남의 교신, 진행 중인 남의 비상 */
+function Dial({ active, onChange, sos }: { active: ScreenKey; onChange(k: ScreenKey): void; sos?: ReactNode }) {
+  const tac = useTac();
+  const me = tac.session.user.id;
+  const os = Object.values(tac.objects);
+  const taskBadge = useTaskBadge();
+  const recent = tac.now - 10 * 60_000;
+  const badges = {
+    tasks: taskBadge,
+    radio: active === 'radio' ? 0 : os.filter(o => o.kind === 'msg' && o.author_id !== me && Date.parse(o.created_at) > recent).length,
+    team: os.filter(o => activeSos(o) && o.author_id !== me).length,
+  };
+  return <NavDial active={active} badges={badges} onChange={onChange} extra={sos} />;
 }

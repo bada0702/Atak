@@ -18,6 +18,12 @@ class Settings:
     token_ttl_s: int = 12 * 3600
     app_dist: Path = ROOT.parent / 'app' / 'dist'
     profiles: dict = field(default_factory=lambda: dict(DEFAULT_PROFILES))
+    # AI 참모: Ollama 주소·모델 (ATHENA v4 와 같은 기본 모델). 빈 주소면 AI 없이 상황 요약만 준다
+    ollama_url: str = 'http://127.0.0.1:11434'
+    ai_model: str = 'exaone3.5:2.4b'
+    ai_timeout_s: float = 90.0
+    # 3D 지형: ATHENA v4 GEBCO 고도 격자 폴더 (depth_i16.bin/.json)
+    dem_dir: Path = Path('D:/개발/athena_v4/map/bathymetry')
 
     @property
     def tile_cache_dir(self) -> Path:
@@ -30,6 +36,11 @@ class Settings:
         return 'ws://' + self.athena_url.removeprefix('http://') + '/ws'
 
 
+def _v4_root() -> Path:
+    from .direct import _find_v4_root  # ATHENA v4 위치 찾기 규칙을 같이 쓴다
+    return _find_v4_root()
+
+
 def load() -> Settings:
     return Settings(
         athena_url=os.environ.get('ATHENA_URL', 'https://127.0.0.1:5001').rstrip('/'),
@@ -38,4 +49,8 @@ def load() -> Settings:
         data_dir=Path(os.environ.get('MOBILE_DATA_DIR', ROOT / 'data')),
         token_ttl_s=int(float(os.environ.get('MOBILE_TOKEN_TTL_HOURS', '12')) * 3600),
         app_dist=Path(os.environ.get('MOBILE_APP_DIST', ROOT.parent / 'app' / 'dist')),
+        ollama_url=os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/'),
+        ai_model=os.environ.get('MOBILE_AI_MODEL') or os.environ.get('OLLAMA_MODEL') or 'exaone3.5:2.4b',
+        ai_timeout_s=float(os.environ.get('MOBILE_AI_TIMEOUT_S', '90')),
+        dem_dir=Path(os.environ.get('MOBILE_DEM_DIR') or (_v4_root() / 'map' / 'bathymetry')),
     )

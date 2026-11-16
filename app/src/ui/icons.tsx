@@ -28,10 +28,10 @@ export function BrandMark({ size = 26 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden>
       <defs>
-        <linearGradient id="bm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#22e3ff" /><stop offset="1" stopColor="#2b8cff" /></linearGradient>
+        <linearGradient id="bm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#c6ff4d" /><stop offset="1" stopColor="#5fd12e" /></linearGradient>
       </defs>
       <path d="M32 8 L54 54 L32 43 L10 54 Z" fill="none" stroke="url(#bm)" strokeWidth="5" strokeLinejoin="round" />
-      <circle cx="32" cy="32" r="4.5" fill="#22e3ff" />
+      <circle cx="32" cy="32" r="4.5" fill="#c6ff4d" />
     </svg>
   );
 }

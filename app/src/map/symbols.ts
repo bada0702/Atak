@@ -7,8 +7,8 @@ import { iconKey, labelText, selectionRingSvg, svgUri, TARGET_ICON_PX, targetSvg
  * 표적 데이터를 지도에 넣기 전에 필요한 그림을 먼저 준비한다.
  */
 const SCALE = 2; // 고해상도 화면용으로 2배로 그려 pixelRatio 2 로 등록
-// ATHENA 라벨: '600 10px "JetBrains Mono"', 흰 글자, 배경 (0.03,0.05,0.08,0.7), 여백 4×2
-const LABEL_FONT_PX = 10;
+// ATHENA 라벨: '600 8px "JetBrains Mono"', 흰 글자, 배경 (0.03,0.05,0.08,0.7), 여백 4×2
+const LABEL_FONT_PX = 8;
 const LABEL_FONT = `600 ${LABEL_FONT_PX * SCALE}px "JetBrains Mono", Consolas, monospace`;
 const LABEL_H = 16;
 const LABEL_PAD_X = 4;
@@ -55,8 +55,11 @@ function add(map: MLMap, key: string, make: () => Promise<void>): Promise<void> 
   return p;
 }
 
-/** 표적들의 심볼·라벨과 선택 표시 그림을 준비한다 */
-export async function ensureImages(map: MLMap, targets: Target[]): Promise<void> {
+/** 표적 외의 그림 (팀원·공유 객체): key 와 그리는 방법 */
+export interface ExtraImage { key: string; svg?: () => string; px?: number; text?: string }
+
+/** 표적들의 심볼·라벨과 선택 표시 그림, 그리고 추가 그림을 준비한다 */
+export async function ensureImages(map: MLMap, targets: Target[], extra: ExtraImage[] = []): Promise<void> {
   fontReady ??= document.fonts?.load(`600 ${LABEL_FONT_PX}px "JetBrains Mono"`).catch(() => null) ?? Promise.resolve();
   await fontReady;
   const jobs: Promise<void>[] = [
@@ -77,5 +80,18 @@ export async function ensureImages(map: MLMap, targets: Target[]): Promise<void>
       if (data && !map.hasImage(lk)) map.addImage(lk, data, { pixelRatio: SCALE });
     }));
   }
+  for (const x of extra) {
+    jobs.push(add(map, x.key, async () => {
+      if (x.svg) {
+        const img = await loadImage(x.svg());
+        if (!map.hasImage(x.key)) map.addImage(x.key, img, { pixelRatio: SCALE });
+      } else if (x.text != null) {
+        const data = labelImage(x.text);
+        if (data && !map.hasImage(x.key)) map.addImage(x.key, data, { pixelRatio: SCALE });
+      }
+    }));
+  }
   await Promise.all(jobs);
 }
+
+export const textKey = (text: string) => `lbl|${text}`;

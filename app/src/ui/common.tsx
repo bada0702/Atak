@@ -35,12 +35,3 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
     </div>
   );
 }
-
-/** 다음 단계에서 열리는 기능 버튼 — 눌러도 아무 일 없이 무엇이 필요한지만 알린다 */
-export function LaterButton({ children, stage, className = '' }: { children: ReactNode; stage: string; className?: string }) {
-  return (
-    <button type="button" className={`btn later ${className}`} disabled title={`${stage}에서 제공`}>
-      {children}<span className="later-tag">{stage}</span>
-    </button>
-  );
-}

@@ -4,6 +4,7 @@
   python -m gateway.admin add-user --username k2 --name "K-2 정장" --unit K2 --role leader   (비밀번호는 입력 요청)
   python -m gateway.admin revoke --username k2      # 단말 분실: 발급된 토큰 모두 무효
   python -m gateway.admin seed-demo --password-stdin # 시안의 데모 편성(해송·K-2·K-3)
+  python -m gateway.admin set-role --username admin --role admin
   python -m gateway.admin list
 """
 import argparse
@@ -12,16 +13,19 @@ import sys
 
 from .auth import hash_password
 from .config import load
-from .store import ECHELON_KO, Store, StoreError
+from .store import ECHELON_KO, ROLES, Store, StoreError
 
 # 시안 02 작전 브리핑의 편성. 기함(HAESONG)은 전 해역 감시(None)로 설정하여 전체 표적을 표출.
 DEMO_UNITS = [
     ('HAESONG', '기함', 'vessel', None, '해송', None),
     ('K2', '고속정 K-2', 'vessel', 'HAESONG', '갈매기 1', None),
     ('K3', '고속정 K-3', 'vessel', 'HAESONG', '갈매기 2', None),
+    # 연안·도서 작전용 지상 제대 (해병 상륙·육군 해안경계)
+    ('MAR1', '해병 수색소대', 'platoon', 'HAESONG', '독수리', None),
+    ('ARMY1', '해안경계 중대', 'company', 'HAESONG', '백호', None),
 ]
 DEMO_USERS = [
-    ('admin', '관리자', 'HAESONG', '지휘관', 'leader'),
+    ('admin', '관리자', 'HAESONG', '지휘관', 'admin'),
     ('haesong', '기함 작전관', 'HAESONG', '해송', 'leader'),
     ('k2', 'K-2 정장', 'K2', '갈매기 1', 'leader'),
     ('k3', 'K-3 정장', 'K3', '갈매기 2', 'leader'),
@@ -73,9 +77,12 @@ def main(argv=None) -> int:
     p.add_argument('--name', required=True)
     p.add_argument('--unit', required=True)
     p.add_argument('--callsign')
-    p.add_argument('--role', default='member', choices=['member', 'leader'])
+    p.add_argument('--role', default='member', choices=list(ROLES))
     p.add_argument('--password-stdin', action='store_true')
 
+    p = sub.add_parser('set-role', help='역할 변경 (member 대원 · leader 지휘자 · admin 관리자)')
+    p.add_argument('--username', required=True)
+    p.add_argument('--role', required=True, choices=list(ROLES))
     for name in ('revoke', 'disable', 'enable'):
         sub.add_parser(name).add_argument('--username', required=True)
     p = sub.add_parser('passwd')
@@ -99,6 +106,9 @@ def main(argv=None) -> int:
             u = store.add_user(args.username, args.name, args.unit, hash_password(_password(args)),
                                args.callsign, args.role)
             print(f'사용자 추가: {u["username"]} → {u["unit_id"]}')
+        elif args.cmd == 'set-role':
+            store.set_role(args.username, args.role)
+            print(f'{args.username}: 역할 {args.role}')
         elif args.cmd == 'revoke':
             store.revoke_tokens(args.username)
             print(f'{args.username}: 발급된 토큰을 모두 무효로 했습니다 (30초 안에 접속이 끊깁니다)')

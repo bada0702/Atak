@@ -10,7 +10,7 @@ from datetime import datetime
 FIELDS = ('id', 'tn', 'name', 'type', 'status', 'latitude', 'longitude', 'altitude',
           'speed', 'heading', 'threat_score', 'source_type', 'symbol', 'last_update',
           'hull_number', 'ship_class', 'displacement', 'dimensions', 'propulsion', 'crew',
-          'weapons', 'sensors', 'nll_dist_km', 'is_south', 'roe', 'action_plan')
+          'weapons', 'sensors', 'nll_dist_km', 'is_south', 'roe', 'action_plan', 'echelon')
 # 위경도 5자리 ≈ 1 m. 그보다 작은 흔들림은 변경으로 보지 않는다.
 ROUNDING = {'latitude': 5, 'longitude': 5, 'altitude': 0, 'speed': 1, 'heading': 0,
             'threat_score': 0, 'nll_dist_km': 1}
@@ -65,10 +65,29 @@ class TargetBook:
 
     def __init__(self):
         self._targets: dict[str, dict] = {}
+        # 다른 모바일 게이트웨이가 멀티캐스트로 보낸 표적 (id → (표적, 받은 시각)).
+        # ATHENA 전체 목록 갱신(replace_all)에 지워지지 않게 따로 두고, 재전송이 끊기면 prune_peers 로 내린다.
+        self._peers: dict[str, tuple[dict, float]] = {}
         self.version = 0
 
     def __len__(self):
-        return len(self._targets)
+        return len(self._targets.keys() | self._peers.keys())
+
+    def peer_upsert(self, target, now: float) -> None:
+        s = slim(target)
+        if not s:
+            return
+        prev = self._peers.get(s['id'])
+        self._peers[s['id']] = (s, now)
+        if not prev or prev[0] != s:
+            self.version += 1
+
+    def prune_peers(self, now: float, max_age_s: float) -> None:
+        stale = [tid for tid, (_, seen) in self._peers.items() if now - seen > max_age_s]
+        for tid in stale:
+            del self._peers[tid]
+        if stale:
+            self.version += 1
 
     def replace_all(self, targets) -> None:
         fresh = {}
@@ -87,11 +106,15 @@ class TargetBook:
             self.version += 1
 
     def delete(self, target_id) -> None:
-        if self._targets.pop(str(target_id), None) is not None:
+        a = self._targets.pop(str(target_id), None)
+        b = self._peers.pop(str(target_id), None)
+        if a is not None or b is not None:
             self.version += 1
 
     def view(self, ao: dict | None) -> dict[str, dict]:
-        return {tid: t for tid, t in self._targets.items() if in_ao(t, ao)}
+        merged = {tid: t for tid, (t, _) in self._peers.items()}
+        merged.update(self._targets)
+        return {tid: t for tid, t in merged.items() if in_ao(t, ao)}
 
 
 # ATHENA 는 표적이 그대로여도 갱신 시각을 매초 바꾼다. 다른 값이 그대로면 시각은 이 간격마다만 보낸다.

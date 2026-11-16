@@ -44,6 +44,8 @@ export interface EnvValues {
   wind_cardinal?: string;
   visibility_km?: number;
   sst?: number | null;
+  air_temp?: number | null;
+  humidity?: number;
   sea_state?: number;
   forecast?: { time: string; hs: number | null; wind_ms: number | null; visibility_km: number | null }[];
   impacts?: { level: string; text: string }[];
@@ -54,7 +56,7 @@ export interface Channel { id: string; name: string; status: string; participant
 export interface ChannelMessage { id?: number | string; user_name?: string; message_text?: string; file_name?: string | null; timestamp?: string; audio_url?: string | null; audio_duration?: number; is_emergency?: boolean }
 
 export interface UnitInfo { id: string; name: string; echelon: string; echelon_ko: string; callsign: string | null; parent_id: string | null }
-export interface Units { chain: UnitInfo[]; children: UnitInfo[]; siblings: UnitInfo[] }
+export interface Units { chain: UnitInfo[]; children: UnitInfo[]; siblings: UnitInfo[]; all?: UnitInfo[]; echelons?: Record<string, string> }
 
 interface State<T> { data: T | null; error: string | null; loading: boolean; at: number }
 

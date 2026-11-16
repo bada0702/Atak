@@ -13,9 +13,10 @@
 start.bat        # ATHENA Mobile 게이트웨이 및 브라우저 실행 (ATHENA v4 본체는 실행하지 않고 연동 대기)
 stop.bat         # ATHENA Mobile 게이트웨이 종료
 ```
-- **로그인 계정**:
-  - `admin` (비밀번호: `admin`) : 관리자 / 기함 지휘통제
-  - `haesong`, `k2`, `k3` (비밀번호: `admin`)
+- **로그인 계정** (데모 편성 · 실제 운용 전 비밀번호를 바꾸세요: `python -m gateway.admin passwd --username admin`):
+  - `admin` : 관리자 / 기함 지휘통제
+  - `haesong`, `k2`, `k3` : 지휘자
+  - 역할 변경: `python -m gateway.admin set-role --username admin --role admin` (대원 member · 지휘자 leader · 관리자 admin)
 - 스마트폰 접속: `https://<PC_IP>:5101/` (GPS 연동을 위해 ATHENA 개발용 인증서 자동 적용)
 - ATHENA v4 연동: `https://127.0.0.1:5001` (ATHENA v4 본체가 켜지면 자동으로 실시간 실제 데이터 수신)
 
@@ -23,7 +24,7 @@ stop.bat         # ATHENA Mobile 게이트웨이 종료
 ```bash
 cd gateway
 pip install -r requirements-dev.txt      # ATHENA venv 를 써도 됩니다
-python -m gateway.admin seed-demo         # 데모 편성(기함 해송·K-2·K-3)과 계정 haesong·k2·k3, 비밀번호 입력
+python -m gateway.admin seed-demo         # 데모 편성(기함 해송·K-2·K-3·해병 수색소대·해안경계 중대)과 계정, 비밀번호 입력
 # 또는 직접 편성
 python -m gateway.admin add-unit --id K2 --name "고속정 K-2" --echelon vessel --callsign "갈매기 1" --ao 37.40,125.97,30
 python -m gateway.admin add-user --username k2 --name "K-2 정장" --unit K2 --role leader
@@ -62,12 +63,22 @@ cd app && npm run dev                                          # http://localhos
 | `MOBILE_DATA_DIR` | `gateway/data` | 계정 DB, 서명 키, 타일 캐시 |
 | `MOBILE_TOKEN_TTL_HOURS` | `12` | 로그인 유지 시간 |
 | `MOBILE_TLS_CERT` / `MOBILE_TLS_KEY` | 없음 | HTTPS 인증서 |
+| `OLLAMA_URL` | `http://127.0.0.1:11434` | AI 참모가 묻는 Ollama 주소. 빈 값이면 AI 없이 상황 요약만 |
+| `MOBILE_AI_MODEL` | `OLLAMA_MODEL` 또는 `exaone3.5:2.4b` | AI 참모 모델. 자료가 밖으로 나가는 `*-cloud` 모델은 쓰지 마세요 |
+| `MOBILE_AI_TIMEOUT_S` | `90` | AI 답을 기다리는 최대 시간 |
+| `MOBILE_DEM_DIR` | `<ATHENA v4>/map/bathymetry` | 3D 지형 고도 격자(GEBCO `depth_i16.bin/.json`) 폴더 |
 
 ### 단말 분실 시
 ```bash
 python -m gateway.admin revoke --username k2    # 발급된 토큰 모두 무효, 접속 중이면 30초 안에 끊김
 python -m gateway.admin disable --username k2   # 계정 정지
 ```
+
+## 조작
+- **지도 길게 누르기**(마우스는 오른쪽 클릭): 원형 메뉴 — 마커 · 접촉 보고 · 요청 · 유도 · 측정 · 구역 · 선 · 좌표 공유. 손을 떼지 않고 방향으로 밀었다 떼면 바로 실행.
+- **표적·팀원 누르기**: 그 대상의 원형 메뉴 (추적 고정, 유도선, 정찰·화력 요청, 관측 보고, 교신 공유 …).
+- **오른쪽 아래 ✚**: 빠른 실행 원형 메뉴. **왼쪽 아래 SOS**: 2초 길게 눌러 비상 발신.
+- 상태 막대: 위치 공유 켜기·끄기, 보낼 함, 통신 프로파일, 주간·야간(적색) 화면.
 
 ## 테스트
 ```bash

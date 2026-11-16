@@ -1,11 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { fileUrlWithToken } from '../core/api';
+import { optimizeImageFile } from '../core/media';
+import { useTac } from '../core/tactical';
 import { cpa, primaryThreat, type Reference } from '../estimate';
-import { bearingDeg, destination, distanceNm, dm, dms, pad3, parseTime, type GeoState } from '../geo';
-import type { LngLat, MapViewState } from '../map/MapView';
+import { bearingDeg, destination, distanceNm, dm, dms, mgrs, pad3, parseTime, type GeoState } from '../geo';
+import type { BaseLayer, LngLat, MapViewState } from '../map/MapView';
 import type { EnvValues } from '../athena';
-import { isOwnShip, statusOf, targetLabel, TYPE_KO, type LinkState, type Profile, type SessionInfo, type Target } from '../types';
-import { Eyebrow, LaterButton, mmss, TypeGlyph } from '../ui/common';
+import { isOwnShip, statusOf, targetLabel, TYPE_KO, type LinkState, type SessionInfo, type SharedObject, type Target } from '../types';
+import { Eyebrow, mmss, TypeGlyph } from '../ui/common';
 import StatusBar from '../ui/StatusBar';
+import { distKm } from '../features/missions';
+import { OPEN_TASK, TASK_STATE } from '../features/TaskSheet';
 
 export interface MapControls {
   zoomBy(d: number): void;
@@ -22,7 +27,7 @@ interface Props {
   link: LinkState;
   now: number;
   view: MapViewState;
-  base: 'vector' | 'sat';
+  base: BaseLayer;
   followingMe: boolean;
   measuring: boolean;
   measure: LngLat[];
@@ -34,17 +39,24 @@ interface Props {
   onSelect(id: string | null): void;
   onFollowTarget(): void;
   onOpenStatus(): void;
-  onProfile(p: Profile): void;
-  onLogout(): void;
-  gpsBeaconActive?: boolean;
-  onToggleGpsBeacon?(): void;
-  onDeleteTarget?(id: string): void;
+  /** 표적 위치로 정찰·화력 요청 */
+  onRequestAt(type: 'isr' | 'fires', t: Target): void;
+  /** 이 표적으로 임무를 만든다 */
+  onTaskAt(t: Target): void;
+  /** 임무 화면에서 그 임무를 연다 */
+  onOpenTask(id: string): void;
+  /** 표적 위치에 접촉 보고 (오식별·격파 등 팀에 알림) */
+  onReportAt(t: Target): void;
+  /** 표적 정보를 교신망에 공유 */
+  onShareTarget(t: Target): void;
+  onGuide(t: Target): void;
   asideCollapsed?: boolean;
   onToggleAside?(): void;
 }
 
 const STATUS_RANK: Record<string, number> = { enemy: 0, danger: 1, unidentified: 2, neutral: 3, friendly: 4 };
 const SOURCE_KO: Record<string, string> = { simulator: '시뮬레이터', manual: '수동 입력', udp: '센서·연동' };
+const SOURCE_HINT = (s?: string) => (s === 'simulator' ? ' · 훈련 데이터' : '');
 
 /** 지도 축척 1:N (96dpi 화면 기준) */
 function scale(view: MapViewState) {
@@ -62,30 +74,33 @@ function cpaText(c: ReturnType<typeof cpa>) {
 
 export default function MapScreen(p: Props) {
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const rows = useMemo(() => [...p.targets].sort((a, b) =>
-    (STATUS_RANK[a.status || ''] ?? 2.5) - (STATUS_RANK[b.status || ''] ?? 2.5) || (b.threat_score ?? 0) - (a.threat_score ?? 0)),
-  [p.targets]);
+  const rows = useMemo(() => {
+    const ref = p.reference;
+    return [...p.targets].sort((a, b) => {
+      // 내 위치(GPS 또는 자함)에서 가장 가까운 표적 정보부터 최상단에 위치
+      if (ref) {
+        const da = distanceNm(ref.lat, ref.lon, a.latitude, a.longitude);
+        const db = distanceNm(ref.lat, ref.lon, b.latitude, b.longitude);
+        if (Math.abs(da - db) > 0.001) {
+          return da - db;
+        }
+      }
+      return (STATUS_RANK[a.status || ''] ?? 2.5) - (STATUS_RANK[b.status || ''] ?? 2.5) ||
+        (b.threat_score ?? 0) - (a.threat_score ?? 0);
+    });
+  }, [p.targets, p.reference]);
   const threat = useMemo(() => primaryThreat(p.reference, p.targets), [p.reference, p.targets]);
   const fix = p.geo.fix;
   const own = p.targets.find(isOwnShip);
   const measureText = p.measure.length === 2
     ? `${pad3(bearingDeg(p.measure[0][1], p.measure[0][0], p.measure[1][1], p.measure[1][0]))}° · ${distanceNm(p.measure[0][1], p.measure[0][0], p.measure[1][1], p.measure[1][0]).toFixed(2)}NM`
     : p.measure.length === 1 ? '끝점을 누르세요' : '시작점을 누르세요';
-  const c = p.controls;
 
   return (
     <div className="screen map-screen">
       <div className="map-hud">
-        <StatusBar
-          className="sb-map"
-          geo={p.geo}
-          now={p.now}
-          link={p.link}
-          gpsBeaconActive={p.gpsBeaconActive}
-          onToggleGpsBeacon={p.onToggleGpsBeacon}
-          onProfile={p.onProfile}
-          onLogout={p.onLogout}
-        />
+        <StatusBar className="sb-map" />
+
 
         {/* 선택 표적 속력선/최근접 추정 범례 (상단 좌측) */}
         {p.selected && (
@@ -107,14 +122,9 @@ export default function MapScreen(p: Props) {
           >
             <span className="sitrep-tag">{p.selected ? 'TARGET' : 'SITREP'}</span>
             <span>{p.selected ? targetLabel(p.selected) : `접촉 ${rows.length}개`}</span>
-            <span className="sitrep-arrow">◀ 펼치기</span>
+            <svg className="sitrep-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="square" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
           </button>
         )}
-
-        <button type="button" className="glass compass" onClick={c.resetNorth} aria-label="북쪽 위로">
-          <span className="n" style={{ transform: `rotate(${-p.view.bearing}deg)` }}>N</span>
-          <span className="mono">{pad3((360 - p.view.bearing) % 360)}°</span>
-        </button>
 
         {/* 거리·방위 측정 알약 (하단 좌측 기상 알약 위) */}
         {p.measuring && <div className="glass pill measure-pill mono">{measureText}</div>}
@@ -127,6 +137,7 @@ export default function MapScreen(p: Props) {
               <>
                 <span>파고 <b className={(p.wx.hs ?? 0) >= 2 ? 'warn' : ''}>{p.wx.hs?.toFixed(1)}m</b></span>
                 <span>풍 {p.wx.wind_cardinal} {Math.round(p.wx.wind_kts ?? 0)}kn</span>
+                {p.wx.air_temp != null && <span>기온 {Math.round(p.wx.air_temp)}℃</span>}
                 {p.wx.sst != null && <span>수온 {Math.round(p.wx.sst)}℃</span>}
                 {(p.wx.visibility_km ?? -1) >= 0 && <span>시정 {(p.wx.visibility_km! / 1.852).toFixed(0)}nm</span>}
               </>
@@ -135,13 +146,21 @@ export default function MapScreen(p: Props) {
         )}
 
         <div className="glass own-card mono">
-          <span className="own-name">OWN · {fix ? (p.session.user.callsign || '나') : own ? '자함 (ATHENA)' : '위치 없음'}</span>
+          <span className="own-name">OWN · {fix ? (p.session.user.callsign || '지휘관 (단말)') : own ? '자함 (ATHENA)' : '위치 대기'}</span>
           {fix ? (
-            <span>SOG {fix.speed != null ? (fix.speed * 1.94384).toFixed(1) : '--'}KN · COG {fix.heading != null ? `${pad3(fix.heading)}°` : '---'}</span>
+            <span>
+              {fix.speed && fix.speed > 0.3
+                ? `이동 ${(fix.speed * 1.94384).toFixed(1)}KN · ${pad3(fix.heading ?? 0)}°`
+                : `정지 중 · ${mgrs(fix.lat, fix.lon)}`}
+            </span>
           ) : own ? (
-            <span>SOG {(own.speed ?? 0).toFixed(1)}KN · COG {pad3(own.heading ?? 0)}°</span>
-          ) : <span className="muted">GPS·자함 위치 없음</span>}
-          <span className="muted">SCALE {scale(p.view)}</span>
+            <span>
+              {own.speed && own.speed > 0.3
+                ? `자함 ${(own.speed).toFixed(1)}KN · ${pad3(own.heading ?? 0)}°`
+                : `자함 정박 · ${mgrs(own.latitude, own.longitude)}`}
+            </span>
+          ) : <span className="muted">GPS 수신 대기 중...</span>}
+          <span className="muted">반경 15km 관측 · {scale(p.view)}</span>
         </div>
       </div>
 
@@ -154,14 +173,13 @@ export default function MapScreen(p: Props) {
           title={p.asideCollapsed ? '상황 요약 펼치기' : '상황 요약 접기'}
           aria-label={p.asideCollapsed ? '상황 요약 펼치기' : '상황 요약 접기'}
         >
-          <span className="toggle-icon">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <span className="toggle-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="square">
               {p.asideCollapsed ? <path d="M15 18l-6-6 6-6" /> : <path d="M9 18l6-6-6-6" />}
             </svg>
           </span>
-          <span className="toggle-label mono">
-            {p.asideCollapsed ? `SITREP (${rows.length})` : '접기'}
-          </span>
+          <span className="toggle-label">SITREP</span>
+          {p.asideCollapsed && <b className="toggle-count">{rows.length}</b>}
         </button>
 
         {p.selected ? (
@@ -171,7 +189,12 @@ export default function MapScreen(p: Props) {
             now={p.now}
             following={p.followingTarget}
             onFollow={p.onFollowTarget}
-            onDelete={() => p.onDeleteTarget && p.onDeleteTarget(p.selected!.id)}
+            onRequest={type => p.onRequestAt(type, p.selected!)}
+            onTask={() => p.onTaskAt(p.selected!)}
+            onOpenTask={p.onOpenTask}
+            onReport={() => p.onReportAt(p.selected!)}
+            onShare={() => p.onShareTarget(p.selected!)}
+            onGuide={() => p.onGuide(p.selected!)}
             onToggleAside={p.onToggleAside}
           />
         ) : (
@@ -199,24 +222,30 @@ export default function MapScreen(p: Props) {
             </div>
             <EstimateCard threat={threat} reference={p.reference} dismissed={dismissed}
               onDetail={id => p.onSelect(id)} onDismiss={id => setDismissed(id)} />
-            <Eyebrow right={<span className="mono">{String(rows.length).padStart(2, '0')}</span>}>CONTACTS</Eyebrow>
+            <Eyebrow right={<span className="mono">{p.reference ? `${p.reference.label} 반경 15km` : '반경 15km'} · {String(rows.length).padStart(2, '0')}</span>}>CONTACTS</Eyebrow>
             <ul className="contacts">
               {rows.map(t => {
                 const st = statusOf(t);
                 const alertRow = t.status === 'enemy' || t.status === 'unidentified' || t.status === 'danger';
+                const distNm = p.reference ? distanceNm(p.reference.lat, p.reference.lon, t.latitude, t.longitude) : null;
                 return (
                   <li key={t.id}>
                     <button type="button" className={`contact ${alertRow ? 'hot' : ''}`} style={{ ['--st' as string]: st.color }}
                       onClick={() => p.onSelect(t.id)}>
                       <TypeGlyph t={t} />
-                      <span className="c-name">{isOwnShip(t) ? '자함' : targetLabel(t)} <em>{st.ko}</em></span>
+                      <span className="c-name">{isOwnShip(t) ? '자함' : t.source_type === 'contact' ? `${t.tn || 'TN 대기'} ${t.name}` : targetLabel(t)} <em>{st.ko}{t.source_type === 'contact' ? ' · 접촉 보고' : ''}</em></span>
+                      {distNm != null && (
+                        <span className="c-dist mono" title={`${p.reference?.label || '내 위치'}로부터 ${distNm.toFixed(2)}NM`}>
+                          {distNm < 10 ? distNm.toFixed(1) : Math.round(distNm)}<small>NM</small>
+                        </span>
+                      )}
                       <span className="c-num mono">{t.speed != null ? `${String(Math.round(t.speed)).padStart(2, '0')}KN` : '--'}</span>
                       <span className="c-age mono">{mmss(parseTime(t.last_update), p.now)}</span>
                     </button>
                   </li>
                 );
               })}
-              {!rows.length && <li className="muted small pad">표시할 표적이 없습니다.</li>}
+              {!rows.length && <li className="muted small pad">반경 15km 이내 ATHENA 표적과 접촉 보고가 없습니다.</li>}
             </ul>
           </>
         )}
@@ -253,12 +282,69 @@ function EstimateCard({ threat, reference, dismissed, onDetail, onDismiss }: {
   );
 }
 
-type DetailTab = 'tactics' | 'specs' | 'predict';
+type DetailTab = 'tactics' | 'specs' | 'predict' | 'media';
 
-function TargetPanel({ t, reference, now, following, onFollow, onDelete, onToggleAside }: {
-  t: Target; reference: Reference | null; now: number; following: boolean; onFollow(): void; onDelete?(): void; onToggleAside?(): void;
+function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask, onOpenTask, onReport, onShare, onGuide, onToggleAside }: {
+  t: Target; reference: Reference | null; now: number; following: boolean; onFollow(): void;
+  onRequest(type: 'isr' | 'fires'): void; onTask(): void; onOpenTask(id: string): void;
+  onReport(): void; onShare(): void; onGuide(): void; onToggleAside?(): void;
 }) {
+  const tac = useTac();
+  // 이 표적에 걸린 진행 중인 임무
+  const missions = Object.values(tac.objects).filter(o => o.kind === 'task' && o.data.target_id === t.id && OPEN_TASK(o));
   const [tab, setTab] = useState<DetailTab>('tactics');
+  const [previewMedia, setPreviewMedia] = useState<SharedObject | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // 표적 관련 사진·영상 목록 (전술망 공유 객체에서 실시간 수합)
+  const targetMedia = useMemo(() => {
+    return Object.values(tac.objects).filter(o => {
+      const matchId = o.data?.target_id === t.id;
+      const nearby = o.kind === 'contact' && o.data?.geom?.type === 'Point' && (() => {
+        const [lon, lat] = o.data.geom.coordinates;
+        return distKm(lat, lon, t.latitude, t.longitude) <= 1.5;
+      })();
+      return (matchId || nearby) && !!o.data?.file?.url;
+    }).sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+  }, [tac.objects, t.id, t.latitude, t.longitude]);
+
+  const onUploadMedia = async (file: File | null) => {
+    if (!file) return;
+    try {
+      tac.toast('미디어 최적화 및 업로드 준비 중…', 'info', 2000);
+      let uploadFile: File = file;
+      if (file.type.startsWith('image/')) {
+        uploadFile = await optimizeImageFile(file);
+      }
+      const isVid = uploadFile.type.startsWith('video');
+      const ext = isVid ? '.mp4' : '.jpg';
+      const safeName = uploadFile.name || `target_${t.id}_${Date.now()}${ext}`;
+      tac.put('contact', {
+        geom: { type: 'Point', coordinates: [t.longitude, t.latitude] },
+        target_id: t.id,
+        target_name: targetLabel(t),
+        label: `${targetLabel(t)} 현장 ${isVid ? '영상' : '사진'}`,
+        symbol: t.symbol || t.type || 'ship',
+        affiliation: t.status === 'danger' ? 'enemy' : (t.status || 'enemy'),
+        observed_at: new Date().toISOString(),
+      }, {
+        file: { blob: uploadFile, name: safeName },
+        label: `${targetLabel(t)} ${isVid ? '영상' : '사진'}`,
+      });
+      tac.toast(
+        tac.link.online
+          ? `📷 [업로드] ${targetLabel(t)} 현장 미디어가 전술망에 공유되었습니다!`
+          : '통신 두절 · 보낼 함에 저장되었습니다. 연결 시 자동 업로드됩니다.',
+        tac.link.online ? 'ok' : 'warn',
+        4000
+      );
+    } catch (err) {
+      tac.toast('미디어 처리 실패: ' + String(err), 'bad', 4000);
+    }
+  };
+
   const st = statusOf(t);
   const updated = parseTime(t.last_update);
   const stale = updated != null && now - updated > 60_000;
@@ -275,6 +361,27 @@ function TargetPanel({ t, reference, now, following, onFollow, onDelete, onToggl
 
   const weaponList = (t.weapons || '').split(/[,·/]/).map(s => s.trim()).filter(Boolean);
 
+  const linkedObj = tac.objects[t.id] || Object.values(tac.objects).find(o =>
+    (o.data?.target_id === t.id || (o.kind === 'contact' && o.data?.geom?.type === 'Point' && distKm(o.data.geom.coordinates[1], o.data.geom.coordinates[0], t.latitude, t.longitude) <= 0.8))
+    && (tac.canEdit(o) || o.author_id === tac.session.user.id)
+  );
+
+  const handleDeleteTarget = () => {
+    if (linkedObj) {
+      if (window.confirm(`'${t.name || targetLabel(t)}' 생성 표적을 삭제하시겠습니까?`)) {
+        tac.del(linkedObj.id);
+        tac.toast('생성 표적이 삭제되었습니다', 'ok');
+        onToggleAside?.();
+      }
+    } else {
+      if (window.confirm(`'${t.name || targetLabel(t)}' 표적을 삭제하시겠습니까?`)) {
+        tac.del(t.id);
+        tac.toast('표적이 삭제되었습니다', 'ok');
+        onToggleAside?.();
+      }
+    }
+  };
+
   return (
     <div className="target-panel" style={{ ['--st' as string]: st.color }}>
       <div className="tp-head">
@@ -287,11 +394,25 @@ function TargetPanel({ t, reference, now, following, onFollow, onDelete, onToggl
           <div className="tp-sub">
             {t.name && t.name !== targetLabel(t) ? `${t.name} · ` : ''}
             {t.ship_class ? `${t.ship_class} · ` : ''}
-            출처: {SOURCE_KO[t.source_type || ''] || t.source_type || '-'}
+            출처: {SOURCE_KO[t.source_type || ''] || t.source_type || '-'}{SOURCE_HINT(t.source_type)}
           </div>
         </div>
         <div className="tp-head-badges">
           <span className={`badge ${stale ? 'stale' : 'track'}`}>{stale ? 'STALE' : 'TRACKING'}</span>
+          {!isOwnShip(t) && (
+            <button
+              type="button"
+              className="btn-aside-delete"
+              onClick={handleDeleteTarget}
+              title="표적 삭제"
+              aria-label="표적 삭제"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              </svg>
+            </button>
+          )}
           {onToggleAside && (
             <button
               type="button"
@@ -311,7 +432,7 @@ function TargetPanel({ t, reference, now, following, onFollow, onDelete, onToggl
       {/* 위협도 & NLL 상태 배지 */}
       <div className="tp-threat-bar">
         <div className="tp-threat-info">
-          <span>위협도 <b className="mono">{t.threat_score ?? 0}점</b></span>
+          <span>위협도 <b className="mono">{t.threat_score != null ? `${t.threat_score}점` : 'ATHENA 미평가'}</b></span>
           {t.nll_dist_km != null && (
             <span className={`nll-badge ${t.is_south ? 'breach' : 'safe'}`}>
               NLL {t.is_south ? '이남 침범' : '이북'} {t.nll_dist_km}km
@@ -323,7 +444,7 @@ function TargetPanel({ t, reference, now, following, onFollow, onDelete, onToggl
         </div>
         {t.roe && (
           <div className="roe-banner">
-            <span className="roe-tag">권고</span>
+            <span className="roe-tag">ATHENA 권고</span>
             <span className="roe-text">{t.roe}</span>
           </div>
         )}
@@ -339,6 +460,9 @@ function TargetPanel({ t, reference, now, following, onFollow, onDelete, onToggl
         </button>
         <button type="button" className={`tp-tab-btn ${tab === 'predict' ? 'active' : ''}`} onClick={() => setTab('predict')}>
           항적·예측
+        </button>
+        <button type="button" className={`tp-tab-btn ${tab === 'media' ? 'active' : ''}`} onClick={() => setTab('media')}>
+          현장 사진·영상 ({targetMedia.length})
         </button>
       </div>
 
@@ -370,7 +494,7 @@ function TargetPanel({ t, reference, now, following, onFollow, onDelete, onToggl
 
           {t.action_plan && (
             <div className="action-card">
-              <div className="action-head"><span className="action-tag">대응 권고 방안</span></div>
+              <div className="action-head"><span className="action-tag">ATHENA 대응 방안</span></div>
               <div className="action-body">{t.action_plan}</div>
             </div>
           )}
@@ -472,19 +596,132 @@ function TargetPanel({ t, reference, now, following, onFollow, onDelete, onToggl
         </div>
       )}
 
+      {/* 탭 4: 현장 사진·영상 (미디어 갤러리 및 모바일 촬영 업로드) */}
+      {tab === 'media' && (
+        <div className="tp-body tp-media-panel">
+          <div className="media-upload-bar">
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              hidden
+              onChange={e => onUploadMedia(e.target.files?.[0] || null)}
+            />
+            <input
+              ref={videoInputRef}
+              type="file"
+              accept="video/*"
+              capture="environment"
+              hidden
+              onChange={e => onUploadMedia(e.target.files?.[0] || null)}
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,video/*"
+              hidden
+              onChange={e => onUploadMedia(e.target.files?.[0] || null)}
+            />
+            <button type="button" className="btn btn-primary" onClick={() => photoInputRef.current?.click()}>
+              📷 사진 촬영
+            </button>
+            <button type="button" className="btn" onClick={() => videoInputRef.current?.click()}>
+              🎥 영상 촬영
+            </button>
+            <button type="button" className="btn" onClick={() => fileInputRef.current?.click()}>
+              📁 파일 선택
+            </button>
+          </div>
+
+          <div className="eyebrow obs" style={{ marginTop: '10px' }}>
+            현장 관측 사진·영상 ({targetMedia.length})
+          </div>
+
+          {targetMedia.length === 0 ? (
+            <div className="empty-media-box">
+              <div className="empty-media-icon">📷</div>
+              <p>등록된 현장 사진 또는 영상이 없습니다.</p>
+              <small className="muted">위 버튼을 눌러 현장 촬영 또는 선택하면 전술망 모든 단말에 실시간 동기화됩니다.</small>
+            </div>
+          ) : (
+            <div className="target-media-grid">
+              {targetMedia.map(m => {
+                const f = m.data.file;
+                if (!f) return null;
+                const isVid = f.mime?.startsWith('video');
+                const src = fileUrlWithToken(tac.token, f.url) || f.url;
+                return (
+                  <div key={m.id} className="media-thumb-card" onClick={() => setPreviewMedia(m)}>
+                    {isVid ? (
+                      <div className="video-thumb-wrap">
+                        {m.data.thumb ? <img src={m.data.thumb} alt="" /> : <video src={src} preload="none" />}
+                        <span className="play-badge">▶ 영상</span>
+                      </div>
+                    ) : (
+                      <img src={m.data.thumb || src} alt="현장 사진" loading="lazy" />
+                    )}
+                    <div className="media-thumb-info">
+                      <span className="thumb-author">{m.callsign || m.author_name}</span>
+                      <span className="thumb-time mono">{m.created_at ? mmss(parseTime(m.created_at), now) : ''} 전</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {missions.length > 0 && (
+        <div className="tp-missions">
+          {missions.map(o => (
+            <button key={o.id} type="button" className="chip" onClick={() => onOpenTask(o.id)}>
+              임무 · {String(o.data.title)} · {TASK_STATE[String(o.data.status)]?.ko || ''}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="tp-actions">
+        {!isOwnShip(t) && <button type="button" className="btn btn-primary" onClick={onTask}>임무 등록</button>}
         <button type="button" className={`btn ${following ? 'btn-on' : ''}`} onClick={onFollow}>
           {following ? '고정 해제' : '추적 고정'}
         </button>
-        {onDelete && !isOwnShip(t) && (
-          <button type="button" className="btn btn-danger-action" onClick={onDelete} title="표적 격파 및 지도에서 영구 삭제">
-            격파·삭제
+        <button type="button" className="btn" onClick={onGuide}>유도선</button>
+        <button type="button" className={`btn ${tab === 'media' ? 'btn-on' : ''}`} onClick={() => setTab('media')}>
+          📷 미디어 ({targetMedia.length})
+        </button>
+        {!isOwnShip(t) && <button type="button" className="btn" onClick={() => onRequest('isr')}>정찰 요청</button>}
+        {!isOwnShip(t) && <button type="button" className="btn" onClick={() => onRequest('fires')}>화력 요청</button>}
+        <button type="button" className="btn" onClick={onShare}>교신망 공유</button>
+        {!isOwnShip(t) && <button type="button" className="btn" onClick={onReport} title="오식별·격파·변화 등을 접촉 보고로 팀에 알립니다 (ATHENA 표적은 바꾸지 않음)">관측 보고</button>}
+        {!isOwnShip(t) && (
+          <button type="button" className="btn btn-danger-action" onClick={handleDeleteTarget} title="표적 삭제">
+            🗑️ 삭제
           </button>
         )}
-        <LaterButton stage="5단계" className="btn-primary-later">정찰 요청</LaterButton>
-        <LaterButton stage="6단계">CoT 공유</LaterButton>
       </div>
-      <p className="note">추정 및 권고는 전술 판단 보조 정보이며 최종 결심은 지휘관이 합니다.</p>
+      <p className="note">위협도·권고는 ATHENA 가 준 값만 표시합니다. 최근접 추정은 단말의 규칙 계산이며, 최종 결심은 지휘관이 합니다.</p>
+
+      {/* 미디어 전체화면 라이트박스 팝업 */}
+      {previewMedia && (
+        <div className="media-lightbox-overlay" onClick={() => setPreviewMedia(null)}>
+          <div className="media-lightbox-content" onClick={e => e.stopPropagation()}>
+            <div className="media-lightbox-header">
+              <span>{previewMedia.callsign || previewMedia.author_name} · {previewMedia.created_at ? mmss(parseTime(previewMedia.created_at), now) + ' 전' : ''}</span>
+              <button type="button" className="btn-close" onClick={() => setPreviewMedia(null)}>✕</button>
+            </div>
+            <div className="media-lightbox-body">
+              {previewMedia.data.file?.mime?.startsWith('video') ? (
+                <video src={fileUrlWithToken(tac.token, previewMedia.data.file.url) || undefined} controls autoPlay playsInline />
+              ) : (
+                <img src={fileUrlWithToken(tac.token, previewMedia.data.file?.url) || undefined} alt="현장 사진" />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
