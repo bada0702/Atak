@@ -14,6 +14,8 @@ export interface Target {
   source_type?: string;
   symbol?: string;
   last_update?: string;
+  /** 게이트웨이가 이 표적을 처음 받은 시각 (ATHENA 는 등록 시각을 주지 않는다) */
+  first_seen?: string;
   // 상세 제원 및 전술 정보
   hull_number?: string;
   ship_class?: string;
@@ -72,6 +74,25 @@ export const TYPE_KO: Record<string, string> = {
 export const isOwnShip = (t: Pick<Target, 'id'>) => t.id === 'own_ship_01' || t.id === 'own_ship' || t.id === '자함';
 export const targetLabel = (t: Target) => t.tn && t.tn !== '자함' ? t.tn : t.name || t.id;
 
+/** 접촉 보고의 이동 방향: 현장에서 빨리 고르도록 8방위 */
+export const DIRECTIONS: { deg: number; ko: string }[] = [
+  { deg: 0, ko: '북' }, { deg: 45, ko: '북동' }, { deg: 90, ko: '동' }, { deg: 135, ko: '남동' },
+  { deg: 180, ko: '남' }, { deg: 225, ko: '남서' }, { deg: 270, ko: '서' }, { deg: 315, ko: '북서' },
+];
+/** 이 활동일 때만 이동 방향·속도를 받는다 */
+export const MOVING_ACTIVITY = ['이동', '공격', '철수', '정찰'];
+export const SPEED_UNIT_KO: Record<string, string> = { kmh: 'km/h', kn: 'kn' };
+
+/** 접촉 보고의 이동: 방향(°)과 노트 환산 속도 (지도 속도벡터·접근 판단은 ATHENA 표적처럼 노트로 계산). 없으면 null */
+export function contactMotion(d: Record<string, unknown>) {
+  const speed = Number(d.speed);
+  if (d.heading == null || !(speed > 0) || !MOVING_ACTIVITY.includes(String(d.activity))) return null;
+  const heading = Number(d.heading);
+  const unit = d.speed_unit === 'kn' ? 'kn' : 'kmh';
+  const dir = DIRECTIONS.find(x => x.deg === heading)?.ko || `${String(heading).padStart(3, '0')}°`;
+  return { heading, kn: unit === 'kn' ? speed : speed / 1.852, text: `${dir} ${speed}${SPEED_UNIT_KO[unit]}` };
+}
+
 export type Role = 'member' | 'leader' | 'admin';
 export const ROLE_KO: Record<string, string> = { member: '대원', leader: '지휘자', admin: '관리자' };
 
@@ -111,7 +132,29 @@ export interface Position {
   t: number;
 }
 
-export type ObjectKind = 'marker' | 'line' | 'area' | 'contact' | 'request' | 'sos' | 'msg' | 'task' | 'bda' | 'ready';
+/** 드론 정찰 (게이트웨이 시뮬레이션). 좌표는 [경도, 위도] */
+export interface UavSortie {
+  id: string;
+  callsign: string;
+  user_id: string;
+  state: 'flying' | 'done';
+  route: [number, number][];
+  /** 지나온 비행 궤적 */
+  trail: [number, number][];
+  pos: [number, number];
+  heading: number;
+  alt: number;
+  /** m/s */
+  speed: number;
+  /** 0~1 */
+  progress: number;
+  remain_s: number;
+  sensor_m: number;
+  detected: number;
+  started: number;
+}
+
+export type ObjectKind = 'marker' | 'line' | 'area' | 'contact' | 'request' | 'sos' | 'msg' | 'task' | 'bda' | 'ready' | 'alert';
 export type Geom =
   | { type: 'Point'; coordinates: [number, number] }
   | { type: 'LineString'; coordinates: [number, number][] }
@@ -143,12 +186,16 @@ export interface SharedObject {
     file?: { id: string; url: string; mime: string };
     /** 첨부 사진·영상의 작은 썸네일 (JPEG data URI). 지도는 원본 대신 이것을 그린다 */
     thumb?: string;
+    /** 다른 팀원이 근거리로 받아 대신 올린 표적: 실제로 올린 사람 (서버가 기록) */
+    relay?: { user_id: string; name: string; at: string };
     channel?: string;
     text?: string;
     type?: string;
     fields?: Record<string, string>;
     priority?: string;
     target_id?: string;
+    /** 접촉 보고 재관측 이력: 옮기기 전 위치들 (오래된 것부터, 서버가 최근 50개만 둔다) */
+    track?: { lon: number; lat: number; at: string }[];
     acks?: Ack[];
     log?: StatusLog[];
     [k: string]: unknown;

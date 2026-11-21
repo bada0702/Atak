@@ -10,6 +10,7 @@ import zlib
 import time
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -19,14 +20,16 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, copilot
+from . import admin_api, athena_config, auth, copilot
+from .weather import Weather
 from .config import Settings
 from .dem import Dem, MAX_ZOOM as DEM_MAX_ZOOM
 from .direct import DirectProvider
 from .store import ECHELON_KO, ROLES, Forbidden, Store, StoreError, public_unit, public_user
 from .multicast import ConfigError, Multicast
-from .targets import TargetBook, apply, diff
+from .targets import NM_M, TargetBook, apply, diff, distance_nm
 from .upstream import Upstream
+from .uav import UavError, UavSim
 
 log = logging.getLogger('gateway')
 
@@ -48,7 +51,15 @@ ATHENA_READ = {
 ATHENA_READ_TTL_S = 10.0
 AUTH_TIMEOUT_S = 10
 USER_RECHECK_S = 30
+# 팀 공유 알림에 깨어나면 이만큼 기다렸다 한 번에 보낸다. 단말 N대가 위치를 보낼 때마다
+# N개 세션이 모두 깨어나는 N² 처리를 세션당 초당 최대 1/WAKE_BATCH_S 번으로 묶는다.
+WAKE_BATCH_S = 0.1
 POSITION_MIN_INTERVAL_S = 1.0
+UAV_TICK_S = 1.0
+# 이동궤적: 단말(trail.ts)과 같은 기준 — 15m 이상 움직였고 오차 100m 이내인 위치만 점으로 남긴다
+TRAIL_MIN_M = 15.0
+TRAIL_MAX_ACCURACY_M = 100.0
+TRAIL_PRUNE_EVERY_S = 3600.0
 MIN_PASSWORD = 8
 # 첨부 파일: 확장자 → (형식, 파일 앞부분 검사). 형식을 내용으로 확인해 HTML 등을 올려 실행하지 못하게 한다.
 MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -111,6 +122,14 @@ class ObjectBody(BaseModel):
     kind: str
     scope: str = 'all'
     data: dict
+
+
+class RelayBody(ObjectBody):
+    author_id: str = ''
+
+
+class UavBody(BaseModel):
+    route: list[list[float]]
 
 
 class AskBody(BaseModel):
@@ -199,8 +218,11 @@ class Hub:
 class Positions:
     """팀원 위치. 바뀔 때마다 번호(v)를 올려 단말에 바뀐 것만 보낸다."""
 
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, trail_keep_s: float = 30 * 86400):
         self.store = store
+        self.trail_keep_s = trail_keep_s
+        self._trail_last: dict[str, dict | None] = {}  # 사용자별 마지막 궤적 점 (DB 조회를 줄인다)
+        self._trail_pruned = 0.0
         self.version = 0
         self.on_update = None  # 위치가 바뀌면 부른다 (멀티캐스트 송신)
         self.items: dict[str, dict] = {}
@@ -229,10 +251,31 @@ class Positions:
         if prev and not state_changed and now - prev['t'] / 1000 < POSITION_MIN_INTERVAL_S:
             return False
         self.store.put_position(user['id'], pos, now)
+        self._record_trail(user['id'], pos, now)
         item = self._set(user, pos, now)
         if self.on_update:
             self.on_update(item)
         return True
+
+    def _record_trail(self, user_id: str, pos: dict, now: float) -> None:
+        acc = pos.get('accuracy')
+        if acc is not None and acc > TRAIL_MAX_ACCURACY_M:
+            return  # 오차가 큰 위치는 궤적을 튀게 한다
+        if user_id not in self._trail_last:
+            self._trail_last[user_id] = self.store.last_trail_point(user_id)
+        last = self._trail_last[user_id]
+        lat, lon = round(float(pos['lat']), 6), round(float(pos['lon']), 6)
+        if last and distance_nm(last['lat'], last['lon'], lat, lon) * NM_M < TRAIL_MIN_M:
+            return
+        self.store.add_trail_point(user_id, lat, lon, now)
+        self._trail_last[user_id] = {'lat': lat, 'lon': lon, 't': now}
+        if now - self._trail_pruned > TRAIL_PRUNE_EVERY_S:
+            self._trail_pruned = now
+            self.store.prune_trail(now - self.trail_keep_s)
+
+    def clear_trail(self, user_id: str) -> None:
+        self.store.clear_trail(user_id)
+        self._trail_last[user_id] = None
 
     def remove(self, user_id: str) -> None:
         if self.items.pop(user_id, None) is not None:
@@ -260,14 +303,18 @@ def _own_mobile_id(store: Store):
 
 
 def create_app(settings: Settings, store: Store | None = None, start_upstream: bool = True) -> FastAPI:
+    # 관리자가 대시보드에서 저장한 ATHENA 서버 설정이 환경변수 기본값보다 앞선다
+    env_settings = settings
+    settings = replace(settings, **athena_config.load(settings.data_dir))
     store = store or Store(settings.data_dir / 'mobile.db')
-    signer = auth.TokenSigner(auth.load_secret(settings.data_dir / 'secret.key'), settings.token_ttl_s)
+    signer = auth.TokenSigner(auth.load_secret(settings.data_dir / 'secret.key'),
+                              admin_api.load_token_ttl(settings.data_dir, settings.token_ttl_s))
     throttle = auth.LoginThrottle()
     book = TargetBook()
     direct = DirectProvider() if start_upstream else None
     upstream = Upstream(settings.athena_ws_url, settings.athena_verify_tls, book, direct=direct)
     hub = Hub()
-    positions = Positions(store)
+    positions = Positions(store, trail_keep_s=settings.trail_keep_days * 86400)
     mcast = Multicast(settings.data_dir / 'multicast.json', upstream,
                       contacts=lambda: store.live_objects('contact', 'all') + store.live_objects('marker', 'all'), positions=lambda: list(positions.items.values()),
                       removed=store.removed_mobile_targets, is_own=_own_mobile_id(store))
@@ -276,10 +323,26 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     files_dir.mkdir(parents=True, exist_ok=True)
     dem = Dem(settings.dem_dir)
 
+    uav = UavSim(store)
+
+    async def uav_loop():
+        """드론 시뮬레이션: 떠 있는 드론이 있을 때만 1초마다 진행하고 단말을 깨운다."""
+        while True:
+            await asyncio.sleep(UAV_TICK_S)
+            if not uav.active:
+                continue
+            try:
+                for obj in uav.tick():
+                    mcast.object_changed(obj)
+            except Exception:
+                log.exception('uav tick 실패')
+            hub.notify()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.http = httpx.AsyncClient(verify=settings.athena_verify_tls, timeout=5.0)
         task = asyncio.create_task(upstream.run()) if start_upstream else None
+        uav_task = asyncio.create_task(uav_loop())
         await mcast.start()
         try:
             yield
@@ -287,11 +350,12 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
             mcast.stop()
             if task:
                 task.cancel()
+            uav_task.cancel()
             await app.state.http.aclose()
 
     app = FastAPI(title='ATHENA Mobile Gateway', lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.store, app.state.book, app.state.upstream, app.state.signer = store, book, upstream, signer
-    app.state.hub, app.state.positions, app.state.mcast = hub, positions, mcast
+    app.state.hub, app.state.positions, app.state.mcast, app.state.uav = hub, positions, mcast, uav
     app.add_middleware(GZipMiddleware, minimum_size=512)
 
     @app.middleware('http')
@@ -347,8 +411,16 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
             throttle.failed(key)
             raise HTTPException(401, '아이디 또는 비밀번호가 맞지 않습니다')
         throttle.succeeded(key)
+        store.mark_token_issued(user['id'], signer.ttl_s)
         return {'token': signer.issue(user['id'], user['token_version']),
-                'expires_in': settings.token_ttl_s, **session_info(user)}
+                'expires_in': signer.ttl_s, **session_info(user)}
+
+    @app.post('/api/auth/refresh')
+    async def refresh_token(user: dict = Depends(current_user)):
+        """토큰 갱신: 아직 유효한 토큰으로 지금 설정된 유효기간의 새 토큰을 받는다 (비밀번호 없이).
+        폐기·만료된 토큰은 current_user 에서 401 이므로 다시 로그인해야 한다."""
+        store.mark_token_issued(user['id'], signer.ttl_s)
+        return {'token': signer.issue(user['id'], user['token_version']), 'expires_in': signer.ttl_s, **session_info(user)}
 
     @app.get('/api/me')
     async def me(user: dict = Depends(current_user)):
@@ -409,6 +481,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                         unit_id=updated['unit_id'], role=updated['role'], v=positions.version)
         hub.notify()
         # 비밀번호를 바꾸면 기존 토큰이 모두 무효가 되므로 이 단말에는 새 토큰을 준다
+        store.mark_token_issued(updated['id'], signer.ttl_s)
         return {'token': signer.issue(updated['id'], updated['token_version']), **session_info(updated)}
 
     # ── 상태·표적 (ATHENA, 읽기 전용) ──
@@ -430,15 +503,118 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         except ConfigError as e:
             raise HTTPException(400, str(e)) from e
 
+    # ── ATHENA 서버 설정 (관리자 대시보드) — 저장하면 재시작 없이 바로 적용 ──
+    def athena_settings_view() -> dict:
+        saved = athena_config.load(settings.data_dir)
+        return {
+            'config': {k: getattr(settings, k) for k in athena_config.FIELDS},
+            'defaults': {k: getattr(env_settings, k) for k in athena_config.FIELDS},
+            'saved': sorted(saved),
+            'ws_url': settings.athena_ws_url,
+            'status': {**upstream.status(), 'targets': len(book.view(None))},
+            'direct': {'available': bool(direct and direct.is_available), 'path': str(direct.v4_root) if direct else None},
+        }
+
+    async def apply_athena_settings(cfg: dict) -> None:
+        nonlocal settings
+        old = settings
+        settings = replace(env_settings, **cfg)
+        if (settings.athena_url, settings.athena_verify_tls) != (old.athena_url, old.athena_verify_tls):
+            read_cache.clear()
+            if settings.athena_verify_tls != old.athena_verify_tls and hasattr(app.state, 'http'):
+                # 진행 중인 요청이 끝나도록 옛 연결은 잠시 뒤에 닫는다
+                prev, app.state.http = app.state.http, httpx.AsyncClient(verify=settings.athena_verify_tls, timeout=5.0)
+
+                async def close_later():
+                    await asyncio.sleep(30)
+                    await prev.aclose()
+                asyncio.create_task(close_later())
+            await upstream.reconfigure(settings.athena_ws_url, settings.athena_verify_tls)
+
+    def require_admin(user: dict) -> None:
+        if user['role'] != 'admin':
+            raise HTTPException(403, '관리자만 쓸 수 있습니다')
+
+    @app.get('/api/admin/settings/athena')
+    async def get_athena_settings(user: dict = Depends(current_user)):
+        require_admin(user)
+        return athena_settings_view()
+
+    @app.put('/api/admin/settings/athena')
+    async def put_athena_settings(body: dict, user: dict = Depends(current_user)):
+        require_admin(user)
+        try:
+            cfg = {**athena_config.load(settings.data_dir), **athena_config.validate(body)}
+        except athena_config.ConfigError as e:
+            raise HTTPException(400, str(e)) from e
+        # 환경변수 기본값과 같은 칸은 저장하지 않는다 (나중에 환경변수를 바꾸면 따라가게)
+        cfg = {k: v for k, v in cfg.items() if v != getattr(env_settings, k)}
+        if cfg:
+            athena_config.save(settings.data_dir, cfg)
+        else:
+            athena_config.clear(settings.data_dir)
+        await apply_athena_settings(cfg)
+        log.info('ATHENA 서버 설정 변경 (%s): %s', user['username'], cfg or '환경변수 기본값')
+        return athena_settings_view()
+
+    @app.delete('/api/admin/settings/athena')
+    async def reset_athena_settings(user: dict = Depends(current_user)):
+        require_admin(user)
+        athena_config.clear(settings.data_dir)
+        await apply_athena_settings({})
+        return athena_settings_view()
+
+    @app.post('/api/admin/settings/athena/test')
+    async def test_athena_settings(body: dict, user: dict = Depends(current_user)):
+        """저장하기 전에 주소가 닿는지 본다: ATHENA 부호 목록(/api/v1/symbols)을 한 번 읽는다."""
+        require_admin(user)
+        try:
+            cfg = athena_config.validate({'athena_url': body.get('athena_url', settings.athena_url),
+                                          'athena_verify_tls': body.get('athena_verify_tls', settings.athena_verify_tls)})
+        except athena_config.ConfigError as e:
+            raise HTTPException(400, str(e)) from e
+        t0 = time.monotonic()
+        try:
+            async with httpx.AsyncClient(verify=cfg['athena_verify_tls'], timeout=5.0) as client:
+                res = await client.get(cfg['athena_url'] + '/api/v1/symbols')
+            ms = round((time.monotonic() - t0) * 1000)
+            ok = res.status_code < 500
+            return {'ok': ok, 'status_code': res.status_code, 'ms': ms,
+                    'message': f'응답 {res.status_code} · {ms}ms' + ('' if res.status_code == 200 else ' (ATHENA API 경로를 확인하세요)')}
+        except httpx.ConnectError as e:
+            msg = 'TLS 인증서 검증 실패 — 자체 서명 인증서면 검증을 끄세요' if 'CERTIFICATE' in str(e).upper() else f'연결 실패: {e}'
+            return {'ok': False, 'status_code': None, 'ms': None, 'message': msg}
+        except httpx.HTTPError as e:
+            return {'ok': False, 'status_code': None, 'ms': None, 'message': f'{type(e).__name__}: {e}' if str(e) else f'{type(e).__name__} (시간 초과 등)'}
+
     @app.get('/api/targets')
-    async def targets(user: dict = Depends(current_user)):
-        return list(book.view(store.effective_ao(user['unit_id'])).values())
+    async def targets(all: bool = False, user: dict = Depends(current_user)):
+        """작전구역 안 표적. all=1 은 관리자만 — 작전구역과 상관없이 전부."""
+        ao = None if all and user['role'] == 'admin' else store.effective_ao(user['unit_id'])
+        return list(book.view(ao).values())
 
     # ── 팀 위치 (PLI) ──
     @app.post('/api/me/pos')
     async def report_position(body: PositionBody, user: dict = Depends(current_user)):
         if positions.update(user, body.model_dump()):
             hub.notify()
+        return {'success': True}
+
+    # ── 내 이동궤적 (DB 보관, 기본 30일) ──
+    @app.get('/api/me/trail')
+    async def my_trail(hours: float = 24, since: float | None = None, until: float | None = None,
+                       user: dict = Depends(current_user)):
+        # since/until(ms): 경로추적 달력의 일자·기간 조회. 없으면 최근 hours 시간
+        if since is None:
+            since_s = 0.0 if until is not None else time.time() - max(0.0, min(hours * 3600, positions.trail_keep_s))
+        else:
+            since_s = since / 1000
+        pts = store.list_trail(user['id'], since_s, until / 1000 if until is not None else None)
+        return [{'lat': p['lat'], 'lon': p['lon'], 't': int(p['t'] * 1000)} for p in pts]
+
+    @app.delete('/api/me/trail')
+    async def clear_my_trail(user: dict = Depends(current_user)):
+        positions.clear_trail(user['id'])
         return {'success': True}
 
     @app.get('/api/team/positions')
@@ -454,6 +630,14 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     @app.put('/api/objects/{obj_id}')
     async def put_object(obj_id: str, body: ObjectBody, user: dict = Depends(current_user)):
         obj, changed = guard(store.put_object, user, obj_id, body.kind, body.data, body.scope)
+        if changed:
+            hub.notify()
+            mcast.object_changed(obj)
+        return obj
+
+    @app.put('/api/objects/{obj_id}/relay')
+    async def relay_object(obj_id: str, body: RelayBody, user: dict = Depends(current_user)):
+        obj, changed = guard(store.relay_object, user, obj_id, body.kind, body.data, body.scope, body.author_id)
         if changed:
             hub.notify()
             mcast.object_changed(obj)
@@ -479,6 +663,31 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         obj = guard(store.set_request_status, user, obj_id, body.status, body.note, body.debrief)
         hub.notify()
         return obj
+
+    # ── 드론 정찰 (시뮬레이션) ──
+    @app.get('/api/uav')
+    async def list_uav(user: dict = Depends(current_user)):
+        return uav.view()
+
+    @app.post('/api/uav')
+    async def launch_uav(body: UavBody, user: dict = Depends(current_user)):
+        try:
+            sortie = uav.launch(user, body.route)
+        except UavError as e:
+            raise HTTPException(400, str(e)) from e
+        hub.notify()
+        return sortie
+
+    @app.delete('/api/uav/{sid}')
+    async def stop_uav(sid: str, user: dict = Depends(current_user)):
+        try:
+            found = uav.stop(user, sid)
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        if not found:
+            raise HTTPException(404, '없는 드론입니다')
+        hub.notify()
+        return {'success': True, 'id': sid}
 
     # ── 첨부 파일 (사진·동영상·음성) — 로그인한 단말만 올리고 받는다 ──
     @app.post('/api/files')
@@ -543,7 +752,14 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
             'pending_unit_name': units.get(u.get('pending_unit_id') or '', {}).get('name'),
             'approvable': bool(u.get('pending_unit_id')) and u['id'] != user['id']
                           and store.can_command(user, u['pending_unit_id']),
+            **(token_dates(u) if user['role'] == 'admin' else {}),
         } for u in store.list_users()]
+
+    def token_dates(u: dict) -> dict:
+        """관리자용 토큰 정보: 마지막 발급(로그인)·만료 예정·마지막 폐기 (비밀번호 초기화 포함)."""
+        issued = u.get('token_issued_at')
+        expires = u.get('token_expires_at')
+        return {'token_issued_at': issued, 'token_expires_at': expires, 'tokens_revoked_at': u.get('tokens_revoked_at')}
 
     def manageable(actor: dict, member_id: str) -> dict:
         target = store.get_user(member_id)
@@ -823,20 +1039,39 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
             raise HTTPException(404, '없는 채널')
         return await athena_get(f'/api/v1/vtc/history/{room_id}')
 
+    # ── 기상 (Open-Meteo 직접 조회, ATHENA 를 거치지 않는다) ──
+    wx = Weather()
+
+    async def my_weather(user: dict, fix: dict | None = None) -> tuple[str, dict] | None:
+        """기준 위치: 단말이 준 위치 → 마지막 위치 보고 → 소속 작전구역 중심"""
+        name = '내 위치'
+        if not fix:
+            fix = positions.items.get(user['id'])
+        if not fix:
+            ao = store.effective_ao(user['unit_id'])
+            if not ao:
+                return None
+            fix, name = ao, '작전구역 중심'
+        return name, await wx.get(app.state.http, fix['lat'], fix['lon'])
+
+    @app.get('/api/weather')
+    async def weather(user: dict = Depends(current_user)):
+        got = await my_weather(user)
+        if not got:
+            raise HTTPException(404, '기준 위치가 없습니다. 위치 공유를 켜거나 작전구역을 정하세요')
+        name, env = got
+        return {'observed': env.get('observed'), 'source': 'Open-Meteo',
+                'points': [{'id': 'own', 'name': name, 'kind': 'own', 'env': env}]}
+
     # ── AI 참모 (상황 확인 보조) — 사용자가 볼 수 있는 자료만, ATHENA 명령·무장 권고 경로는 거치지 않는다 ──
     ai_gate = copilot.Gate()
 
     async def make_brief(user: dict, fix: dict | None = None) -> dict:
-        try:
-            envs = await athena_get(ATHENA_READ['environment'])
-        except HTTPException:
-            envs = None
-        pts = (envs.get('points') or []) if isinstance(envs, dict) else []
-        own = next((pt for pt in pts if pt.get('kind') == 'own'), pts[0] if pts else None)
+        got = await my_weather(user, fix)
         objects = store.visible_live_objects(user, ('task', 'request', 'sos', 'contact'))
         unit_name = lambda uid: (store.get_unit(uid) or {}).get('name') or '소속 미상'
         return copilot.build_brief(user, now=time.time(), targets=book.view(store.effective_ao(user['unit_id'])),
-                                   positions=positions.items, objects=objects, env=(own or {}).get('env'),
+                                   positions=positions.items, objects=objects, env=got[1] if got else None,
                                    link=upstream.status(), unit_name=unit_name, my_fix=fix)
 
     @app.get('/api/ai/brief')
@@ -867,6 +1102,12 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         return out
 
     # ── 지도 타일 (ATHENA tile_server 중계 + 디스크 캐시 + MBTiles 직접 폴백) ──
+    @app.get('/glyphs/{fontstack}/{rng}.pbf')
+    async def glyphs(fontstack: str, rng: str):
+        """지도 글꼴(glyph) 자리. 지명은 앱에 든 글꼴(font-faces)로 단말이 직접 그리므로 빈 묶음을 준다.
+        (스타일 규칙상 glyphs 주소가 있어야 글자 층을 쓸 수 있다.) 인증 없이 — 자료가 없는 고정 응답."""
+        return Response(b'', media_type='application/x-protobuf', headers={'Cache-Control': 'public, max-age=86400'})
+
     @app.get('/tiles/dem/{z}/{x}/{y}')
     async def dem_tile(z: int, x: int, y: int, user: dict = Depends(current_user)):
         """3D 지형 고도 타일 (Terrarium PNG, 육지만). ATHENA GEBCO 격자로 만들어 디스크에 둔다."""
@@ -936,13 +1177,15 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                    # 팀 공유는 단말이 sync 를 보낸 뒤부터 (단말이 가진 마지막 seq 를 알아야 한다)
                    'obj_seq': None, 'pos_v': 0, 'user': user}
         hub.events.add(session['wake'])
-        ao = store.effective_ao(user['unit_id'])
+        # 관리자 대시보드 상황도는 작전구역과 상관없이 ATHENA 표적 전부를 받는다 (관리자 계정만). 단말은 작전구역 안만.
+        ao = None if first.get('all') and user['role'] == 'admin' else store.effective_ao(user['unit_id'])
         await ws.send_json({'op': 'hello', **session_info(user), 'profile': session['profile'],
                             'profiles': profiles})
         reader = asyncio.create_task(_read_loop(ws, session, profiles, positions, hub))
         sent: dict = {}
         seq = 0
         status_version = -1
+        uav_version = 0  # 드론을 띄운 적이 없으면 보내지 않는다
         checked_at = time.monotonic()
         last_target_push = 0.0
         try:
@@ -966,6 +1209,9 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                 if upstream.status_version != status_version:
                     status_version = upstream.status_version
                     await ws.send_json({'op': 'status', 'athena': upstream.status(), 'profile': session['profile']})
+                if uav.version != uav_version:
+                    uav_version = uav.version
+                    await ws.send_json({'op': 'uav', 'list': uav.view()})
                 if session['obj_seq'] is not None:
                     while session['obj_seq'] < store.max_seq():
                         items, last, more = store.objects_since(session['user'], session['obj_seq'])
@@ -988,6 +1234,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                 session['wake'].clear()
                 try:
                     await asyncio.wait_for(session['wake'].wait(), timeout=profiles[session['profile']])
+                    await asyncio.sleep(WAKE_BATCH_S)
                 except asyncio.TimeoutError:
                     pass
         except (WebSocketDisconnect, RuntimeError):
@@ -995,6 +1242,9 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         finally:
             hub.events.discard(session['wake'])
             reader.cancel()
+
+    app.state.settings_dir = settings.data_dir
+    admin_api.register(app, store, book, hub.notify, current_user, signer, settings.data_dir)
 
     if Path(settings.app_dist).is_dir():
         app.mount('/', StaticFiles(directory=settings.app_dist, html=True), name='app')

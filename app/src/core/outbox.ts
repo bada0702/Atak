@@ -63,19 +63,12 @@ export function useOutbox(
           try {
             let body = e.body;
             if (e.file) {
-              try {
-                const fd = new FormData();
-                fd.append('file', e.file.blob, e.file.name);
-                const up = await api<{ id: string; url: string; mime: string }>(token, '/api/files', { method: 'POST', body: fd });
-                const b = body as { data: Record<string, unknown> };
-                body = { ...b, data: { ...b.data, file: up } };
-              } catch (fileErr) {
-                const fStatus = fileErr instanceof ApiError ? fileErr.status : 0;
-                if (fStatus === 0 || fStatus >= 500 || fStatus === 401 || fStatus === 408 || fStatus === 429) {
-                  throw fileErr; // 통신 장애 시 재시도
-                }
-                console.warn('파일 업로드 거절되어 본문만 전송합니다:', fileErr);
-              }
+              // 업로드가 거절되면 본문도 보내지 않는다 — 사진 없이 저장하면 기존 사진까지 지워진다
+              const fd = new FormData();
+              fd.append('file', e.file.blob, e.file.name);
+              const up = await api<{ id: string; url: string; mime: string }>(token, '/api/files', { method: 'POST', body: fd });
+              const b = body as { data: Record<string, unknown> };
+              body = { ...b, data: { ...b.data, file: up } };
             }
             const res = await api<SharedObject>(token, e.path, { method: e.method, body: body === undefined ? undefined : JSON.stringify(body) });
             await outboxDel(e.key);

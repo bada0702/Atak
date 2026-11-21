@@ -4,7 +4,7 @@ ATHENA 는 변경이 있으면 약 1초마다 전체 표적 목록을 보낸다.
 필요한 필드만, 반올림해서, 바뀐 필드만 보낸다.
 """
 import math
-from datetime import datetime
+from datetime import datetime, timezone
 
 # 단말에 보내는 필드 (표적 식별, 기동, 제원, 무장, NLL 및 전술 조치 상세 포함)
 FIELDS = ('id', 'tn', 'name', 'type', 'status', 'latitude', 'longitude', 'altitude',
@@ -65,27 +65,42 @@ class TargetBook:
 
     def __init__(self):
         self._targets: dict[str, dict] = {}
-        # 다른 모바일 게이트웨이가 멀티캐스트로 보낸 표적 (id → (표적, 받은 시각)).
-        # ATHENA 전체 목록 갱신(replace_all)에 지워지지 않게 따로 두고, 재전송이 끊기면 prune_peers 로 내린다.
-        self._peers: dict[str, tuple[dict, float]] = {}
+        # 멀티캐스트로 받은 표적 — 다른 ATHENA · 다른 모바일 게이트웨이 (id → (표적, 받은 시각, 만료 초)).
+        # 자기 ATHENA(또는 DB)의 전체 목록 갱신(replace_all)에 지워지지 않게 따로 두고, 소식이 끊기면 prune_peers 로 내린다.
+        self._peers: dict[str, tuple[dict, float, float | None]] = {}
         self.version = 0
+        # ATHENA 는 등록(최초 탐지) 시각을 주지 않는다. 게이트웨이가 처음 받은 시각을 first_seen 으로 붙인다.
+        # 메모리에만 두므로 게이트웨이를 다시 켜면 그 시각부터 다시 센다.
+        self._first_seen: dict[str, str] = {}
+
+    def _stamp(self, s: dict) -> dict:
+        s['first_seen'] = self._first_seen.setdefault(
+            s['id'], datetime.now(timezone.utc).isoformat(timespec='seconds'))
+        return s
+
+    def _forget_gone(self) -> None:
+        for tid in self._first_seen.keys() - self._targets.keys() - self._peers.keys():
+            del self._first_seen[tid]
 
     def __len__(self):
         return len(self._targets.keys() | self._peers.keys())
 
-    def peer_upsert(self, target, now: float) -> None:
+    def peer_upsert(self, target, now: float, ttl_s: float | None = None) -> None:
         s = slim(target)
         if not s:
             return
+        self._stamp(s)
         prev = self._peers.get(s['id'])
-        self._peers[s['id']] = (s, now)
+        self._peers[s['id']] = (s, now, ttl_s)
         if not prev or prev[0] != s:
             self.version += 1
 
     def prune_peers(self, now: float, max_age_s: float) -> None:
-        stale = [tid for tid, (_, seen) in self._peers.items() if now - seen > max_age_s]
+        """소식이 끊긴 멀티캐스트 표적을 내린다. 항목에 만료 초가 있으면 그것을, 없으면 max_age_s 를 쓴다."""
+        stale = [tid for tid, (_, seen, ttl) in self._peers.items() if now - seen > (ttl or max_age_s)]
         for tid in stale:
             del self._peers[tid]
+        self._forget_gone()
         if stale:
             self.version += 1
 
@@ -94,13 +109,19 @@ class TargetBook:
         for t in targets or []:
             s = slim(t)
             if s:
-                fresh[s['id']] = s
+                fresh[s['id']] = self._stamp(s)
         if fresh != self._targets:
+            # 자기 ATHENA 에서 지워진 표적은 멀티캐스트 칸에 남은 사본도 내린다 (같은 망의 ATHENA 끼리는 동기화돼 있다)
+            for tid in self._targets.keys() - fresh.keys():
+                self._peers.pop(tid, None)
             self._targets = fresh
+            self._forget_gone()
             self.version += 1
 
     def upsert(self, target) -> None:
         s = slim(target)
+        if s:
+            self._stamp(s)
         if s and self._targets.get(s['id']) != s:
             self._targets[s['id']] = s
             self.version += 1
@@ -108,11 +129,12 @@ class TargetBook:
     def delete(self, target_id) -> None:
         a = self._targets.pop(str(target_id), None)
         b = self._peers.pop(str(target_id), None)
+        self._forget_gone()
         if a is not None or b is not None:
             self.version += 1
 
     def view(self, ao: dict | None) -> dict[str, dict]:
-        merged = {tid: t for tid, (t, _) in self._peers.items()}
+        merged = {tid: t for tid, (t, _, _) in self._peers.items()}
         merged.update(self._targets)
         return {tid: t for tid, t in merged.items() if in_ao(t, ao)}
 

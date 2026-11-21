@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useGateway, type Environment } from './athena';
 import { useOutbox } from './core/outbox';
-import { clock, trailLengthKm, useTrails } from './core/trail';
+import { clock, trailLengthKm, useTrails, type TrailPt } from './core/trail';
 import { activeSos, TacProvider, useTac, type Ctl, type Tac, type Theme } from './core/tactical';
 import type { Reference } from './estimate';
 import { SosBanner, SosButton } from './features/Sos';
 import NavPanel, { fmtT, type NavMode } from './features/NavPanel';
 import { requestRoute, useRoute } from './route/useRoute';
 import { fmtM, type RouteResponse } from './route/engine';
+import { circlePolygon, fmtArea, fmtLength, lineLength, metersBetween, polygonArea } from './map/measure';
+import { relocateDraft } from './features/TargetStatus';
+import { IncomingPopups } from './features/Incoming';
 import { geomCenter, hhmm, madeTargetName, ObjectDetail, ObjectSheet, RequestSheet, type Draft, type DraftKind } from './features/sheets';
 import { age, bearingDeg, distanceNm, mgrs, pad3, useGeolocation } from './geo';
 import { MARKERS, markerSvg } from './map/marks';
@@ -17,14 +20,22 @@ import MapScreen from './screens/MapScreen';
 import { Status, Tasks, useTaskBadge, type PageProps } from './screens/Pages';
 import { Comms, Team } from './screens/Shared';
 import WeatherScreen from './screens/Weather';
+import HudScreen, { askCompass } from './screens/Hud';
 import Copilot from './screens/Copilot';
 import Settings from './screens/Settings';
+import Sync from './screens/Sync';
+import TrackHistory from './screens/TrackHistory';
+import { AlertOverlay } from './features/Alert';
 import { distKm } from './features/missions';
 import { TaskSheet } from './features/TaskSheet';
-import { loadSession, refreshSession, saveSession } from './session';
-import { isOwnShip, statusOf, targetLabel, TYPE_KO, type SessionInfo, type SharedObject, type Target } from './types';
+import { UavHud } from './features/UavHud';
+import { api } from './core/api';
+import { EMBED_ADMIN, forgetOffline, loadSession, refreshSession, saveSession } from './session';
+import { contactMotion, isOwnShip, statusOf, targetLabel, TYPE_KO, type SessionInfo, type SharedObject, type Target } from './types';
 import Login from './ui/Login';
-import NavDial, { type ScreenKey } from './ui/NavDial';
+import NavDial, { SCREENS, type ScreenKey } from './ui/NavDial';
+
+const SCREEN_KEYS = SCREENS.map(s => s.key) as string[];
 import RadialMenu, { type RadialItem } from './ui/RadialMenu';
 import { ToastProvider, useToast } from './ui/Toast';
 import { useLink } from './useLink';
@@ -79,9 +90,15 @@ export default function App() {
   useEffect(() => {
     const s = loadSession();
     if (!s) return;
-    refreshSession(s).then(fresh => (fresh ? signIn(fresh) : signOut()));
+    refreshSession(s).then(fresh => {
+      if (fresh) return signIn(fresh);
+      forgetOffline(s.user.id); // 서버가 거부한 세션은 오프라인 로그인에도 쓰지 않는다
+      signOut();
+    });
   }, [signOut]);
 
+  // 관리자 대시보드 안에서는 로그인 화면 대신 안내만 (세션은 대시보드가 준다)
+  if (EMBED_ADMIN && !session) return <div className="embed-empty">관리자 세션이 없습니다. 관리자 대시보드에 다시 로그인하세요.</div>;
   return (
     <ToastProvider>
       {session ? <Tactical key={session.user.id} session={session} onLogout={signOut} onSession={signIn} /> : <Login onLogin={signIn} />}
@@ -91,7 +108,20 @@ export default function App() {
 
 type Follow = { kind: 'me' } | { kind: 'target'; id: string } | { kind: 'pos'; id: string } | null;
 type Guide = { kind: 'target' | 'pos' | 'obj'; id: string } | { kind: 'point'; at: LngLat; label: string } | null;
-type Mode = { type: 'place'; kind: DraftKind | 'request' } | { type: 'draw'; kind: 'line' | 'area'; pts: LngLat[] } | null;
+/** 그리는 중 아래 막대에 보일 측정값 */
+function drawInfo(kind: 'line' | 'area' | 'circle', pts: LngLat[]): string {
+  if (kind === 'circle') {
+    if (pts.length < 2) return '지도를 눌러 반경을 정하세요';
+    const r = metersBetween(pts[0], pts[1]);
+    return `반경 ${fmtLength(r)} · 면적 ${fmtArea(Math.PI * r * r)}`;
+  }
+  if (kind === 'area') return pts.length >= 3 ? `점 ${pts.length}개 · 면적 ${fmtArea(polygonArea(pts))} · 둘레 ${fmtLength(lineLength([...pts, pts[0]]))}` : `점 ${pts.length}개`;
+  return pts.length >= 2 ? `점 ${pts.length}개 · 길이 ${fmtLength(lineLength(pts))}` : `점 ${pts.length}개`;
+}
+
+type Mode = { type: 'place'; kind: DraftKind | 'request' } | { type: 'draw'; kind: 'line' | 'area' | 'circle'; pts: LngLat[] }
+  | { type: 'relocate'; id: string } // relocate: 접촉 보고 재관측 — 새 위치를 지도에서 찍거나 내 위치로
+  | { type: 'uav'; pts: LngLat[] } | null; // uav: 드론 정찰 경로 — 경유점을 찍고 출격
 type SheetState =
   | { type: 'object'; draft: Draft }
   | { type: 'request'; at: LngLat | null; target?: Target | null; initial?: Parameters<typeof RequestSheet>[0]['initial']; mission?: { id: string; title: string } }
@@ -111,12 +141,16 @@ const I = {
   contact: <svg viewBox="0 0 24 24"><path d="M12 3l9 9-9 9-9-9z" /><path d="M12 8v5M12 16v.5" /></svg>,
   request: <svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16" /><circle cx="12" cy="12" r="9" /></svg>,
   guide: <svg viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z" /></svg>,
+  // 이동궤적: 시간 눈금이 찍힌 지나온 궤적 (경로 아이콘과 구분)
+  trail: <svg viewBox="0 0 24 24"><path d="M3 19c3-1 4-5 7-6s5 2 8-1 2-6 3-7" strokeDasharray="2 2.5" /><circle cx="3" cy="19" r="1.6" /><circle cx="10" cy="13" r="1.6" /><circle cx="21" cy="5" r="1.6" /></svg>,
   route: <svg viewBox="0 0 24 24"><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M8 19h7a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7" /></svg>,
   walk: <svg viewBox="0 0 24 24"><circle cx="13" cy="4" r="2" /><path d="M10 21l2-6 3 3v3M9 12l2-4 4 2 2 3M11 8l-3 2-1 3" /></svg>,
   car: <svg viewBox="0 0 24 24"><path d="M4 16v-4l2-5h12l2 5v4z" /><circle cx="7.5" cy="16.5" r="1.8" /><circle cx="16.5" cy="16.5" r="1.8" /><path d="M4 12h16" /></svg>,
   measure: <svg viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z" /><path d="M7 13l2 2M10 10l2 2M13 7l2 2" /></svg>,
   area: <svg viewBox="0 0 24 24"><path d="M4 7l7-4 9 5-2 11-11 2z" /></svg>,
+  circle: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="1.4" /><path d="M12 12h8.5" strokeDasharray="2 2" /></svg>,
   line: <svg viewBox="0 0 24 24"><path d="M3 18l6-8 5 4 7-10" /><circle cx="3" cy="18" r="1.5" /><circle cx="21" cy="4" r="1.5" /></svg>,
+  uav: <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" /><circle cx="6" cy="6" r="3" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="18" r="3" /></svg>,
   share: <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="M8.2 11l7.6-3.8M8.2 13l7.6 3.8" /></svg>,
   detail: <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 9h8M8 13h8M8 17h5" /></svg>,
   lock: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></svg>,
@@ -136,7 +170,7 @@ const markerIcon = (id: string) => <img src={svgUri(markerSvg(id, 48))} width={2
 function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLogout(): void; onSession(s: SessionInfo): void }) {
   const toast = useToast();
   const user = session.user;
-  const { targets, objects, positions, link, setProfile, sendPos, applyLocal } = useLink(session.token, user.id, onLogout);
+  const { targets, objects, positions, uavs, link, setProfile, sendPos, applyLocal, resync, syncing } = useLink(session.token, user.id, onLogout);
   const outbox = useOutbox(session.token, user.id, (e, reason) => toast(`${e.label} 거절됨: ${reason}`, 'bad', 6000), (res) => {
     // 객체를 돌려준 응답만 반영한다 (삭제 응답 {success, id} 는 객체가 아니다)
     if (res && res.id && res.data && typeof res.data === 'object') applyLocal(res);
@@ -146,14 +180,18 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const vp = useViewport();
   const map = useRef<MapHandle>(null);
 
-  const [sharing, setSharing] = usePref('athena_mobile_share', true);
+  // 관리자 대시보드 안에서는 이 PC 위치를 팀에 보내지 않는 것이 기본 (단말 설정과 따로 기억)
+  const [sharing, setSharing] = usePref(EMBED_ADMIN ? 'athena_admin_share' : 'athena_mobile_share', !EMBED_ADMIN);
   const [theme, setTheme] = usePref<Theme>('athena_mobile_theme', 'dusk');
   const [navMode, setNavMode] = usePref<NavMode>('athena_nav_mode', 'walk');
   const [mySymbol, setMySymbol] = usePref('athena_mobile_symbol', 'per');
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
-  const ctl: Ctl = { setProfile, logout: onLogout, updateSession: patch => onSession({ ...session, ...patch }), sharing, setSharing, theme, setTheme, mySymbol, setMySymbol };
+  const ctl: Ctl = { setProfile, logout: onLogout, resync, syncing, updateSession: patch => onSession({ ...session, ...patch }), sharing, setSharing, theme, setTheme, mySymbol, setMySymbol };
 
-  const [screen, setScreen] = useState<ScreenKey>('map');
+  const [screen, setScreen] = useState<ScreenKey>(() => {
+    const s = EMBED_ADMIN ? new URLSearchParams(location.search).get('screen') : null;
+    return (s && SCREEN_KEYS.includes(s as ScreenKey) ? s : 'map') as ScreenKey;
+  });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [follow, setFollow] = useState<Follow>(null);
   const [base, setBase] = useState<BaseLayer>('vector');
@@ -162,6 +200,18 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const [view, setView] = useState<MapViewState>({ zoom: 11, bearing: 0, lat: 37.45 });
   const [measuring, setMeasuring] = useState(false);
   const [measure, setMeasure] = useState<LngLat[]>([]);
+  // Esc: 측정·선/구역 그리기 끝내기 (PC)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      setMeasuring(false); setMeasure([]);
+      setMode(m => (m?.type === 'draw' || m?.type === 'place' ? null : m));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const [mode, setMode] = useState<Mode>(null);
   const [radial, setRadial] = useState<Radial>(null);
   const [sheet, setSheet] = useState<SheetState>(null);
@@ -169,6 +219,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const openTask = (id: string) => { setTaskFocus(id); setScreen('tasks'); };
   const [guide, setGuide] = useState<Guide>(null);
   const [trail, setTrail] = useState<{ key: string; label: string } | null>(null);
+  const [history, setHistory] = useState<TrailPt[] | null>(null); // 경로추적 화면에서 고른 지난 궤적
   const [asideCollapsed, setAsideCollapsed] = useState(() => window.innerHeight > window.innerWidth);
 
   const list = useMemo(() => Object.values(targets), [targets]);
@@ -201,7 +252,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     return () => window.clearInterval(id);
   }, [report]);
 
-  const envRes = useGateway<Environment>('/api/athena/environment', session.token, link.profile, 60_000);
+  const envRes = useGateway<Environment>('/api/weather', session.token, link.profile, 60_000);
   // ATHENA 표적 부호 정의(사용자 정의 포함) — 지도·목록 심볼을 ATHENA 와 같게 그린다
   const symRes = useGateway<{ symbols: SymbolDef[] }>('/api/athena/symbols', session.token, link.profile, 300_000);
   const [symbolsVersion, setSymbolsVersion] = useState(0);
@@ -218,7 +269,8 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
   const tacticalList = useMemo(() => {
     const all = Object.values(targets);
-    if (!reference) return all;
+    // 관리자 대시보드 상황도는 반경으로 거르지 않고 전부 (단말은 내 위치 반경 안만)
+    if (!reference || EMBED_ADMIN) return all;
     return all.filter(t => {
       if (isOwnShip(t)) return true; // 자함은 항상 포함
       const d = distanceNm(reference.lat, reference.lon, t.latitude, t.longitude);
@@ -237,7 +289,8 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
         return {
           id: o.id, tn: o.data.tn ? String(o.data.tn) : undefined, name: madeTargetName(o), status: String(o.data.affiliation || 'unidentified'),
           symbol: o.data.symbol ? String(o.data.symbol) : undefined, type: 'ship',
-          latitude: lat, longitude: lon, speed: 0, source_type: 'contact', last_update: o.updated_at || o.created_at,
+          latitude: lat, longitude: lon, speed: contactMotion(o.data)?.kn ?? 0, heading: contactMotion(o.data)?.heading,
+          source_type: 'contact', last_update: o.updated_at || o.created_at,
         };
       });
     return [...tacticalList, ...contacts];
@@ -281,20 +334,22 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     setScreen('map');
     map.current?.flyTo(lon, lat, zoom ?? Math.max(view.zoom, 11));
   };
-  const showTarget = (id: string) => {
+  /** 표적으로 확대 이동하고 원이 퍼지는 효과로 위치를 알린다.
+   *  at: 목록이 알던 마지막 위치 — 표적이 사라졌거나(ATHENA 목록에서 빠짐·삭제) 위치가 없을 때 쓴다. */
+  const showTarget = (id: string, at?: [number, number]) => {
     setAsideCollapsed(false);
-    setSelectedId(id);
     const t = targets[id];
-    if (t) flyTo(t.longitude, t.latitude, Math.max(view.zoom, 9));
-    else {
-      // 지도에 만든 접촉 보고·마커를 표적으로 건 임무
-      const g = objects[id]?.data.geom;
-      if (g) { const c = geomCenter(g); setSelectedId(null); flyTo(c[0], c[1], Math.max(view.zoom, 13)); }
-    }
+    setSelectedId(t ? id : null);
+    const g = objects[id]?.data.geom;
+    const c = t ? [t.longitude, t.latitude] : g ? geomCenter(g) : at;
+    if (!c) return;
+    flyTo(c[0], c[1], Math.max(view.zoom, 13));
+    map.current?.ping(c[0], c[1]);
   };
   const focusObject = (id: string) => {
     const g = objects[id]?.data.geom;
-    if (g) { const c = geomCenter(g); flyTo(c[0], c[1]); }
+    // 요청·보고 등 상세 시트의 '지도에서 보기': 위협 표적과 같게 확대 이동 + 원 퍼짐
+    if (g) { const c = geomCenter(g); flyTo(c[0], c[1], Math.max(view.zoom, 13)); map.current?.ping(c[0], c[1]); }
   };
   const showPosition = (uid: string) => {
     const p = positions[uid];
@@ -327,17 +382,17 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     symbol: t.symbol || t.type || 'ship',
   });
 
-  // ── 이동 경로(항적) ──
+  // ── 이동궤적 (지나온 길) — 원형 메뉴 '경로'(앞으로 갈 길 안내)와 헷갈리지 않게 '이동궤적' 으로 부른다 ──
   const teamPositions = useMemo(() => Object.values(positions).filter(p => p.user_id !== user.id), [positions, user.id]);
-  const trails = useTrails(geo.fix, list, teamPositions);
+  const trails = useTrails(session.token, geo.fix, list, teamPositions);
   const trailPts = useMemo(() => (trail ? trails.get(trail.key).slice() : null), [trail, trails]);
   const toggleTrail = (key: string, label: string) => {
     if (trail?.key === key) return setTrail(null);
     setTrail({ key, label });
-    if (trails.get(key).length < 2) toast(`${label}: 아직 기록된 경로가 없습니다. 이동하면 여기부터 그려집니다`, 'info', 5000);
+    if (trails.get(key).length < 2) toast(`${label}: 아직 기록된 이동궤적이 없습니다. 이동하면 여기부터 그려집니다`, 'info', 5000);
   };
-  const trailItem = (key: string, label: string, text = '이동 경로'): RadialItem => ({
-    key: 'trail', label: trail?.key === key ? '경로 끄기' : text, icon: I.line, onSelect: () => toggleTrail(key, label),
+  const trailItem = (key: string, label: string, text = '이동궤적'): RadialItem => ({
+    key: 'trail', label: trail?.key === key ? '이동궤적 끄기' : text, icon: I.trail, onSelect: () => toggleTrail(key, label),
   });
 
   // ── 원형 메뉴 ──
@@ -394,9 +449,13 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
         ] },
       routeItem({ kind: 'point', at: pt, label: `지점 ${mgrs(pt[1], pt[0], 4)}` }, pt),
       { key: 'measure', label: '측정', icon: I.measure, onSelect: () => { setMeasuring(true); setMeasure([pt]); } },
-      { key: 'area', label: '구역', icon: I.area, onSelect: () => setMode({ type: 'draw', kind: 'area', pts: [pt] }) },
+      { key: 'area', label: '구역', icon: I.area, children: [
+        { key: 'poly', label: '다각형 구역', icon: I.area, onSelect: () => setMode({ type: 'draw', kind: 'area', pts: [pt] }) },
+        { key: 'circle', label: '원형 구역 (누른 곳이 중심)', icon: I.circle, onSelect: () => setMode({ type: 'draw', kind: 'circle', pts: [pt] }) },
+      ] },
       { key: 'line', label: '선', icon: I.line, onSelect: () => setMode({ type: 'draw', kind: 'line', pts: [pt] }) },
-      trailItem('me', '내 이동 경로', '내 경로'),
+      { key: 'uav', label: '드론 정찰', icon: I.uav, onSelect: () => setMode({ type: 'uav', pts: [pt] }) },
+      trailItem('me', '내 위치', '내 이동궤적'),
       { key: 'share', label: '좌표 공유', icon: I.share, onSelect: () => {
         const text = `📍 MGRS ${mgrs(pt[1], pt[0], 5)}`;
         navigator.clipboard?.writeText(text).catch(() => {});
@@ -417,7 +476,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           onSelect: () => setFollow(f => (f?.kind === 'target' && f.id === t.id ? null : { kind: 'target', id: t.id })) },
         routeItem({ kind: 'target', id: t.id }, [t.longitude, t.latitude]),
         trailItem(`t:${t.id}`, targetLabel(t)),
-        trailItem('me', '내 이동 경로', '내 경로'),
+        trailItem('me', '내 위치', '내 이동궤적'),
         ...(!isOwnShip(t) ? [{
           key: 'del', label: '삭제', icon: I.del, tone: 'danger' as const,
           onSelect: () => {
@@ -477,18 +536,66 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     }, { kind: 'pos', id: uid }, [p.lon, p.lat]);
   };
 
+  const meMenu = (at: ScreenPt) => {
+    const f = geo.fix;
+    if (!f) return;
+    const name = user.callsign || user.display_name;
+    const info = [`${name}${user.tn ? ` · TN ${user.tn}` : ''}`, `MGRS ${mgrs(f.lat, f.lon, 5)}`, `±${Math.round(f.accuracy)}m`,
+      ...(f.heading != null ? [`${pad3(f.heading)}°`] : []), ...(f.speed != null ? [`${(f.speed * 1.943844).toFixed(1)}kn`] : []),
+      sharing ? '위치 공유 중' : '위치 공유 꺼짐'].join(' · ');
+    setRadial({
+      x: at.x, y: at.y, armed: false, title: `${name}${user.tn ? ` · ${user.tn}` : ''}`, subtitle: `내 위치 · ±${Math.round(f.accuracy)}m`,
+      items: [
+        { key: 'info', label: '상세', icon: I.info, onSelect: () => toast(info, 'info', 8000) },
+        { key: 'lock', label: follow?.kind === 'me' ? '고정 해제' : '지도 고정', icon: I.lock, onSelect: () => setFollow(v => (v?.kind === 'me' ? null : { kind: 'me' })) },
+        trailItem('me', '내 위치', '내 이동궤적'),
+        { key: 'share', label: '좌표 공유', icon: I.share, onSelect: () => {
+          const text = `📍 ${name} MGRS ${mgrs(f.lat, f.lon, 5)}`;
+          navigator.clipboard?.writeText(text).catch(() => {});
+          shareText(text, [f.lon, f.lat]);
+        } },
+      ],
+    });
+  };
+
   const onPick = (pt: LngLat) => {
     if (!mode) return;
+    if (mode.type === 'relocate') {
+      // 재관측: 양식 없이 확인만 받고 바로 옮긴다 (양식이 뜨면 새 접촉 보고 작성으로 오해한다).
+      // 취소하면 모드를 유지해 다른 곳을 다시 찍을 수 있다. 내용(인원·활동 등)은 '현황 업데이트'로 고친다.
+      const o = objects[mode.id];
+      if (!o?.data.geom || !tacPut.current) { setMode(null); return; }
+      const draft = relocateDraft(o, pt);
+      const mv = contactMotion(draft.data!);
+      const tn = o.data.tn ? String(o.data.tn) : '표적';
+      if (!window.confirm(`${tn} 표적을 이 위치로 옮길까요?\n이전 위치는 지나온 경로로 남습니다.${mv ? `\n추정 이동: ${mv.text}` : ''}`)) return;
+      setMode(null);
+      tacPut.current('contact', draft.data!, { id: o.id, scope: o.scope });
+      map.current?.ping(pt[0], pt[1]);
+      toast(`${tn} 위치 갱신${mv ? ` · ${mv.text}` : ''}`, 'ok');
+      return;
+    }
+    if (mode.type === 'uav') { setMode({ ...mode, pts: [...mode.pts, pt] }); return; }
     if (mode.type === 'place') {
       setMode(null);
       if (mode.kind === 'request') setSheet({ type: 'request', at: pt });
       else openDraft(mode.kind, pt);
+    } else if (mode.kind === 'circle') {
+      setMode({ ...mode, pts: [mode.pts[0], pt] }); // 원형: 중심은 그대로, 누를 때마다 반경을 다시 정한다
     } else {
       setMode({ ...mode, pts: [...mode.pts, pt] });
     }
   };
   const finishDraw = () => {
     if (mode?.type !== 'draw') return;
+    if (mode.kind === 'circle') {
+      if (mode.pts.length < 2) { toast('지도를 눌러 반경을 정하세요', 'warn'); return; }
+      const c = mode.pts[0], r = Math.round(metersBetween(c, mode.pts[1]));
+      if (r < 1) { toast('반경이 너무 작습니다', 'warn'); return; }
+      setSheet({ type: 'object', draft: { kind: 'area', geom: { type: 'Polygon', coordinates: [circlePolygon(c, r)] }, data: { circle: { c, r } } } });
+      setMode(null);
+      return;
+    }
     const need = mode.kind === 'line' ? 2 : 3;
     if (mode.pts.length < need) { toast(`점을 ${need}개 이상 찍으세요`, 'warn'); return; }
     setSheet({ type: 'object', draft: {
@@ -496,6 +603,16 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       geom: mode.kind === 'line' ? { type: 'LineString', coordinates: mode.pts } : { type: 'Polygon', coordinates: [[...mode.pts, mode.pts[0]]] },
     } });
     setMode(null);
+  };
+
+  // 드론 정찰 출격: 경로를 게이트웨이에 보내면 서버가 비행·탐지를 시뮬레이션해 모든 단말에 알린다
+  const launchUav = () => {
+    if (mode?.type !== 'uav') return;
+    if (mode.pts.length < 2) { toast('경유점을 2개 이상 찍으세요', 'warn'); return; }
+    const route = mode.pts;
+    api<{ callsign: string }>(session.token, '/api/uav', { method: 'POST', body: JSON.stringify({ route }) })
+      .then(s => { setMode(null); toast(`${s.callsign} 출격 · 정찰 경로 ${fmtLength(lineLength(route))}`, 'ok'); })
+      .catch(e => toast(e.message, 'warn'));
   };
 
   // ── 유도선 ──
@@ -539,21 +656,42 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     onClose: () => setScreen('map'),
   };
 
-  const mapObjects = useMemo(() => Object.values(objects).filter(o => o.kind !== 'msg' && o.kind !== 'bda' && o.kind !== 'ready'
+  const mapObjects = useMemo(() => Object.values(objects).filter(o => o.kind !== 'msg' && o.kind !== 'bda' && o.kind !== 'ready' && o.kind !== 'alert'
     && !(o.kind === 'sos' && !activeSos(o))
     && !(o.kind === 'request' && ['done', 'cancelled', 'denied'].includes(String(o.data.status)))), [objects]);
 
   const picking = !!mode;
 
+  // 관리자 대시보드 안: 왼쪽 메뉴가 화면을 바꾸고(atak-screen), 다른 메뉴의 '지도' 버튼이 위치를 보여 준다(atak-focus).
+  // 이 안에서 화면이 바뀌면(닫기 등) 대시보드 메뉴도 따라가게 알린다.
+  useEffect(() => {
+    if (!EMBED_ADMIN) return;
+    const on = (e: MessageEvent) => {
+      if (e.origin !== location.origin || !e.data || typeof e.data !== 'object') return;
+      if (e.data.type === 'atak-screen' && SCREEN_KEYS.includes(e.data.screen)) {
+        setScreen(e.data.screen); setMeasuring(false); setMode(null);
+      } else if (e.data.type === 'atak-focus' && Number.isFinite(e.data.lon) && Number.isFinite(e.data.lat)) {
+        setScreen('map'); setFollow(null);
+        map.current?.flyTo(e.data.lon, e.data.lat, 13);
+      }
+    };
+    window.addEventListener('message', on);
+    return () => window.removeEventListener('message', on);
+  }, []);
+  useEffect(() => {
+    if (EMBED_ADMIN) window.parent?.postMessage({ type: 'atak-screen-changed', screen }, location.origin);
+  }, [screen]);
+
   return (
     <TacProvider ctl={ctl} session={session} geo={geo} link={link} now={now} targets={targets} objects={objects}
       positions={positions} outbox={outbox} applyLocal={applyLocal}>
       <TacBridge onPut={fn => { tacPut.current = fn; }} />
-      <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''}`}>
+      <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''} ${EMBED_ADMIN ? 'embed-admin' : ''}`}>
         <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} ao={tacticalAo} selectedId={selectedId}
           base={base} view3d={view3d} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
-          guideLine={navRoute ? null : guideLine} route={mapRoute} trail={trailPts} positions={teamPositions} objects={mapObjects} now={now}
-          draft={mode?.type === 'draw' ? { kind: mode.kind, pts: mode.pts } : null} picking={picking}
+          guideLine={navRoute ? null : guideLine} route={mapRoute} trail={screen === 'track' ? history : trailPts} positions={teamPositions} objects={mapObjects} now={now}
+          draft={mode?.type === 'draw' ? { kind: mode.kind, pts: mode.pts } : mode?.type === 'uav' ? { kind: 'line', pts: mode.pts } : null} picking={picking}
+          uavs={uavs}
           onPick={onPick}
           onSelect={(id, at) => {
             setSelectedId(id);
@@ -562,6 +700,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
             if (t && at) targetMenu(t, at);
           }}
           onPositionTap={positionMenu}
+          onMeTap={meMenu}
           onObjectTap={(id, at) => {
             const o = objects[id];
             if (o && at) objectMenu(o, at);
@@ -571,10 +710,13 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           onUserMove={() => setFollow(null)} onView={setView}
           onMeasurePoint={pt => setMeasure(m => (m.length >= 2 ? [pt] : [...m, pt]))} />
         <div className="map-grid" aria-hidden />
-        {screen !== 'map' && <div className="page-veil" />}
+        {screen !== 'map' && screen !== 'track' && <div className="page-veil" />}
 
-        <Dial active={screen} onChange={k => { setScreen(k); setMeasuring(false); setMode(null); }}
-          sos={<SosButton myActive={mySos} fallback={() => map.current?.center() ?? null} onRaise={() => report(true)} />} />
+        {/* 관리자 대시보드 안에서는 대시보드 왼쪽 메뉴가 화면을 고른다 (원형 다이얼·SOS 발신 대신. SOS 처리는 대시보드 SOS 메뉴) */}
+        {!EMBED_ADMIN && (
+          <Dial active={screen} onChange={k => { if (k === 'hud') askCompass(); setScreen(k); setMeasuring(false); setMode(null); }}
+            sos={<SosButton myActive={mySos} fallback={() => map.current?.center() ?? null} onRaise={() => report(true)} />} />
+        )}
 
         {screen === 'map' && (
           <MapScreen session={session} targets={summaryList} geo={geo} link={link} now={now} view={view} base={base}
@@ -621,6 +763,10 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
               <button type="button" onClick={() => map.current?.zoomBy(-1)} aria-label="축소">
                 <svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
               </button>
+              <button type="button" className={measuring ? 'on' : ''} onClick={() => { setMeasuring(m => !m); setMeasure([]); }}
+                aria-pressed={measuring} aria-label="거리·방위 측정" title={measuring ? '측정 끝내기 (Esc)' : '거리·방위 측정: 두 점을 차례로 누르세요'}>
+                {I.measure}
+              </button>
               <button type="button" className={`mc-3d ${view3d ? 'on' : ''}`} onClick={() => setView3d(!view3d)}
                 aria-pressed={view3d} aria-label="3D 지도" title={view3d ? '3D 끄기 (평면 지도)' : '3D 지도: 지형·건물 입체, 두 손가락으로 기울이기'}>
                 <span>{view3d ? '3D' : '2D'}</span>
@@ -651,7 +797,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
         {trail && trailPts && !mode && screen === 'map' && (
           <div className="mode-bar lg trail-bar" role="status">
             <span>
-              <b>{trail.label}</b>
+              <b>이동궤적 · {trail.label}</b>
               {trailPts.length >= 2
                 ? <> · {clock(trailPts[0].t)}–{clock(trailPts[trailPts.length - 1].t)} · {trailLengthKm(trailPts).toFixed(trailLengthKm(trailPts) < 10 ? 2 : 1)}km</>
                 : ' · 기록 대기 중'}
@@ -660,7 +806,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
               <button type="button" className="btn" onClick={() => { const q = trailPts[trailPts.length - 1]; flyTo(q.lon, q.lat, Math.max(view.zoom, 13)); }}>현재 위치로</button>
             )}
             {trail.key === 'me' && trailPts.length > 0 && (
-              <button type="button" className="btn" onClick={() => { if (window.confirm('내 이동 경로 기록을 지울까요?')) trails.clear('me'); }}>기록 지우기</button>
+              <button type="button" className="btn" onClick={() => { if (window.confirm('내 이동궤적 기록을 지울까요?')) trails.clear('me'); }}>기록 지우기</button>
             )}
             <button type="button" className="btn" onClick={() => setTrail(null)}>닫기</button>
           </div>
@@ -668,14 +814,25 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
         {mode && (
           <div className="mode-bar lg" role="status">
-            {mode.type === 'place' ? (
+            {mode.type === 'relocate' ? (
+              <>
+                <span>지도를 눌러 <b>{objects[mode.id]?.data.tn ? String(objects[mode.id].data.tn) : '표적'} 새 위치</b>를 정하세요 (재관측)</span>
+                {geo.fix && <button type="button" className="btn" onClick={() => onPick([geo.fix!.lon, geo.fix!.lat])}>내 위치</button>}
+              </>
+            ) : mode.type === 'uav' ? (
+              <>
+                <span><b>드론 정찰 경로</b> · 지도를 눌러 경유점을 찍으세요 · {drawInfo('line', mode.pts)}</span>
+                <button type="button" className="btn" disabled={mode.pts.length <= 1} onClick={() => setMode({ ...mode, pts: mode.pts.slice(0, -1) })}>되돌리기</button>
+                <button type="button" className="btn btn-primary" disabled={mode.pts.length < 2} onClick={launchUav}>출격</button>
+              </>
+            ) : mode.type === 'place' ? (
               <>
                 <span>지도를 눌러 <b>{mode.kind === 'marker' ? '마커' : mode.kind === 'contact' ? '접촉 보고' : '요청'}</b> 위치를 정하세요</span>
                 {geo.fix && <button type="button" className="btn" onClick={() => onPick([geo.fix!.lon, geo.fix!.lat])}>내 위치</button>}
               </>
             ) : (
               <>
-                <span><b>{mode.kind === 'line' ? '선' : '구역'} 그리기</b> · 점 {mode.pts.length}개</span>
+                <span><b>{mode.kind === 'line' ? '선' : mode.kind === 'circle' ? '원형 구역' : '구역'} 그리기</b> · {drawInfo(mode.kind, mode.pts)}</span>
                 <button type="button" className="btn" disabled={!mode.pts.length} onClick={() => setMode({ ...mode, pts: mode.pts.slice(0, -1) })}>되돌리기</button>
                 <button type="button" className="btn btn-primary" onClick={finishDraw}>완료</button>
               </>
@@ -684,14 +841,29 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           </div>
         )}
 
+        {screen === 'map' && (
+          <UavHud uavs={uavs} token={session.token} onError={m => toast(m, 'warn')}
+            onFocus={([lon, lat]) => flyTo(lon, lat, Math.max(view.zoom, 14))} />
+        )}
+
         {guideTo && screen === 'map' && (
           <NavPanel label={guideTo.label} to={guideTo.at} from={reference} speedKn={reference?.speed ?? 0} mode={navMode} onMode={setNavMode}
             route={nav} onClose={() => setGuide(null)} onFit={pts => map.current?.fitPoints(pts)} />
         )}
 
+        <AlertOverlay />
+        <IncomingPopups onOpen={id => setSheet({ type: 'detail', id })} onOpenTask={openTask} />
         <SosBanner onFocus={focusObject} onGuide={id => { setGuide({ kind: 'obj', id }); setScreen('map'); }} />
 
         {screen === 'weather' && <WeatherScreen onClose={() => setScreen('map')} />}
+        {screen === 'hud' && (
+          <HudScreen fix={geo.fix} objects={Object.values(objects)} uavs={uavs} onClose={() => setScreen('map')}
+            onFocus={id => {
+              setScreen('map');
+              const u = uavs.find(x => x.id === id);
+              if (u) flyTo(u.pos[0], u.pos[1], Math.max(view.zoom, 14)); else focusObject(id);
+            }} />
+        )}
         {screen === 'ai' && (
           <Copilot onClose={() => setScreen('map')} onShowPosition={showPosition}
             onShowTarget={id => (objects[id]?.kind === 'task' ? openTask(id) : showTarget(id))} />
@@ -702,7 +874,14 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           <Tasks {...pageProps} focusId={taskFocus} onOpen={id => setSheet({ type: 'detail', id })}
             onNewRequest={m => setSheet({ type: 'request', at: myLngLat(), target: m?.target, initial: m?.initial, mission: m?.mission })} />
         )}
-        {screen === 'status' && <Status {...pageProps} />}
+        {screen === 'status' && <Status {...pageProps} onEdit={draft => setSheet({ type: 'object', draft })}
+          onTask={id => setSheet({ type: 'task', targetId: id })} onOpenTask={openTask}
+          onRelocate={id => { focusObject(id); setMode({ type: 'relocate', id }); }} />}
+        {screen === 'sync' && <Sync onClose={() => setScreen('map')} />}
+        {screen === 'track' && (
+          <TrackHistory localMe={trails.get('me')} onClose={() => setScreen('map')}
+            onShow={pts => { setHistory(pts); if (pts && pts.length >= 2) map.current?.fitPoints(pts.map(q => [q.lon, q.lat])); }} />
+        )}
         {screen === 'settings' && <Settings onClose={() => setScreen('map')} mapBounds={() => map.current?.bounds() ?? null} />}
 
         {radial && <RadialMenu {...radial} onClose={() => setRadial(null)} />}

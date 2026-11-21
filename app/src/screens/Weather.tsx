@@ -6,8 +6,8 @@ import { Empty, Eyebrow } from '../ui/common';
 import { Page } from './Pages';
 
 /**
- * 해상 기상. ATHENA 가 주는 값만 보여 준다 (파고·주기·바람·시정·기온·습도·수온·해상상태·시간별 예보·운용 영향).
- * ATHENA 에 없는 값(기압·조석·주간 예보)은 지어내지 않는다.
+ * 해상 기상. 게이트웨이가 Open-Meteo 에서 받은 값만 보여 준다 (파고·주기·바람·시정·기온·습도·수온·해상상태·시간별 예보·운용 영향).
+ * 받지 않는 값(기압·조석·주간 예보)은 지어내지 않는다.
  */
 interface Props {
   onClose?: () => void;
@@ -69,7 +69,7 @@ function ForecastChart({ points }: { points: FcPoint[] }) {
             </button>
           ))}
         </div>
-      }>FORECAST · ATHENA 예보</Eyebrow>
+      }>FORECAST · Open-Meteo 예보</Eyebrow>
       <div className="trend-svg-container" ref={box}>
         <svg className="trend-svg" width={w} height={h} viewBox={`0 0 ${w} ${h}`}>
           <line x1={padL - 8} y1={botY} x2={w - padR + 8} y2={botY} stroke="rgba(255,255,255,0.14)" />
@@ -108,7 +108,7 @@ function ForecastChart({ points }: { points: FcPoint[] }) {
 export default function WeatherScreen({ onClose }: Props) {
   const tac = useTac();
   const { session, link, now } = tac;
-  const { data, error } = useGateway<Environment>('/api/athena/environment', session.token, link.profile, 60_000);
+  const { data, error } = useGateway<Environment>('/api/weather', session.token, link.profile, 60_000);
   const own = data?.points.find(pt => pt.kind === 'own') || data?.points[0];
   const env: EnvValues | undefined = own?.env;
   const others = (data?.points || []).filter(pt => pt !== own && pt.env?.live);
@@ -139,8 +139,8 @@ export default function WeatherScreen({ onClose }: Props) {
       <div className="wx-container">
         {!env?.live ? (
           <section className="lg panel">
-            <Empty title="ATHENA 기상 수신 불가">
-              {env?.error || error ? `ATHENA 가 기상 정보를 받지 못했습니다: ${(env?.error || error || '').slice(0, 120)}` : '기상 정보를 확인하는 중입니다.'}
+            <Empty title="기상 수신 불가">
+              {env?.error || error ? `기상 정보를 받지 못했습니다: ${(env?.error || error || '').slice(0, 120)}` : '기상 정보를 확인하는 중입니다.'}
             </Empty>
           </section>
         ) : (
@@ -171,7 +171,7 @@ export default function WeatherScreen({ onClose }: Props) {
               </div>
               {!!env.impacts?.length && (
                 <div className="wx-impacts">
-                  <div className="sub-label">운용 영향 · ATHENA 규칙</div>
+                  <div className="sub-label">운용 영향</div>
                   {env.impacts.map((m, i) => <div key={i} className={`wx-impact ${level(m.level)}`}>{m.text}</div>)}
                 </div>
               )}
@@ -179,7 +179,7 @@ export default function WeatherScreen({ onClose }: Props) {
 
             {forecast.length > 1
               ? <ForecastChart points={forecast} />
-              : <section className="lg panel"><Empty title="예보 없음">ATHENA 가 이 지점의 시간별 예보를 주지 않았습니다.</Empty></section>}
+              : <section className="lg panel"><Empty title="예보 없음">이 지점의 시간별 예보가 없습니다.</Empty></section>}
 
             {others.length > 0 && (
               <section className="lg panel">

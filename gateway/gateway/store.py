@@ -25,7 +25,9 @@ ROLE_KO = {'member': '대원', 'leader': '지휘자', 'admin': '관리자'}
 
 # 공유 객체 종류. 마커·선·구역은 지도 그리기, contact 는 접촉 보고, request 는 지원·후송 요청,
 # sos 는 비상 경보, msg 는 교신 문자·음성, task 는 모바일에서 만든 임무(ATHENA 명령과 별개).
-OBJECT_KINDS = ('marker', 'line', 'area', 'contact', 'request', 'sos', 'msg', 'task', 'bda', 'ready')
+OBJECT_KINDS = ('marker', 'line', 'area', 'contact', 'request', 'sos', 'msg', 'task', 'bda', 'ready', 'alert')
+# 긴급 알림 수준 (관리자 → 단말 전체 화면 경보)
+ALERT_LEVELS = ('urgent', 'warning', 'info')
 BDA_RESULTS = ('destroyed', 'neutralized', 'damaged', 'unknown', 'escaped')
 BDA_FRIENDLY = ('none', 'light', 'heavy')
 EQUIP_STATES = ('ok', 'limited', 'down')
@@ -52,8 +54,9 @@ TASK_STATES = ('draft', 'review', 'reviewed', 'plan', 'approved', 'rejected', 'a
                'done', 'aborted', 'returned', 'reported', 'cancelled')
 TASK_APPROVER_STATES = ('reviewed', 'approved', 'rejected')
 TASK_WORKER_STATES = ('accepted', 'active', 'done', 'aborted', 'returned', 'reported')
-TASK_TYPES = ('recon', 'surveil', 'strike', 'other')
+TASK_TYPES = ('recon', 'surveil', 'track', 'block', 'strike', 'defend', 'board', 'other')
 TASK_OUTCOMES = ('success', 'partial', 'fail')
+TASK_PRIORITIES = ('urgent', 'priority', 'routine')
 # 임무를 고치면 어느 부분이 바뀌었는지 이력에 남긴다
 TASK_SECTIONS = {
     '임무': ('title', 'mtype', 'purpose', 'desired', 'note', 'priority', 'assignee_unit', 'target_id'),
@@ -64,6 +67,8 @@ TASK_LOG_MAX = 60
 MAX_DATA_BYTES = 16_384
 # 단말이 지도에 만든 표적(마커·접촉 보고)에 매기는 트랙 번호. ATHENA 는 A0001 처럼 쓰므로 M 으로 구분한다
 TN_KINDS = ('marker', 'contact')
+# 근거리로 받아 대신 올릴 수 있는 종류 (지도 위 표적·도형)
+RELAY_KINDS = ('marker', 'line', 'area', 'contact')
 TN_PREFIX = 'M'
 MAX_THUMB_CHARS = 10_000
 MAX_GEOM_POINTS = 500
@@ -115,6 +120,13 @@ CREATE TABLE IF NOT EXISTS positions (
     symbol TEXT, state TEXT,
     updated_at REAL NOT NULL
 );
+-- 이동궤적: 위치 보고 중 일정 거리 이상 움직인 점만 쌓는다 (t 는 초 단위 epoch)
+CREATE TABLE IF NOT EXISTS trail (
+    user_id TEXT NOT NULL,
+    lat REAL NOT NULL, lon REAL NOT NULL,
+    t REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trail_user_t ON trail(user_id, t);
 CREATE TABLE IF NOT EXISTS files (
     id TEXT PRIMARY KEY,
     author_id TEXT NOT NULL,
@@ -138,6 +150,19 @@ CREATE TABLE IF NOT EXISTS net_members (
     joined_at TEXT NOT NULL,
     PRIMARY KEY (net_id, user_id)
 );
+-- 부대 장비 (관리자 대시보드). 제대를 지워도 장비 기록은 남긴다 (외래키 없음)
+CREATE TABLE IF NOT EXISTS equipment (
+    id TEXT PRIMARY KEY,
+    unit_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    serial TEXT NOT NULL DEFAULT '',
+    qty INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'ok',
+    note TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -157,6 +182,15 @@ class Store:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # max_seq 캐시: 접속 단말마다 깨어날 때 묻는 값이라 매번 DB 를 열지 않는다.
+        # 이 Store 로 무언가 쓰면 세대(_write_gen)가 올라가 캐시가 비워진다 (objects 는 게이트웨이만 쓴다).
+        self._write_gen = 0
+        self._max_seq: int | None = None
+        # WAL: 쓰기(위치 저장)가 읽기를 막지 않고, commit 마다 fsync 하지 않아 이벤트 루프가 덜 멈춘다.
+        # 연결 하나를 계속 열어 둔다 — 마지막 연결이 닫힐 때마다 SQLite 가 체크포인트·fsync 를 하기 때문
+        # (_conn 은 호출마다 열고 닫으므로, 이 연결이 없으면 위치 1건마다 디스크 동기화가 일어난다).
+        self._keepalive = sqlite3.connect(self.path, check_same_thread=False)
+        self._keepalive.execute('PRAGMA journal_mode=WAL')
         with self._conn() as c:
             c.executescript(_SCHEMA)
             # 소속 변경 요청(승인 대기) — 기존 DB 에는 열을 더한다
@@ -165,6 +199,10 @@ class Store:
             # 사용자 트랙 번호 — 내 위치가 ATHENA 에 이 번호의 아군 표적으로 보인다
             if 'tn' not in [r[1] for r in c.execute('PRAGMA table_info(users)')]:
                 c.execute('ALTER TABLE users ADD COLUMN tn TEXT')
+            # 토큰 관리 (관리자 대시보드): 마지막 발급(로그인)·마지막 폐기 시각
+            for col in ('token_issued_at', 'token_expires_at', 'tokens_revoked_at'):
+                if col not in [r[1] for r in c.execute('PRAGMA table_info(users)')]:
+                    c.execute(f'ALTER TABLE users ADD COLUMN {col} TEXT')
             self._backfill_tn(c)
 
     def _next_tn(self, c) -> str:
@@ -194,9 +232,13 @@ class Store:
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA foreign_keys = ON')
+        conn.execute('PRAGMA synchronous = NORMAL')  # WAL 에서는 정전 시 마지막 몇 건만 잃을 수 있고 DB 는 깨지지 않는다
         try:
             yield conn
             conn.commit()
+            if conn.total_changes:
+                self._write_gen += 1
+                self._max_seq = None
         finally:
             conn.close()
 
@@ -374,15 +416,23 @@ class Store:
 
     def revoke_tokens(self, username: str) -> dict:
         """발급된 토큰을 모두 무효로 만든다 (단말 분실 시)."""
-        return self._update_user(username, 'UPDATE users SET token_version = token_version + 1 WHERE username=?', ())
+        return self._update_user(username, 'UPDATE users SET token_version = token_version + 1, tokens_revoked_at=?'
+                                           ' WHERE username=?', (now_iso(),))
+
+    def mark_token_issued(self, user_id: str, ttl_s: int) -> None:
+        """토큰 발급 기록. 만료 시각은 발급 때 정해지므로(유효기간 설정이 나중에 바뀌어도) 그때 값으로 남긴다."""
+        now = datetime.now(timezone.utc)
+        with self._conn() as c:
+            c.execute('UPDATE users SET token_issued_at=?, token_expires_at=? WHERE id=?',
+                      (now.isoformat(timespec='seconds'), (now + timedelta(seconds=ttl_s)).isoformat(timespec='seconds'), user_id))
 
     def set_active(self, username: str, active: bool) -> dict:
         return self._update_user(username, 'UPDATE users SET active=?, token_version = token_version + 1'
                                            ' WHERE username=?', (1 if active else 0,))
 
     def set_password(self, username: str, password_hash: str) -> dict:
-        return self._update_user(username, 'UPDATE users SET password_hash=?, token_version = token_version + 1'
-                                           ' WHERE username=?', (password_hash,))
+        return self._update_user(username, 'UPDATE users SET password_hash=?, token_version = token_version + 1,'
+                                           ' tokens_revoked_at=? WHERE username=?', (password_hash, now_iso()))
 
     def set_role(self, username: str, role: str) -> dict:
         if role not in ROLES:
@@ -438,6 +488,7 @@ class Store:
     def delete_user(self, user_id: str) -> bool:
         with self._conn() as c:
             c.execute('DELETE FROM positions WHERE user_id=?', (user_id,))
+            c.execute('DELETE FROM trail WHERE user_id=?', (user_id,))
             return c.execute('DELETE FROM users WHERE id=?', (user_id,)).rowcount > 0
 
     # ── 권한 ──
@@ -455,6 +506,10 @@ class Store:
             if net_id:
                 return self.is_net_member(net_id, viewer['id'])
         if obj['scope'] == 'all' or viewer['role'] == 'admin':
+            return True
+        # 임무는 받은 제대(와 그 계통)도 본다 — 하달한 쪽이 다른 계통(본부 관리자 등)이어도 임무 메뉴에 들어와야 한다
+        assignee = obj['data'].get('assignee_unit') if obj['kind'] == 'task' else None
+        if assignee and self.same_branch(viewer['unit_id'], assignee):
             return True
         return self.same_branch(viewer['unit_id'], obj['unit_id'])
 
@@ -491,8 +546,15 @@ class Store:
             return [r['id'] for r in rows]
 
     def max_seq(self) -> int:
+        cached = self._max_seq
+        if cached is not None:
+            return cached
+        gen = self._write_gen
         with self._conn() as c:
-            return c.execute('SELECT COALESCE(MAX(seq), 0) FROM objects').fetchone()[0]
+            value = c.execute('SELECT COALESCE(MAX(seq), 0) FROM objects').fetchone()[0]
+        if gen == self._write_gen:  # 읽는 사이 다른 스레드가 쓰지 않았을 때만 캐시 (낡은 값 방지)
+            self._max_seq = value
+        return value
 
     def objects_since(self, viewer: dict, since: int, limit: int = 300) -> tuple[list[dict], int, bool]:
         """since 이후 바뀐 객체 (보이는 것만). (목록, 마지막 seq, 더 남았는가).
@@ -514,14 +576,20 @@ class Store:
                 out.append(o)
         return out, last, more
 
-    def put_object(self, actor: dict, obj_id: str, kind: str, data: dict, scope: str = 'all') -> tuple[dict, bool]:
+    def put_object(self, actor: dict, obj_id: str, kind: str, data: dict, scope: str = 'all',
+                   create_only: bool = False, relayed_by: dict | None = None) -> tuple[dict, bool]:
         """객체 생성 또는 수정. (객체, 바뀌었는가). 같은 내용을 다시 보내면 아무것도 바꾸지 않는다."""
         _check_id(obj_id)
         if kind not in OBJECT_KINDS:
             raise StoreError(f'알 수 없는 객체 종류: {kind}')
         if scope not in SCOPES:
             raise StoreError(f'공유 범위는 {SCOPES} 중 하나입니다')
+        if kind == 'alert' and actor['role'] != 'admin':
+            raise Forbidden('긴급 알림은 관리자만 보낼 수 있습니다')
         data = validate_data(kind, data)
+        if relayed_by is not None:  # 실제로 올린 사람(토큰의 사용자) — 작성자와 다를 수 있어 추적용으로 남긴다
+            data['relay'] = {'user_id': relayed_by['id'], 'name': relayed_by.get('callsign') or relayed_by['display_name'],
+                             'at': now_iso()}
         if kind == 'msg':
             net_id = net_of(data.get('channel'))
             if net_id and not self.is_net_member(net_id, actor['id']):
@@ -543,6 +611,8 @@ class Store:
                 changed = True
             else:
                 cur = _obj(row)
+                if create_only:  # 중계: 이미 있으면 (더 새 판일 수 있으므로) 그대로 둔다
+                    return cur, False
                 if cur['kind'] != kind:
                     raise StoreError('객체 종류는 바꿀 수 없습니다')
                 if cur['deleted']:
@@ -552,7 +622,7 @@ class Store:
                 if kind == 'msg':
                     raise StoreError('보낸 교신은 고칠 수 없습니다')
                 # 요청 상태·수신 확인·TN 은 전용 경로(서버)로만 바꾼다 (작성자가 덮어쓰지 못하게)
-                for keep in ('status', 'log', 'acks') + (('debrief',) if kind == 'task' else ()) + (('tn',) if kind in TN_KINDS else ()):
+                for keep in ('status', 'log', 'acks') + (('debrief',) if kind == 'task' else ()) + (('tn',) if kind in TN_KINDS else ()) + ('relay',):
                     if keep in cur['data']:
                         data[keep] = cur['data'][keep]
                 if row['data'] == json.dumps(data, ensure_ascii=False, separators=(',', ':'), sort_keys=True) \
@@ -571,6 +641,17 @@ class Store:
                           (text, scope, seq, ts, obj_id))
                 changed = True
         return self.get_object(obj_id), changed
+
+    def relay_object(self, actor: dict, obj_id: str, kind: str, data: dict, scope: str, author_id: str) -> tuple[dict, bool]:
+        """근거리(블루투스 등)로 받은 팀원 표적을 대신 올린다.
+        원작성자가 나중에 접속해 고칠 수 있도록 작성자를 원래 사람으로 두고,
+        서버에 이미 있으면 (원작성자가 먼저 올렸거나 더 새 판이 있으므로) 덮어쓰지 않는다."""
+        if kind not in RELAY_KINDS:
+            raise StoreError(f'중계할 수 있는 종류는 {RELAY_KINDS} 입니다')
+        _check_id(obj_id)
+        if (cur := self.get_object(obj_id)) is not None:  # 흔한 경우를 먼저 거른다 (최종 판단은 트랜잭션 안에서)
+            return cur, False
+        return self.put_object(self.get_user(author_id) or actor, obj_id, kind, data, scope, create_only=True, relayed_by=actor)
 
     def delete_object(self, actor: dict, obj_id: str) -> dict | None:
         with self._conn() as c:
@@ -604,9 +685,123 @@ class Store:
                       (json.dumps(data, ensure_ascii=False, separators=(',', ':'), sort_keys=True), seq, now_iso(), obj_id))
         return self.get_object(obj_id)
 
+    # ── 관리자: 작전명령·구조 지정 ──
+    def issue_order(self, actor: dict, data: dict) -> dict:
+        """작전명령: 받을 제대에 '승인' 상태의 임무로 바로 내려보낸다 (검토·승인 단계를 거치지 않는다)."""
+        data = dict(data)
+        if not _text(data.get('title'), 80):
+            raise StoreError('작전명령 제목이 필요합니다')
+        if not self.get_unit(data.get('assignee_unit')):
+            raise StoreError('받을 제대가 없습니다')
+        if data.get('priority', 'priority') not in TASK_PRIORITIES:
+            raise StoreError(f'우선순위는 {TASK_PRIORITIES} 중 하나입니다')
+        data.setdefault('priority', 'priority')
+        obj_id = f'o-{uuid.uuid4().hex[:12]}'
+        self.put_object(actor, obj_id, 'task', data, 'all')
+        by = actor.get('callsign') or actor['display_name']
+
+        def fn(cur):
+            log = list(cur['data'].get('log') or [])
+            log.append({'status': 'approved', 'by': by, 'note': '작전명령 하달', 'at': now_iso()})
+            return {**cur['data'], 'status': 'approved', 'log': log[-TASK_LOG_MAX:]}
+        return self._mutate(obj_id, fn)
+
+    def assign_rescue(self, actor: dict, sos_id: str, unit_id: str, note: str = '') -> tuple[dict, dict]:
+        """SOS 에 구조 제대를 지정: SOS 위치로 구조 임무를 하달하고, SOS 를 '접수(구조팀 출동)' 로 바꾼다."""
+        sos = self.get_object(sos_id) if sos_id else None
+        if not sos or sos['deleted'] or sos['kind'] != 'sos':
+            raise StoreError('비상 경보(SOS)가 아닙니다')
+        unit = self.get_unit(unit_id)
+        if not unit:
+            raise StoreError('구조할 제대가 없습니다')
+        who = sos['callsign'] or sos['author_name']
+        task = self.issue_order(actor, {
+            'title': f'구조: {who}', 'mtype': 'other', 'priority': 'urgent', 'assignee_unit': unit_id,
+            'purpose': f'비상 경보 구조 ({who})', 'note': _text(note, 400) or _text(sos['data'].get('note'), 400),
+            'geom': sos['data'].get('geom'), 'rescue_for': sos_id,
+        })
+        by = actor.get('callsign') or actor['display_name']
+
+        def fn(cur):
+            log = list(cur['data'].get('log') or [])
+            log.append({'status': 'ack', 'by': by, 'note': f"구조팀 {unit['name']} 출동", 'at': now_iso()})
+            return {**cur['data'], 'status': 'ack', 'log': log[-30:],
+                    'rescue': {'task_id': task['id'], 'unit_id': unit_id, 'unit_name': unit['name'], 'at': now_iso()}}
+        return task, self._mutate(sos_id, fn)
+
+    def send_alert(self, actor: dict, text: str, level: str = 'urgent', unit_id: str | None = None) -> dict:
+        """긴급 알림. 제대를 고르면 그 제대와 아래 제대(data.units)의 단말만 띄운다. 없으면 전체."""
+        data: dict = {'text': text, 'level': level}
+        if unit_id:
+            if not self.get_unit(unit_id):
+                raise StoreError('없는 제대입니다')
+            out, todo = [], [unit_id]
+            while todo and len(out) < 1000:
+                u = todo.pop()
+                out.append(u)
+                todo.extend(c['id'] for c in self.children(u))
+            data['units'] = out
+        obj, _ = self.put_object(actor, f'a-{uuid.uuid4().hex[:12]}', 'alert', data, 'all')
+        return obj
+
+    # ── 관리자: 부대 장비 ──
+    def _equipment_fields(self, f: dict) -> dict:
+        out = {}
+        if 'unit_id' in f:
+            if not self.get_unit(f['unit_id']):
+                raise StoreError('없는 제대입니다')
+            out['unit_id'] = f['unit_id']
+        if 'name' in f:
+            out['name'] = _text(f['name'], 80)
+            if not out['name']:
+                raise StoreError('장비 이름이 필요합니다')
+        for key, n in (('category', 40), ('serial', 60), ('note', 400)):
+            if key in f:
+                out[key] = _text(f[key], n)
+        if 'qty' in f:
+            out['qty'] = _bounded(f['qty'], 0, 99999, '수량')
+        if 'status' in f:
+            if f['status'] not in EQUIP_STATES:
+                raise StoreError(f'장비 상태는 {EQUIP_STATES} 중 하나입니다')
+            out['status'] = f['status']
+        return out
+
+    def list_equipment(self) -> list[dict]:
+        with self._conn() as c:
+            return [dict(r) for r in c.execute('SELECT * FROM equipment ORDER BY unit_id, category, name')]
+
+    def get_equipment(self, eq_id: str) -> dict | None:
+        with self._conn() as c:
+            row = c.execute('SELECT * FROM equipment WHERE id=?', (eq_id,)).fetchone()
+        return dict(row) if row else None
+
+    def add_equipment(self, actor: dict, fields: dict) -> dict:
+        f = self._equipment_fields({'qty': 1, 'status': 'ok', **fields})
+        if 'unit_id' not in f or 'name' not in f:
+            raise StoreError('제대와 장비 이름이 필요합니다')
+        eq_id = f'E{uuid.uuid4().hex[:10].upper()}'
+        row = {'category': '', 'serial': '', 'note': '', **f, 'id': eq_id,
+               'updated_by': actor.get('callsign') or actor['display_name'], 'updated_at': now_iso()}
+        with self._conn() as c:
+            c.execute(f"INSERT INTO equipment ({','.join(row)}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
+        return self.get_equipment(eq_id)
+
+    def update_equipment(self, actor: dict, eq_id: str, fields: dict) -> dict | None:
+        f = self._equipment_fields(fields)
+        if not self.get_equipment(eq_id):
+            return None
+        f.update(updated_by=actor.get('callsign') or actor['display_name'], updated_at=now_iso())
+        with self._conn() as c:  # 열 이름은 _equipment_fields 가 정한 것만 쓴다
+            c.execute(f"UPDATE equipment SET {','.join(f'{k}=?' for k in f)} WHERE id=?", (*f.values(), eq_id))
+        return self.get_equipment(eq_id)
+
+    def delete_equipment(self, eq_id: str) -> bool:
+        with self._conn() as c:
+            return c.execute('DELETE FROM equipment WHERE id=?', (eq_id,)).rowcount > 0
+
     def ack_object(self, actor: dict, obj_id: str) -> dict:
         def fn(cur):
-            if cur['kind'] not in ('sos', 'request', 'contact', 'msg'):
+            if cur['kind'] not in ('sos', 'request', 'contact', 'msg', 'alert'):
                 raise StoreError('수신 확인할 수 없는 객체입니다')
             if not self.visible(actor, cur):
                 raise Forbidden('볼 수 없는 객체입니다')
@@ -781,6 +976,29 @@ class Store:
         with self._conn() as c:
             return [dict(r) for r in c.execute('SELECT * FROM positions')]
 
+    # ── 이동궤적 ──
+    def add_trail_point(self, user_id: str, lat: float, lon: float, ts: float) -> None:
+        with self._conn() as c:
+            c.execute('INSERT INTO trail (user_id, lat, lon, t) VALUES (?,?,?,?)', (user_id, lat, lon, ts))
+
+    def last_trail_point(self, user_id: str) -> dict | None:
+        with self._conn() as c:
+            row = c.execute('SELECT lat, lon, t FROM trail WHERE user_id=? ORDER BY t DESC LIMIT 1', (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_trail(self, user_id: str, since: float, until: float | None = None) -> list[dict]:
+        with self._conn() as c:
+            return [dict(r) for r in c.execute('SELECT lat, lon, t FROM trail WHERE user_id=? AND t>=? AND t<? ORDER BY t',
+                                               (user_id, since, until if until is not None else float('inf')))]
+
+    def clear_trail(self, user_id: str) -> None:
+        with self._conn() as c:
+            c.execute('DELETE FROM trail WHERE user_id=?', (user_id,))
+
+    def prune_trail(self, before: float) -> int:
+        with self._conn() as c:
+            return c.execute('DELETE FROM trail WHERE t<?', (before,)).rowcount
+
     # ── 첨부 파일 ──
     def add_file(self, author_id: str, filename: str, mime: str, size: int) -> dict:
         fid = uuid.uuid4().hex
@@ -854,7 +1072,7 @@ def validate_data(kind: str, data) -> dict:
         raise StoreError('data 는 객체여야 합니다')
     data = {k: v for k, v in data.items()
             if k not in ('status', 'log', 'acks') and not (kind == 'task' and k == 'debrief')
-            and not (kind in TN_KINDS and k == 'tn')}
+            and not (kind in TN_KINDS and k == 'tn') and k != 'relay'}  # relay: 서버만 기록 (중계자)
     if kind in GEOM_KIND:
         geom = validate_geom(data.get('geom'))
         if geom['type'] not in GEOM_KIND[kind]:
@@ -867,8 +1085,26 @@ def validate_data(kind: str, data) -> dict:
             raise StoreError('교신 채널이 필요합니다')
         if not (str(data.get('text') or '').strip() or data.get('file')):
             raise StoreError('내용이 비었습니다')
+    if 'opacity' in data:  # 지도 표시 불투명도 (0.1 ~ 1). 1 이면 기본값이라 저장하지 않는다
+        try:
+            op = round(min(1.0, max(0.1, float(data['opacity']))), 2)
+        except (TypeError, ValueError) as e:
+            raise StoreError('투명도는 0.1 ~ 1 사이 숫자여야 합니다') from e
+        if op >= 1:
+            data.pop('opacity')
+        else:
+            data['opacity'] = op
+    if kind == 'contact':
+        _contact_motion(data)
     if kind in ('request', 'sos'):
         data['status'] = 'sent'
+    if kind == 'alert':
+        data['text'] = _text(data.get('text'), 400)
+        if not data['text']:
+            raise StoreError('알림 내용이 필요합니다')
+        if data.get('level', 'urgent') not in ALERT_LEVELS:
+            raise StoreError(f'알림 수준은 {ALERT_LEVELS} 중 하나입니다')
+        data['level'] = data.get('level', 'urgent')
     if kind == 'task':
         title = str(data.get('title') or '').strip()
         if not title:
@@ -876,6 +1112,11 @@ def validate_data(kind: str, data) -> dict:
         data['title'] = title[:80]
         data['status'] = 'draft'
         _task_fields(data)
+    if 'file' in data:  # 첨부: 우리 서버 파일만 (외부 주소면 단말이 토큰을 붙여 요청해 토큰이 샌다)
+        f = data['file']
+        if not (isinstance(f, dict) and isinstance(f.get('id'), str) and f['id'].isalnum()
+                and f.get('url') == f"/api/files/{f['id']}"):
+            del data['file']
     if 'thumb' in data:  # 첨부 썸네일: 작은 JPEG data URI 만 받는다 (그 밖의 주소·큰 값은 버린다)
         thumb = data['thumb']
         if not (isinstance(thumb, str) and thumb.startswith('data:image/jpeg;base64,') and len(thumb) <= MAX_THUMB_CHARS):
@@ -918,6 +1159,51 @@ def _rows(value, limit: int, name: str, keys: dict[str, int]) -> list[dict]:
         row = {k: _text(item.get(k), n) for k, n in keys.items()}
         out.append({k: v for k, v in row.items() if v})
     return out
+
+
+SPEED_UNITS = ('kmh', 'kn')  # 지상 km/h, 해상 노트
+
+
+def _contact_motion(data: dict) -> None:
+    """접촉 보고의 이동 방향(°)·속도. 숫자가 아니거나 범위 밖이면 버린다 (단말이 0~359 로 표시·계산한다)."""
+    try:
+        data['heading'] = int(round(float(data['heading']))) % 360
+    except (KeyError, TypeError, ValueError):
+        data.pop('heading', None)
+    try:
+        speed = round(float(data['speed']), 1)
+        if not 0 < speed <= 999:
+            raise ValueError
+        data['speed'] = speed
+    except (KeyError, TypeError, ValueError):
+        data.pop('speed', None)
+    if 'speed' not in data or data.get('speed_unit') not in SPEED_UNITS:
+        data.pop('speed_unit', None)
+    if 'speed' in data:
+        data.setdefault('speed_unit', 'kmh')
+    _contact_track(data)
+
+
+TRACK_MAX = 50  # 재관측 이력: 오래된 것부터 버린다 (단말·지도 부담 제한)
+
+
+def _contact_track(data: dict) -> None:
+    """재관측으로 옮기기 전의 위치들 [{lon, lat, at}]. 형식이 틀린 점은 버린다."""
+    if 'track' not in data:
+        return
+    raw = data.pop('track')
+    if not isinstance(raw, list):
+        return
+    track = []
+    for p in raw:
+        try:
+            lon, lat = float(p['lon']), float(p['lat'])
+        except (TypeError, KeyError, ValueError):
+            continue
+        if -180 <= lon <= 180 and -90 <= lat <= 90:
+            track.append({'lon': round(lon, 6), 'lat': round(lat, 6), 'at': str(p.get('at') or '')[:40]})
+    if track:
+        data['track'] = track[-TRACK_MAX:]
 
 
 def _task_fields(data: dict) -> None:

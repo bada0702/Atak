@@ -33,6 +33,8 @@ class Upstream:
         self.last_message_at = 0.0
         self.last_mcast_at = 0.0
         self.status_version = 0
+        self._ws = None                    # 지금 열린 본체 WebSocket (주소를 바꾸면 닫고 새로 연결)
+        self._wake: asyncio.Event | None = None
 
     def _set_status(self, connected: bool, source: str) -> None:
         changed = False
@@ -72,6 +74,21 @@ class Upstream:
                 self.alert_level = level
                 self.status_version += 1
 
+    async def reconfigure(self, ws_url: str, verify_tls: bool) -> None:
+        """본체 주소·인증서 검증을 바꾸고 바로 다시 연결한다 (재시도 대기도 건너뛴다)."""
+        if ws_url == self.ws_url and verify_tls == self.verify_tls:
+            return
+        self.ws_url, self.verify_tls = ws_url, verify_tls
+        log.info('ATHENA 본체 주소 변경: %s', ws_url)
+        ws = self._ws
+        if ws is not None:
+            try:
+                await ws.close()
+            except Exception:  # 이미 끊긴 연결
+                pass
+        if self._wake is not None:
+            self._wake.set()
+
     def _ssl_context(self):
         if not self.ws_url.startswith('wss://'):
             return None
@@ -95,11 +112,17 @@ class Upstream:
 
     async def _ws_loop(self) -> None:
         backoff = 1.0
+        self._wake = asyncio.Event()
         while True:
+            self._wake.clear()
+            url = self.ws_url
             try:
                 async with websockets.connect(
-                    self.ws_url, ssl=self._ssl_context(), max_size=None, open_timeout=10, ping_interval=20,
+                    url, ssl=self._ssl_context(), max_size=None, open_timeout=10, ping_interval=20,
                 ) as ws:
+                    self._ws = ws
+                    if url != self.ws_url:  # 연결하는 사이 주소가 바뀌었다
+                        continue
                     log.info('ATHENA v4 본체 WebSocket 연결 성공: %s', self.ws_url)
                     self.upstream_connected = True
                     self._set_status(True, 'upstream')
@@ -122,8 +145,16 @@ class Upstream:
                     self._set_status(True, 'multicast')
                 else:
                     self._set_status(False, 'disconnected')
-            await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, 10.0)
+            finally:
+                self._ws = None
+            if self._wake.is_set():  # 주소를 바꿨다: 기다리지 않고 바로 새 주소로
+                backoff = 1.0
+                continue
+            try:
+                await asyncio.wait_for(self._wake.wait(), backoff)
+                backoff = 1.0
+            except asyncio.TimeoutError:
+                backoff = min(backoff * 2, 10.0)
 
     async def _direct_worker_loop(self) -> None:
         """본체 WebSocket 이 연결되지 않았을 때, DB에서 실제 표적을 읽어 실시간 갱신."""

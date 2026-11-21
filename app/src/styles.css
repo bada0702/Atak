@@ -238,6 +238,17 @@ button:disabled { cursor: default; }
 .alert.bad { background: rgba(255, 77, 77, 0.85); color: #fff; animation: pulse 1.4s infinite; }
 .alert.ok { background: rgba(16, 217, 138, 0.16); color: var(--ok); }
 @keyframes pulse { 50% { opacity: 0.6; } }
+/* 목록에서 고른 표적 위치 알림: 원 3개가 차례로 퍼진다 (MapView ping, 6초 뒤 제거) */
+/* position 은 주지 않는다 — MapLibre 의 .maplibregl-marker(absolute, top/left 0 + transform)를 덮으면 좌표가 어긋난다 */
+.map-ping { width: 0; height: 0; pointer-events: none; }
+.map-ping i {
+  position: absolute; left: -60px; top: -60px; width: 120px; height: 120px; border-radius: 50%;
+  border: 3px solid var(--warn); box-shadow: 0 0 12px var(--warn);
+  opacity: 0; animation: map-ping 1.8s ease-out 3;
+}
+.map-ping i:nth-child(2) { animation-delay: 0.6s; }
+.map-ping i:nth-child(3) { animation-delay: 1.2s; }
+@keyframes map-ping { 0% { transform: scale(0.1); opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
 .link-pop {
   position: absolute; right: 0; top: calc(100% + 8px); width: 280px; padding: 14px; border-radius: var(--radius); z-index: 20; white-space: normal;
   background: rgba(13, 18, 27, 0.97); border: 1px solid var(--line-strong); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6); display: flex; flex-direction: column; gap: 10px;
@@ -1948,3 +1959,80 @@ button:disabled { cursor: default; }
   color: #fff;
   border-color: #ff4d4d;
 }
+
+/* 관리자 대시보드 안에서 세션이 없을 때 */
+.embed-empty { height: 100%; display: grid; place-items: center; color: #8b97a8; font: 14px var(--font, sans-serif); background: #070b11; }
+
+/* ── 표적 상황 (현황 > 위협 표적): 표적 정보 · 현장 현황 · 임무 ── */
+.tgt-page .page-body { display: block; overflow-y: auto; }
+.tgt-status { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; }
+.tgt-status .panel { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+.tgt-head { display: flex; align-items: center; gap: 10px; }
+.tgt-head .sit-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--st); flex-shrink: 0; }
+.tgt-sec { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tgt-sec b { font-size: 13px; }
+.tgt-status .sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tgt-status .obj-media { max-width: 100%; border-radius: 6px; }
+.tgt-back { grid-column: 1 / -1; justify-self: start; }
+
+/* 접촉 보고 이동 방향(8방위)·속도 */
+.dir-pick { display: grid; grid-template-columns: repeat(4, 1fr); }
+.dir-pick button { justify-content: center; padding: 0 6px; }
+.dir-arrow { display: inline-block; font-weight: 800; }
+.speed-row { display: flex; gap: 8px; align-items: center; }
+.speed-row .fld-input { flex: 1; min-width: 0; }
+
+/* 들어온 요청·접촉 보고·임무 알림 카드 (오른쪽 위, 시트 위 · 긴급 경보 아래) */
+.incoming { position: fixed; z-index: 95; top: calc(var(--safe-t, 0px) + 56px); right: 12px; width: min(320px, calc(100vw - 24px));
+  display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.incoming-card { pointer-events: auto; display: flex; align-items: stretch; border-radius: 10px; overflow: hidden;
+  border-left: 4px solid var(--accent); animation: toast-in 0.22s ease-out; }
+.incoming-card.bad { border-left-color: var(--bad); }
+.incoming-card.warn { border-left-color: var(--warn); }
+.incoming-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; text-align: left; background: none; border: 0; color: inherit; }
+.incoming-tag { font-size: 10px; font-weight: 700; color: var(--dim); letter-spacing: 0.04em; }
+.incoming-main b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.incoming-main small { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.incoming-x { width: 36px; background: none; border: 0; color: var(--dim); font-size: 18px; }
+
+/* ───────── 전술 HUD (apollo HUD 이식): 카메라 시야 위에 표적·드론을 방위·거리로 겹친다 ───────── */
+.hud-screen { position: absolute; inset: 0; z-index: 9; overflow: hidden; background: #04070b; touch-action: none; user-select: none; color: #e6f6ff; }
+.hud-cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.hud-nocam { position: absolute; inset: 0;
+  background: linear-gradient(#0a1420 0 44%, #0d1a12 44% 100%),
+    repeating-linear-gradient(90deg, rgba(125, 211, 252, 0.06) 0 1px, transparent 1px 48px); background-blend-mode: screen; }
+.hud-reticle { position: absolute; left: 50%; top: 44%; width: 56px; height: 56px; transform: translate(-50%, -50%);
+  border: 1.5px solid rgba(125, 211, 252, 0.55); border-radius: 50%; pointer-events: none; }
+.hud-reticle::before, .hud-reticle::after { content: ''; position: absolute; background: rgba(125, 211, 252, 0.55); }
+.hud-reticle::before { left: 50%; top: -14px; bottom: -14px; width: 1px; }
+.hud-reticle::after { top: 50%; left: -14px; right: -14px; height: 1px; }
+.hud-tape { position: absolute; top: calc(var(--safe-t, 0px) + 10px); left: 8%; right: 8%; height: 34px; overflow: hidden; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(4, 7, 11, 0.55) 15% 85%, transparent); }
+.hud-tick { position: absolute; bottom: 0; width: 1px; height: 7px; background: rgba(230, 246, 255, 0.6); }
+.hud-tick.major { height: 13px; background: #e6f6ff; }
+.hud-tick b { position: absolute; bottom: 15px; left: 50%; transform: translateX(-50%); font-size: 10px; font-weight: 700; }
+.hud-caret { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); border: 6px solid transparent; border-bottom-color: #7dd3fc; }
+.hud-head { position: absolute; top: calc(var(--safe-t, 0px) + 48px); left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none;
+  text-shadow: 0 1px 3px #000; }
+.hud-head b { display: block; font-size: 20px; color: #7dd3fc; }
+.hud-head small { font-size: 10px; opacity: 0.8; }
+.hud-compass-btn { display: block; margin: 6px auto 0; pointer-events: auto; }
+.hud-mark { position: absolute; width: 30px; min-width: 0; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 4px;
+  background: none !important; border: 0; padding: 4px; color: inherit; cursor: pointer; }
+.hud-glyph { width: 18px; height: 18px; border: 2.5px solid var(--c); transform: rotate(45deg); box-shadow: 0 0 10px var(--c); }
+.hud-mark.uav .hud-glyph { transform: none; border-radius: 50%; }
+.hud-label { display: flex; flex-direction: column; align-items: center; padding: 2px 6px; border-radius: 4px; background: rgba(4, 7, 11, 0.7);
+  border-left: 2px solid var(--c); white-space: nowrap; }
+/* 라벨은 부호 아래에 띄운다. 화면 좌우 끝에서는 안쪽으로 붙여 잘리지 않게 */
+.hud-mark .hud-label { position: absolute; width: max-content; top: calc(30px + var(--row, 0) * 34px); left: 50%; transform: translateX(-50%); }
+.hud-mark.r .hud-label { left: auto; right: -4px; transform: none; align-items: flex-end; }
+.hud-mark.l .hud-label { left: -4px; transform: none; align-items: flex-start; }
+.hud-label b { font-size: 11px; color: var(--c); }
+.hud-label small { font-size: 9px; opacity: 0.85; }
+.hud-edge { position: absolute; top: 44%; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 8px; font-size: 10px;
+  color: var(--c); background: rgba(4, 7, 11, 0.7); border: 1px solid var(--c); border-radius: 4px; cursor: pointer; }
+.hud-edge.left { left: calc(var(--dial, 72px) + 6px); }
+.hud-edge.right { right: 8px; }
+.hud-bottom { position: absolute; left: calc(var(--dial, 72px) + 6px); right: 8px; bottom: calc(var(--safe-b, 0px) + 10px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 10px; font-size: 11px; }
+.hud-bottom .btn { margin-left: auto; }

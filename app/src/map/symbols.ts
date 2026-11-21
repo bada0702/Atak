@@ -8,9 +8,11 @@ import { iconKey, labelText, selectionRingSvg, svgUri, TARGET_ICON_PX, targetSvg
  */
 const SCALE = 2; // 고해상도 화면용으로 2배로 그려 pixelRatio 2 로 등록
 // ATHENA 라벨: '600 8px "JetBrains Mono"', 흰 글자, 배경 (0.03,0.05,0.08,0.7), 여백 4×2
-const LABEL_FONT_PX = 8;
+// 관리자 대시보드 안(PC 큰 화면)에서는 TN 라벨을 1px 키운다
+const BIG = typeof location !== 'undefined' && new URLSearchParams(location.search).get('embed') === 'admin';
+const LABEL_FONT_PX = BIG ? 9 : 8;
 const LABEL_FONT = `600 ${LABEL_FONT_PX * SCALE}px "JetBrains Mono", Consolas, monospace`;
-const LABEL_H = 16;
+const LABEL_H = BIG ? 18 : 16;
 const LABEL_PAD_X = 4;
 export const RING_KEY = 'sel-ring';
 export const labelKey = (t: Target) => `lbl|${labelText(t)}`;

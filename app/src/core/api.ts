@@ -17,7 +17,7 @@ export async function api<T = unknown>(token: string, path: string, init: Reques
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const detail = typeof body?.detail === 'string' ? body.detail
-      : Array.isArray(body?.detail) ? '입력값이 올바르지 않습니다' : `HTTP ${res.status}`;
+      : Array.isArray(body?.detail) ? `입력값이 올바르지 않습니다 (${body.detail[0]?.msg ?? ''})` : `HTTP ${res.status}`;
     throw new ApiError(detail, res.status);
   }
   return body as T;

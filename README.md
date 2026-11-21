@@ -67,6 +67,7 @@ cd app && npm run dev                                          # http://localhos
 | `MOBILE_AI_MODEL` | `OLLAMA_MODEL` 또는 `exaone3.5:2.4b` | AI 참모 모델. 자료가 밖으로 나가는 `*-cloud` 모델은 쓰지 마세요 |
 | `MOBILE_AI_TIMEOUT_S` | `90` | AI 답을 기다리는 최대 시간 |
 | `MOBILE_DEM_DIR` | `<ATHENA v4>/map/bathymetry` | 3D 지형 고도 격자(GEBCO `depth_i16.bin/.json`) 폴더 |
+| `MOBILE_TRAIL_DAYS` | `30` | 이동궤적을 게이트웨이 DB(`trail` 테이블)에 남겨 두는 기간(일) |
 
 ### 단말 분실 시
 ```bash

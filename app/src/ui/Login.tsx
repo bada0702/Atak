@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { login } from '../session';
+import { ApiError, login, offlineLogin, rememberOffline } from '../session';
 import type { SessionInfo } from '../types';
 import { BrandMark } from './icons';
 
@@ -15,7 +15,17 @@ export default function Login({ onLogin }: { onLogin(s: SessionInfo): void }) {
     setBusy(true);
     setError('');
     try {
-      onLogin(await login(username.trim(), password));
+      const id = username.trim();
+      let s: SessionInfo;
+      try {
+        s = await login(id, password);
+        await rememberOffline(id, password, s).catch(() => { /* 기억 못 해도 로그인은 계속 */ });
+      } catch (err) {
+        // 서버에 닿지 않을 때만 단말에 기억한 계정으로 확인한다 (서버가 거절한 것은 그대로 알린다)
+        if (!(err instanceof ApiError && err.status === 0)) throw err;
+        s = await offlineLogin(id, password);
+      }
+      onLogin(s);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setBusy(false);

@@ -5,8 +5,9 @@ import {
 } from '../athena';
 import { activeSos, staleness, useTac } from '../core/tactical';
 import { bearingDeg, pad3, type GeoState } from '../geo';
-import { isOwnShip, STATUS, statusOf, targetLabel, TYPE_KO, type LinkState, type SessionInfo, type SharedObject, type Target } from '../types';
-import { hhmm, REQ_KO, REQ_STATE } from '../features/sheets';
+import { contactMotion, isOwnShip, STATUS, statusOf, targetLabel, TYPE_KO, type LinkState, type SessionInfo, type SharedObject, type Target } from '../types';
+import { geomCenter, hhmm, REQ_KO, REQ_STATE, type Draft } from '../features/sheets';
+import { TargetStatus } from '../features/TargetStatus';
 import { distKm } from '../features/missions';
 import { BDA_FRIENDLY, BDA_RESULT, BdaSheet, EQUIP_KO, ReadySheet, type BdaTarget } from '../features/CombatSheets';
 import {
@@ -24,16 +25,22 @@ export interface PageProps {
   geo: GeoState;
   link: LinkState;
   now: number;
-  onShowTarget(id: string): void;
+  /** at: 목록이 알던 마지막 위치 [lon, lat] — 표적이 사라져도 그 자리로 간다 */
+  onShowTarget(id: string, at?: [number, number]): void;
   onClose?(): void;
 }
 
-export function Page({ eyebrow, title, sub, onClose, children, className = '' }: {
-  eyebrow: string; title: string; sub?: ReactNode; onClose?: () => void; children: ReactNode; className?: string;
+/**
+ * 다이얼 화면 공통 틀: 제목줄 · (탭 줄) · 본문.
+ * 탭은 제목줄 안에 두지 않는다 — 제목줄은 GPS·통신 칩과 한 줄을 나눠 쓰므로 폰에서는 뒤쪽 탭이 잘린다.
+ */
+export function Page({ eyebrow, title, sub, tabs, onClose, children, className = '' }: {
+  eyebrow: string; title: string; sub?: ReactNode; tabs?: ReactNode; onClose?: () => void; children: ReactNode; className?: string;
 }) {
   return (
     <div className={`screen page ${className}`}>
       <StatusBar eyebrow={eyebrow} title={title} sub={sub} onClose={onClose} />
+      {tabs ? <div className="page-tabbar">{tabs}</div> : null}
       <div className="page-body">{children}</div>
     </div>
   );
@@ -49,7 +56,7 @@ function useUnitReport() {
 }
 
 function useEnv(p: PageProps): { env: EnvValues | null; error: string | null } {
-  const { data, error } = useGateway<Environment>('/api/athena/environment', p.session.token, p.link.profile, 60_000);
+  const { data, error } = useGateway<Environment>('/api/weather', p.session.token, p.link.profile, 60_000);
   const own = data?.points.find(pt => pt.kind === 'own') || data?.points[0];
   return { env: own?.env ?? null, error };
 }
@@ -140,7 +147,7 @@ export function Tasks(p: PageProps & { focusId?: string | null; onOpen(id: strin
   );
 
   return (
-    <Page eyebrow="TASKING" title="임무" sub={tabs} className={`tasks ${tab === 'reports' ? 'reports' : ''}`} onClose={p.onClose}>
+    <Page eyebrow="TASKING" title="임무" tabs={tabs} className={`tasks ${tab === 'reports' ? 'reports' : ''}`} onClose={p.onClose}>
       {tab === 'reports' ? (
         <ReportsPanels onOpen={p.onOpen} onNewRequest={() => p.onNewRequest()} />
       ) : (
@@ -440,9 +447,18 @@ function OrderDetail({ o, p }: { o: Order; p: PageProps }) {
 }
 
 /* ───────────── 현황 (전투 현황판) ───────────── */
-type FeedRow = { at: number; tone: 'bad' | 'warn' | 'info' | 'ok'; tag: string; text: string; id?: string };
+/** 'MM-DD HH:MM' — 위협 표적의 등록·갱신 일시는 오늘이어도 날짜를 함께 보인다 */
+const mdhm = (iso?: string) => {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return '-';
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  return `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+};
+type FeedRow = { at: number; tone: 'bad' | 'warn' | 'info' | 'ok'; tag: string; text: string; id?: string; pos?: [number, number] };
 
-export function Status(p: PageProps) {
+/** onOpen: 접촉 보고 상세 시트(확인·고치기·삭제)를 연다. ATHENA 표적은 지도로 간다 (모바일에서 고칠 수 없음). */
+/** 위협 표적을 누르면 표적 상황 페이지(현장 현황 업데이트·임무 부여)를 연다. 양식·임무 시트는 App 이 띄운다. */
+export function Status(p: PageProps & { onEdit(d: Draft): void; onTask(targetId: string): void; onOpenTask(id: string): void; onRelocate(id: string): void }) {
   const tac = useTac();
   const me = p.session.user;
   const ord = useGateway<{ orders: Order[] }>('/api/athena/orders', p.session.token, p.link.profile);
@@ -450,6 +466,7 @@ export function Status(p: PageProps) {
   const { env } = useEnv(p);
   const incident = activeIncident(inc.data?.incidents);
   const [sheet, setSheet] = useState<{ type: 'bda'; targetId?: string } | { type: 'ready' } | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
 
   // 기준 위치: 내 GPS, 없으면 ATHENA 자함
   const own = p.targets.find(isOwnShip);
@@ -475,6 +492,7 @@ export function Status(p: PageProps) {
         id: t.id, title, name: `${title} (${tn})`, klass: klass(t.status || ''), color: st.color, ko: st.ko, lat: t.latitude, lon: t.longitude,
         sub: `${tn} · ${st.ko} · ${Math.round(t.speed ?? 0)}kn${t.heading != null ? ` ${pad3(t.heading)}°` : ''}`,
         d: km(t.latitude, t.longitude), closing: closingOn(t.latitude, t.longitude, t.speed, t.heading),
+        times: `등록 ${mdhm(t.first_seen)} · 갱신 ${mdhm(t.last_update)}`,
       };
     });
     const seen = new Set(athena.map(x => x.id));
@@ -485,9 +503,13 @@ export function Status(p: PageProps) {
         const aff = String(o.data.affiliation || 'enemy');
         const st = STATUS[aff] || { color: '#94a3b8', ko: '미분류' };
         const title = String(o.data.label || '접촉 보고');
+        const tn = o.data.tn ? String(o.data.tn) : 'TN 대기';
+        const mv = contactMotion(o.data);
         return {
-          id: o.id, title, name: title, klass: klass(aff), color: st.color, ko: st.ko, lat, lon,
-          sub: `접촉 보고 · ${st.ko} · ${o.callsign || o.author_name} ${hhmm(o.created_at)}`, d: km(lat, lon), closing: false,
+          id: o.id, title, name: `${title} (${tn})`, klass: klass(aff), color: st.color, ko: st.ko, lat, lon,
+          sub: `${tn} · 접촉 보고 · ${st.ko}${mv ? ` · ${mv.text}` : ''} · ${o.callsign || o.author_name}`, d: km(lat, lon),
+          closing: mv ? closingOn(lat, lon, mv.kn, mv.heading) : false,
+          times: `등록 ${mdhm(o.created_at)}${o.updated_at && o.updated_at !== o.created_at ? ` · 갱신 ${mdhm(o.updated_at)}` : ''}`,
         };
       });
     return [...athena, ...contacts].sort((a, b) => (a.d ?? Infinity) - (b.d ?? Infinity));
@@ -543,7 +565,7 @@ export function Status(p: PageProps) {
       const who = o.callsign || o.author_name;
       const at = Date.parse(o.created_at);
       if (o.kind === 'sos') rows.push({ at, tone: 'bad', tag: 'SOS', text: `${who} 비상${activeSos(o) ? '' : ' (해제)'}`, id: o.id });
-      else if (o.kind === 'contact') rows.push({ at, tone: 'warn', tag: '접촉', text: `${o.data.label || '접촉 보고'} · ${who}`, id: o.id });
+      else if (o.kind === 'contact') rows.push({ at, tone: 'warn', tag: '접촉', text: `${o.data.tn ? `${o.data.tn} ` : ''}${o.data.label || '접촉 보고'} · ${who}`, id: o.id });
       else if (o.kind === 'request') rows.push({ at, tone: 'warn', tag: '요청', text: `${REQ_KO[o.data.type as keyof typeof REQ_KO] || '지원 요청'} · ${who} · ${REQ_STATE[String(o.data.status)]?.ko || ''}`, id: o.id });
       else if (o.kind === 'task') rows.push({ at, tone: 'info', tag: '임무', text: `${o.data.title || '임무'} · ${TASK_STATE[String(o.data.status)]?.ko || ''}`, id: o.id });
       else if (o.kind === 'bda') {
@@ -555,6 +577,8 @@ export function Status(p: PageProps) {
           text: `${o.data.unit_name} · 인원 ${o.data.present}/${o.data.total} · 탄약 ${o.data.ammo}% · 연료 ${o.data.fuel}% · ${who}` });
       }
     }
+    // 위치를 함께 둔다 — 클릭 때 표적이 사라졌어도 그 자리로 이동해 표시한다
+    for (const r of rows) { const g = r.id ? tac.objects[r.id]?.data.geom : undefined; if (g) r.pos = geomCenter(g); }
     return rows.filter(r => Number.isFinite(r.at)).sort((a, b) => b.at - a.at).slice(0, 16);
   }, [inc.data, tac.objects]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -562,6 +586,15 @@ export function Status(p: PageProps) {
     <div className={`sit-kpi ${tone}`}><small>{label}</small><b>{value}</b>{sub != null && <span>{sub}</span>}</div>
   );
   const linkTone = !p.link.online ? 'bad' : p.link.athena ? 'ok' : 'warn';
+
+  if (focus) {
+    return (
+      <Page eyebrow="TARGET" title="표적 상황" className="tgt-page" onClose={() => setFocus(null)}>
+        <TargetStatus id={focus} targets={p.targets} onEdit={p.onEdit} onTask={p.onTask} onOpenTask={p.onOpenTask}
+          onShowOnMap={p.onShowTarget} onRelocate={p.onRelocate} onBack={() => setFocus(null)} />
+      </Page>
+    );
+  }
 
   return (
     <Page eyebrow="SITUATION" title="전투 현황" className="status"
@@ -584,9 +617,9 @@ export function Status(p: PageProps) {
           {threats.map(x => {
             const bda = bdaOf(x.id);
             return (
-              <button key={x.id} type="button" className="sit-row" style={{ ['--st' as string]: x.color }} onClick={() => p.onShowTarget(x.id)}>
+              <button key={x.id} type="button" className="sit-row" style={{ ['--st' as string]: x.color }} onClick={() => setFocus(x.id)}>
                 <i className="sit-dot" />
-                <span className="sit-main"><b>{x.title}</b><small>{x.sub}</small></span>
+                <span className="sit-main"><b>{x.title}</b><small>{x.sub}</small><small className="mono">{x.times}</small></span>
                 {bda && <span className={`chip ${BDA_RESULT[String(bda.data.result)]?.tone || ''}`}>{BDA_RESULT[String(bda.data.result)]?.ko}</span>}
                 {x.closing && <span className="chip warn">접근</span>}
                 <span className="sit-range mono">{kmText(x.d)}</span>
@@ -658,7 +691,7 @@ export function Status(p: PageProps) {
         <Eyebrow right={<span className="muted">최근 순</span>}>LOG · 최근 상황</Eyebrow>
         <div className="scroll">
           {feed.map((r, i) => (
-            <button key={i} type="button" className={`sit-feed ${r.tone}`} disabled={!r.id} onClick={() => r.id && p.onShowTarget(r.id)}>
+            <button key={i} type="button" className={`sit-feed ${r.tone}`} disabled={!r.id} onClick={() => r.id && p.onShowTarget(r.id, r.pos)}>
               <span className="mono muted">{shortTime(new Date(r.at).toISOString(), p.now)}</span>
               <span className="sit-tag">{r.tag}</span>
               <span className="sit-text">{r.text}</span>

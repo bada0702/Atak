@@ -9,6 +9,7 @@ import type { EnvValues } from '../athena';
 import { isOwnShip, statusOf, targetLabel, TYPE_KO, type LinkState, type SessionInfo, type SharedObject, type Target } from '../types';
 import { Eyebrow, mmss, TypeGlyph } from '../ui/common';
 import StatusBar from '../ui/StatusBar';
+import { fmtLength } from '../map/measure';
 import { distKm } from '../features/missions';
 import { OPEN_TASK, TASK_STATE } from '../features/TaskSheet';
 
@@ -92,8 +93,9 @@ export default function MapScreen(p: Props) {
   const threat = useMemo(() => primaryThreat(p.reference, p.targets), [p.reference, p.targets]);
   const fix = p.geo.fix;
   const own = p.targets.find(isOwnShip);
+  const measureNm = p.measure.length === 2 ? distanceNm(p.measure[0][1], p.measure[0][0], p.measure[1][1], p.measure[1][0]) : 0;
   const measureText = p.measure.length === 2
-    ? `${pad3(bearingDeg(p.measure[0][1], p.measure[0][0], p.measure[1][1], p.measure[1][0]))}° · ${distanceNm(p.measure[0][1], p.measure[0][0], p.measure[1][1], p.measure[1][0]).toFixed(2)}NM`
+    ? `${pad3(bearingDeg(p.measure[0][1], p.measure[0][0], p.measure[1][1], p.measure[1][0]))}° · ${measureNm.toFixed(2)}NM · ${fmtLength(measureNm * 1852)}`
     : p.measure.length === 1 ? '끝점을 누르세요' : '시작점을 누르세요';
 
   return (
@@ -127,7 +129,12 @@ export default function MapScreen(p: Props) {
         )}
 
         {/* 거리·방위 측정 알약 (하단 좌측 기상 알약 위) */}
-        {p.measuring && <div className="glass pill measure-pill mono">{measureText}</div>}
+        {p.measuring && (
+          <div className="glass pill measure-pill mono">
+            <span>{measureText}</span>
+            <button type="button" className="measure-close" onClick={p.controls.toggleMeasure} aria-label="측정 끝내기">끝내기 ✕</button>
+          </div>
+        )}
 
         {/* 해상 기상 알약: 파고, 풍속, 수온, 시정 (하단 좌측) */}
         {p.wx && (

@@ -8,6 +8,8 @@ import { Field, Seg } from '../ui/Sheet';
 import OfflineMaps from '../ui/OfflineMaps';
 import type { BBox } from '../core/offlineMap';
 import { Page } from './Pages';
+import { refreshToken, tokenExpiry } from '../session';
+import ServerPanel from './ServerPanel';
 
 /**
  * 설정: 탭으로 나눈다 — 계정(개인 정보·비밀번호·로그아웃) · 소속·보직 · 화면·통신 · 오프라인 지도 · ATHENA 연동(멀티캐스트).
@@ -102,8 +104,8 @@ export default function Settings({ onClose, mapBounds }: { onClose?: () => void;
 
   return (
     <Page eyebrow="SETTINGS" title="설정" className={`settings settings-${tab}`} onClose={onClose}
-      sub={<>
-        · {me.callsign || me.display_name} · {ROLE_KO[role] || role}
+      sub={`· ${me.callsign || me.display_name} · ${ROLE_KO[role] || role}`}
+      tabs={
         <span className="page-tabs settings-tabs" role="tablist" aria-label="설정 항목">
           {TABS.map(t => (
             <button key={t.k} type="button" role="tab" aria-selected={tab === t.k} className={tab === t.k ? 'on' : ''} onClick={() => setTab(t.k)}>
@@ -111,7 +113,7 @@ export default function Settings({ onClose, mapBounds }: { onClose?: () => void;
             </button>
           ))}
         </span>
-      </>}>
+      }>
       {tab === 'account' && <>
       <section className="lg panel">
         <Eyebrow right={<span className="mono">TN {me.tn || '-'}</span>}>ACCOUNT · 개인 정보</Eyebrow>
@@ -154,9 +156,11 @@ export default function Settings({ onClose, mapBounds }: { onClose?: () => void;
         <div className="divider" />
         <button type="button" className="btn" onClick={ctl.logout}>로그아웃</button>
       </section>
+      <TokenPanel />
       </>}
 
-      {tab === 'link' && <MulticastPanel />}
+      {/* ATHENA 연동: 본체 연결·연결 상태·멀티캐스트·AI 를 한 곳에 (본체 연결·상태·AI 는 관리자만) */}
+      {tab === 'link' && (role === 'admin' ? <ServerPanel multicast={<MulticastPanel />} /> : <MulticastPanel />)}
 
       {tab === 'post' && (
       <section className="lg panel">
@@ -216,6 +220,8 @@ interface McastConfig { enabled: boolean; group: string; port: number; iface: st
 interface McastStatus {
   config: McastConfig; running: boolean; error: string | null;
   rx: number; tx: number; dropped: number; last_rx_from: string | null; last_rx_age_s: number | null;
+  /** 실제 참가한 인터페이스 (자동이면 고른 주소), 이 PC 의 IPv4 주소들 */
+  iface_in_use?: string | null; local_ips?: string[]; warning?: string | null;
 }
 type SendMode = 'none' | 'contacts' | 'positions' | 'both';
 
@@ -268,7 +274,18 @@ function MulticastPanel() {
                 <input className="fld-input mono" value={String(f.port)} disabled={!admin} inputMode="numeric"
                   onChange={e => setForm({ ...f, port: e.target.value.replace(/\D/g, '') as unknown as number })} />
               </Field>
-              <Field label="인터페이스 IP" hint="비우면 자동. 랜카드가 여럿이면 ATHENA 와 같은 망의 IP">
+              <Field label="인터페이스 IP" hint={<>
+                비우면 자동{st?.running ? ` (사용 중: ${st.iface_in_use || '기본'})` : ''}. 랜카드가 여럿이면 ATHENA 와 같은 망의 이 PC 주소
+                {!!st?.local_ips?.length && (
+                  <span className="mc-ips">
+                    이 PC: {st.local_ips.map(ip => (
+                      <button key={ip} type="button" className={`mc-ip ${f.iface === ip ? 'on' : ''}`} disabled={!admin}
+                        onClick={() => setForm({ ...f, iface: ip })}>{ip}</button>
+                    ))}
+                    <button type="button" className={`mc-ip ${!f.iface ? 'on' : ''}`} disabled={!admin} onClick={() => setForm({ ...f, iface: '' })}>자동</button>
+                  </span>
+                )}
+              </>}>
                 <input className="fld-input mono" value={f.iface} disabled={!admin} inputMode="decimal" placeholder="자동"
                   onChange={e => setForm({ ...f, iface: e.target.value })} />
               </Field>
@@ -289,6 +306,8 @@ function MulticastPanel() {
           </p>
         )}
         {st?.error && <p className="small" style={{ color: 'var(--warn)' }}>{st.error}</p>}
+        {st?.warning && <p className="small" style={{ color: 'var(--warn)' }}>{st.warning}</p>}
+        <p className="small muted">같은 망(같은 멀티캐스트 주소·포트)의 ATHENA·모바일 게이트웨이와 표적을 서로 주고받습니다. 인터페이스는 '자동' 으로 두면 설정을 여러 PC 에서 그대로 써도 각 PC 가 자기 주소로 연결합니다. 상대 PC 방화벽에서 UDP {f?.port ?? 5007} 수신을 허용하세요.</p>
         {!admin && <p className="small muted">멀티캐스트 설정은 관리자만 바꿀 수 있습니다.</p>}
       </div>
       {admin && (
@@ -297,6 +316,42 @@ function MulticastPanel() {
           <button type="button" className="btn btn-primary" disabled={busy || !form} onClick={() => apply(true)}>{st?.config.enabled ? '다시 연결' : '연결'}</button>
         </div>
       )}
+    </section>
+  );
+}
+
+/** 로그인 토큰: 만료 시각을 보여 주고, 통신이 될 때 만료 전에 새 토큰으로 갱신한다 (만료되면 다시 로그인) */
+function TokenPanel() {
+  const tac = useTac();
+  const [busy, setBusy] = useState(false);
+  const exp = tokenExpiry(tac.token);
+  const left = exp === null ? null : exp - tac.now;
+  const leftKo = left === null ? '-' : left <= 0 ? '만료됨'
+    : left >= 86_400_000 ? `${Math.floor(left / 86_400_000)}일 ${Math.floor((left % 86_400_000) / 3_600_000)}시간 남음`
+    : `${Math.floor(left / 3_600_000)}시간 ${Math.floor((left % 3_600_000) / 60_000)}분 남음`;
+  const renew = async () => {
+    setBusy(true);
+    try {
+      const s = await refreshToken(tac.token);
+      tac.ctl.updateSession(s);
+      const e = tokenExpiry(s.token);
+      tac.toast(`토큰 갱신 · ${e ? new Date(e).toLocaleString('ko-KR', { hour12: false }) : ''} 까지`, 'ok');
+    } catch (e) {
+      tac.toast(e instanceof ApiError && e.status === 401 ? '토큰이 만료·폐기되어 갱신할 수 없습니다. 다시 로그인하세요' : e instanceof Error ? e.message : String(e), 'bad', 6000);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="lg panel">
+      <Eyebrow right={<span className={left !== null && left < 3_600_000 ? 'warn' : 'muted'}>{leftKo}</span>}>TOKEN · 로그인 토큰</Eyebrow>
+      <div className="scroll">
+        <p className="small muted">만료: {exp ? new Date(exp).toLocaleString('ko-KR', { hour12: false }) : '-'}</p>
+        <p className="small muted">만료되면 서버에 다시 로그인해야 합니다. 통신이 될 때 갱신하면 관리자가 정한 유효기간만큼 연장됩니다.</p>
+      </div>
+      <button type="button" className="btn btn-primary" disabled={busy || !tac.link.online || (left !== null && left <= 0)} onClick={renew}>
+        {busy ? '갱신 중…' : tac.link.online ? '토큰 갱신' : '통신 두절 · 갱신 불가'}
+      </button>
     </section>
   );
 }

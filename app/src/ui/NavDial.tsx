@@ -6,17 +6,20 @@ import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type R
  * 가운데(포인터 옆)에 멈춘 항목으로 화면이 바뀐다. 항목을 탭하면 바로 그 화면으로 회전 및 전환된다.
  * extra(SOS)는 회전하지 않고 다이얼 아래쪽에 고정된다. 그 자리만큼 다이얼 중심을 위로 올린다.
  */
-export type ScreenKey = 'map' | 'status' | 'radio' | 'tasks' | 'ai' | 'weather' | 'team' | 'settings';
+export type ScreenKey = 'map' | 'hud' | 'status' | 'radio' | 'tasks' | 'ai' | 'weather' | 'team' | 'track' | 'sync' | 'settings';
 
 /** 순서: 상황도 · 현황 · 교신 · 임무 · 참모 · 날씨 · 팀. 브리핑은 임무로, 요청·보고는 임무의 한 탭으로 합쳤다 */
 export const SCREENS: { key: ScreenKey; label: string }[] = [
   { key: 'map', label: '상황도' },
+  { key: 'hud', label: 'HUD' },
   { key: 'status', label: '현황' },
   { key: 'radio', label: '교신' },
   { key: 'tasks', label: '임무' },
   { key: 'ai', label: '참모' },
   { key: 'weather', label: '날씨' },
   { key: 'team', label: '팀' },
+  { key: 'track', label: '경로추적' },
+  { key: 'sync', label: '송수신' },
   { key: 'settings', label: '설정' },
 ];
 
@@ -33,10 +36,12 @@ const MAX = (SCREENS.length - 1) * STEP;
 const clamp = (o: number, pad: number) => Math.min(MAX + pad, Math.max(-pad, o));
 const snap = (o: number) => Math.round(clamp(o, 0) / STEP) * STEP;
 
-function Icon({ k }: { k: ScreenKey }) {
+export function ScreenIcon({ k }: { k: ScreenKey }) {
   const p = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
   switch (k) {
     case 'map': return <svg {...p}><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z" /><path d="M9 3v15M15 6v15" /></svg>;
+    // HUD: 조준 십자 + 시야 모서리 (apollo 전술 HUD)
+    case 'hud': return <svg {...p}><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" /><circle cx="12" cy="12" r="3" /><path d="M12 6v3M12 15v3M6 12h3M15 12h3" /></svg>;
     case 'weather': return (
       <svg {...p}>
         <path d="M17.5 19H9a5 5 0 0 1-.3-10 6.5 6.5 0 0 1 12.3 2.5A4.5 4.5 0 0 1 17.5 19z" />
@@ -46,6 +51,8 @@ function Icon({ k }: { k: ScreenKey }) {
     case 'team': return <svg {...p}><circle cx="9" cy="8" r="3" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" /><circle cx="17" cy="9" r="2.4" /><path d="M16 14.2c2.8.3 5 2.6 5 5.8" /></svg>;
     case 'radio': return <svg {...p}><rect x="6" y="8" width="12" height="13" rx="2" /><path d="M9 8l7-5M9 13h6M9 17h6" /></svg>;
     case 'tasks': return <svg {...p}><path d="M5 21V4h12l-2 4 2 4H5" /></svg>;
+    case 'track': return <svg {...p}><rect x="3" y="4" width="18" height="17" rx="2" /><path d="M3 9h18M8 2v4M16 2v4" /><path d="M7 17l3-3 3 2 4-4" /></svg>;
+    case 'sync': return <svg {...p}><path d="M7 20V5M3 9l4-4 4 4M17 4v15M13 15l4 4 4-4" /></svg>;
     case 'settings': return (
       <svg {...p}>
         <circle cx="12" cy="12" r="3" />
@@ -222,7 +229,7 @@ export default function NavDial({
               onChange(s.key);
             }}
           >
-            <Icon k={s.key} />
+            <ScreenIcon k={s.key} />
             <span>{s.label}</span>
             {badgeCount > 0 && (
               <b className="dial-badge" aria-label={`알림 ${badgeCount}건`}>

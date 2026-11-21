@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { kvGet, kvSet } from './core/idb';
-import type { LinkState, Position, Profile, SharedObject, Target } from './types';
+import { kvGet, kvSet, outboxAll } from './core/idb';
+import type { LinkState, Position, Profile, SharedObject, Target, UavSortie } from './types';
+import { EMBED_ADMIN } from './session';
 
 type Targets = Record<string, Target>;
 type Objects = Record<string, SharedObject>;
@@ -66,6 +67,7 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
   const [targets, setTargets] = useState<Targets>({});
   const [objects, setObjects] = useState<Objects>({});
   const [positions, setPositions] = useState<Positions>({});
+  const [uavs, setUavs] = useState<UavSortie[]>([]);
   const [link, setLink] = useState<LinkState>({
     online: false, athena: null, alertLevel: null, lastMessageAt: 0, bytes: 0, profile: savedProfile(),
   });
@@ -73,6 +75,9 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
   const profileRef = useRef<Profile>(link.profile);
   const seqRef = useRef(0);
   const objectsRef = useRef<Objects>({});
+  // 전체 다시 받기 중이면 받은 객체를 여기 모았다가 마지막 묶음에서 캐시를 통째로 바꾼다
+  const fullRef = useRef<Objects | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const unauthorized = useRef(onUnauthorized);
   unauthorized.current = onUnauthorized;
   const cacheKey = `objs:${userId}`;
@@ -80,10 +85,14 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
   // 단말에 저장해 둔 공유 상황을 먼저 띄운다
   const cacheReady = useRef<Promise<void> | null>(null);
   if (!cacheReady.current) {
-    cacheReady.current = kvGet<{ seq: number; objects: Objects }>(cacheKey).then(c => {
+    cacheReady.current = Promise.all([kvGet<{ seq: number; objects: Objects }>(cacheKey), outboxAll<{ key: string; path: string }>()]).then(([c, box]) => {
       if (c && seqRef.current === 0) {
         seqRef.current = c.seq;
-        objectsRef.current = cleanObjects(c.objects);
+        // 아직 안 보낸 객체는 보낼 함에 그 객체 건이 남아 있을 때만 살린다 (거절·폐기된 것은 버린다)
+        const queued = (id: string) => { const base = `/api/objects/${encodeURIComponent(id)}`; return box.some(e => e.path === base || e.path?.startsWith(`${base}/`)); };
+        const objs = cleanObjects(c.objects);
+        for (const [k, v] of Object.entries(objs)) if (v.pending && !queued(k)) delete objs[k];
+        objectsRef.current = objs;
         setObjects(objectsRef.current);
       }
     });
@@ -94,7 +103,14 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       const clean: Objects = {};
-      for (const [k, v] of Object.entries(objectsRef.current)) if (!v.pending) clean[k] = v;
+      // 오프라인에서 만든(아직 안 보낸) 객체도 저장한다 — 다시 열어도 지도에 남게.
+      // 단, 단말 안 임시 주소(blob:)인 첨부는 다시 열면 깨지므로 빼고 썸네일만 남긴다
+      for (const [k, v] of Object.entries(objectsRef.current)) {
+        if (v.pending && v.data.file?.url?.startsWith('blob:')) {
+          const { file: _f, ...data } = v.data;
+          clean[k] = { ...v, data };
+        } else clean[k] = v;
+      }
       kvSet(cacheKey, { seq: seqRef.current, objects: clean });
     }, 800);
   }, [cacheKey]);
@@ -114,7 +130,8 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
       if (stopped) return;
       const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
       wsRef.current = ws;
-      ws.onopen = () => ws.send(JSON.stringify({ op: 'auth', token, profile: profileRef.current }));
+      // 관리자 대시보드 안에서는 작전구역과 상관없이 ATHENA 표적 전부를 받는다 (서버가 관리자 계정만 허용)
+      ws.onopen = () => ws.send(JSON.stringify({ op: 'auth', token, profile: profileRef.current, ...(EMBED_ADMIN ? { all: true } : {}) }));
       ws.onmessage = ev => {
         const size = typeof ev.data === 'string' ? ev.data.length : 0;
         let msg: { op?: string; [k: string]: unknown };
@@ -146,6 +163,21 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
             break;
           }
           case 'objs':
+            if (fullRef.current) {
+              fullRef.current = applyObjects(fullRef.current, msg.items as SharedObject[]);
+              if (msg.more) break;
+              // 서버에 없는 객체(서버 DB 교체 등으로 어긋난 캐시)는 버리고, 아직 안 보낸 내 변경만 남긴다
+              const full = fullRef.current;
+              fullRef.current = null;
+              seqRef.current = Number(msg.seq) || 0;
+              setObjs(o => {
+                const next = { ...full };
+                for (const [k, v] of Object.entries(o)) if (v.pending) next[k] = v;
+                return next;
+              });
+              setSyncing(false);
+              break;
+            }
             seqRef.current = Math.max(seqRef.current, Number(msg.seq) || 0);
             setObjs(o => applyObjects(o, msg.items as SharedObject[]));
             break;
@@ -156,10 +188,15 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
               return next;
             });
             break;
+          case 'uav':
+            setUavs(msg.list as UavSortie[]);
+            break;
         }
       };
       ws.onclose = ev => {
         if (wsRef.current === ws) wsRef.current = null;
+        fullRef.current = null;
+        setSyncing(false);
         setLink(l => ({ ...l, online: false }));
         if (stopped) return;
         if (ev.code === 4401) {
@@ -212,5 +249,16 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
     setObjs(o => applyObjects(o, [obj as SharedObject]));
   }, [setObjs]);
 
-  return { targets, objects, positions, link, setProfile, sendPos, applyLocal };
+  /** 공유 객체·ATHENA 표적을 서버에서 처음부터 다시 받는다 (단말 캐시가 서버와 어긋났을 때) */
+  const resync = useCallback(() => {
+    const ws = wsRef.current;
+    if (ws?.readyState !== WebSocket.OPEN) return false;
+    fullRef.current = {};
+    setSyncing(true);
+    ws.send(JSON.stringify({ op: 'sync', since: 0 }));
+    ws.send(JSON.stringify({ op: 'resync' }));
+    return true;
+  }, []);
+
+  return { targets, objects, positions, uavs, link, setProfile, sendPos, applyLocal, resync, syncing };
 }

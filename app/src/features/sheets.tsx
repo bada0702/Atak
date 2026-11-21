@@ -7,7 +7,7 @@ import { ECHELONS, LAND_IDS } from '../map/land';
 import { AREA_KINDS, LINE_KINDS, MARKERS, areaKind, lineKind, markerSvg } from '../map/marks';
 import type { LngLat } from '../map/MapView';
 import { svgUri, symbolDef } from '../map/ntds';
-import { isOwnShip, STATUS, targetLabel, type Geom, type SharedObject, type Target } from '../types';
+import { DIRECTIONS, isOwnShip, MOVING_ACTIVITY, SPEED_UNIT_KO, STATUS, statusOf, targetLabel, TYPE_KO, type Geom, type SharedObject, type Target } from '../types';
 import { Field, Seg, Sheet } from '../ui/Sheet';
 import { AffiliationSeg, EchelonSelect, SymbolGlyph, SymbolPicker } from './SymbolPicker';
 import { distKm, bearingDeg } from './missions';
@@ -16,7 +16,7 @@ export type DraftKind = 'marker' | 'contact' | 'line' | 'area';
 export interface Draft { kind: DraftKind; geom: Geom; id?: string; data?: SharedObject['data']; scope?: 'all' | 'unit' }
 
 const KIND_TITLE: Record<DraftKind, string> = { marker: '마커', contact: '접촉 보고 (SALUTE)', line: '선', area: '구역' };
-const ACTIVITY = ['이동', '정지', '방어', '공격', '정찰', '집결', '철수', '불명'];
+export const ACTIVITY = ['이동', '정지', '방어', '공격', '정찰', '집결', '철수', '불명'];
 
 export const geomCenter = (g: Geom): LngLat => g.type === 'Point' ? g.coordinates
   : g.type === 'LineString' ? g.coordinates[0] : g.coordinates[0][0];
@@ -52,11 +52,16 @@ export function ObjectSheet({ draft, onClose }: { draft: Draft; onClose(): void 
   const [note, setNote] = useState(String(d.note || ''));
   const [icon, setIcon] = useState(String(d.icon || (draft.kind === 'marker' ? 'rp' : draft.kind === 'line' ? 'phase' : 'obj')));
   const [scope, setScope] = useState<'all' | 'unit'>(draft.scope || 'all');
+  const [opacity, setOpacity] = useState(Math.round((Number(d.opacity) || 1) * 100));
   // 접촉 보고
   const [aff, setAff] = useState(String(d.affiliation || 'enemy'));
   const [symbol, setSymbol] = useState(String(d.symbol || 'inf'));
   const [echelon, setEchelon] = useState(String(d.echelon || ''));
   const [count, setCount] = useState(d.count ? String(d.count) : '');
+  // 이동·공격 중일 때: 이동 방향(8방위)·속도. 단위 기본값은 지상 부호면 km/h, 아니면(해상) 노트
+  const [heading, setHeading] = useState<number | null>(d.heading != null ? Number(d.heading) : null);
+  const [speed, setSpeed] = useState(d.speed ? String(d.speed) : '');
+  const [speedUnit, setSpeedUnit] = useState(String(d.speed_unit || (LAND_IDS.has(String(d.symbol || 'inf')) ? 'kmh' : 'kn')));
   const [activity, setActivity] = useState(String(d.activity || '이동'));
   const [equipment, setEquipment] = useState(String(d.equipment || ''));
   const [file, setFile] = useState<File | null>(null);
@@ -82,16 +87,23 @@ export function ObjectSheet({ draft, onClose }: { draft: Draft; onClose(): void 
   };
 
   const submit = () => {
-    const data: SharedObject['data'] = { geom: draft.geom, label: label.trim() || undefined, note: note.trim() || undefined };
+    const data: SharedObject['data'] = { geom: draft.geom, label: label.trim() || undefined, note: note.trim() || undefined,
+      opacity: opacity < 100 ? opacity / 100 : undefined };
     if (draft.kind === 'contact') {
       Object.assign(data, {
         affiliation: aff, symbol, echelon: LAND_IDS.has(symbol) && echelon ? echelon : undefined,
         count: count ? Math.max(1, Math.min(9999, Number(count) || 1)) : undefined, activity, equipment: equipment.trim() || undefined,
         observed_at: d.observed_at || new Date().toISOString(),
+        // 이동 중이 아니면 방향·속도를 지운다 (정지한 표적에 낡은 속도벡터가 남지 않게)
+        ...(MOVING_ACTIVITY.includes(activity) && heading != null && Number(speed) > 0
+          ? { heading, speed: Number(speed), speed_unit: speedUnit } : { heading: undefined, speed: undefined, speed_unit: undefined }),
         file: file ? undefined : d.file,
+        // ATHENA 표적에 연결된 현장 보고는 고쳐도 연결을 잃지 않게 그대로 둔다
+        target_id: d.target_id, target_name: d.target_name, track: d.track,
       });
     } else {
       data.icon = icon;
+      if (d.circle) data.circle = d.circle; // 원형 구역: 중심·반경 (면적·반경 라벨)
     }
     tac.put(draft.kind, data, {
       id: draft.id, scope,
@@ -118,6 +130,24 @@ export function ObjectSheet({ draft, onClose }: { draft: Draft; onClose(): void 
           <Field label="활동 (A)">
             <div className="chips-pick">{ACTIVITY.map(a => <button key={a} type="button" className={activity === a ? 'on' : ''} onClick={() => setActivity(a)}>{a}</button>)}</div>
           </Field>
+          {MOVING_ACTIVITY.includes(activity) && (
+            <>
+              <Field label="이동 방향" hint="표적이 향하는 쪽 · 다시 누르면 해제">
+                <div className="chips-pick dir-pick">{DIRECTIONS.map(x => (
+                  <button key={x.deg} type="button" className={heading === x.deg ? 'on' : ''} onClick={() => setHeading(heading === x.deg ? null : x.deg)}>
+                    <span className="dir-arrow" style={{ transform: `rotate(${x.deg}deg)` }}>↑</span>{x.ko}
+                  </button>
+                ))}</div>
+              </Field>
+              <Field label="속도">
+                <div className="speed-row">
+                  <input className="fld-input mono" inputMode="decimal" value={speed} placeholder="예: 5"
+                    onChange={e => setSpeed(e.target.value.replace(/[^\d.]/g, ''))} />
+                  <Seg value={speedUnit} onChange={setSpeedUnit} options={Object.entries(SPEED_UNIT_KO).map(([v, label]) => ({ v, label }))} />
+                </div>
+              </Field>
+            </>
+          )}
           <Field label="장비 (E)"><input className="fld-input" value={equipment} onChange={e => setEquipment(e.target.value)} placeholder="예: 소화기, RPG-7, 고무보트 2척" /></Field>
           <Field label="사진·동영상">
             <input ref={fileInput} type="file" accept="image/*,video/*" capture="environment" hidden
@@ -157,6 +187,9 @@ export function ObjectSheet({ draft, onClose }: { draft: Draft; onClose(): void 
       <Field label="이름"><input className="fld-input" value={label} maxLength={24} onChange={e => setLabel(e.target.value)}
         placeholder={draft.kind === 'contact' ? '예: 적 소총분대' : draft.kind === 'line' ? '예: PL 독수리' : draft.kind === 'area' ? '예: 목표 A' : '예: 집결지 1'} /></Field>
       <Field label="메모"><textarea className="fld-input" rows={2} value={note} maxLength={400} onChange={e => setNote(e.target.value)} /></Field>
+      <Field label={`투명도 · 불투명 ${opacity}%`} hint="지도에서 표적·도형이 비쳐 보이는 정도 (모든 단말에 같게 보입니다)">
+        <input type="range" className="fld-range" min={10} max={100} step={5} value={opacity} onChange={e => setOpacity(Number(e.target.value))} />
+      </Field>
       <Field label="공유 범위" hint="내 계통만: 상위·하위 제대만 보고 형제 제대는 못 봅니다"><ScopeSeg value={scope} onChange={setScope} /></Field>
     </Sheet>
   );
@@ -219,6 +252,43 @@ type Where = 'target' | 'point' | 'me';
  * 지원·후송 요청. 공유 객체(request)로 올라가 상위 지휘자가 접수·승인한다.
  * 위치는 표적 · 지정 지점(지도를 길게 누른 곳) · 내 위치 중 하나.
  */
+/**
+ * 표적 고르기 목록: TN 만이 아니라 어떤 표적인지(이름·함형, 피아·종류·속력)와 기준 위치(내 GPS, 없으면 자함)에서의 거리·방위.
+ * 드롭다운은 글자 한 줄뿐이라 정보를 담기 어려워 카드 목록으로 그린다.
+ */
+function TargetPick({ targets, selected, onPick, from, fromLabel }: {
+  targets: Target[]; selected: string; onPick(id: string): void; from: LngLat | null; fromLabel: string;
+}) {
+  const dist = (t: Target) => {
+    if (!from) return '';
+    const km = distKm(from[1], from[0], t.latitude, t.longitude);
+    const brg = String(Math.round(bearingDeg(from[1], from[0], t.latitude, t.longitude)) % 360).padStart(3, '0');
+    return `${km < 1 ? `${Math.round(km * 1000)}m` : `${km.toFixed(km < 10 ? 1 : 0)}km`} ${brg}°`;
+  };
+  return (
+    <div className="tgt-pick" role="listbox" aria-label="요청할 표적">
+      {from && <div className="tgt-pick-head muted small">거리·방위는 {fromLabel} 기준</div>}
+      {targets.map(t => {
+        const st = statusOf(t);
+        const name = t.name && t.name !== t.tn ? t.name : '';
+        const cls = t.ship_class && !name.includes(t.ship_class) ? t.ship_class : '';
+        const facts = [st.ko, TYPE_KO[t.type || ''] || '', t.speed != null && t.speed > 0.5 ? `${Math.round(t.speed)}kn` : '정지'].filter(Boolean).join(' · ');
+        return (
+          <button key={t.id} type="button" role="option" aria-selected={selected === t.id}
+            className={`tgt-row ${selected === t.id ? 'on' : ''}`} onClick={() => onPick(t.id)}>
+            <i className="tgt-dot" style={{ background: st.color }} />
+            <span className="tgt-main">
+              <span className="tgt-title"><b className="mono">{targetLabel(t)}</b>{name && <span>{name}</span>}{cls && <em>{cls}</em>}</span>
+              <small>{facts}</small>
+            </span>
+            <span className="tgt-dist mono">{dist(t)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function RequestSheet({ at, target, initial = 'isr', mission, onClose }: {
   at: LngLat | null;
   target?: Target | null;
@@ -296,11 +366,7 @@ export function RequestSheet({ at, target, initial = 'isr', mission, onClose }: 
       <Field label={type === 'medevac' ? 'L1 픽업 지점' : '위치'}>
         {whereOptions.length > 1 && <Seg<Where> value={where} onChange={setWhere} options={whereOptions} />}
         {where === 'target' && (
-          <select className="fld-input" value={tgt?.id || ''} onChange={e => setTargetId(e.target.value)}>
-            {targets.map(t => (
-              <option key={t.id} value={t.id}>[{STATUS[t.status || 'unidentified']?.ko || '불명'}] {targetLabel(t)}</option>
-            ))}
-          </select>
+          <TargetPick targets={targets} selected={tgt?.id || ''} onPick={setTargetId} from={myRef} fromLabel={tac.geo.fix ? '내 위치' : '자함'} />
         )}
         <div className="where mono">
           {loc ? `MGRS ${mgrs(loc[1], loc[0], 5)}${range ? ` · ${range}` : ''}` : '위치 없음 — 지도를 길게 눌러 그 지점에서 요청하세요'}
@@ -386,7 +452,7 @@ export function ObjectDetail({ id, onClose, onEdit, onGuide, onFocus, onTask }: 
   };
 
   return (
-    <Sheet eyebrow={`${o.callsign || o.author_name} · ${hhmm(o.created_at)}${o.pending ? ' · 전송 대기' : ''}`}
+    <Sheet eyebrow={`${o.callsign || o.author_name} · ${hhmm(o.created_at)}${o.data.relay ? ` · ${o.data.relay.name} 중계` : ''}${o.pending ? ' · 전송 대기' : ''}`}
       title={<span className="obj-title">{o.kind === 'contact' && <SymbolGlyph symbol={String(d.symbol)} status={String(d.affiliation)} echelon={d.echelon} size={28} />}{title}</span>}
       tone={o.kind === 'sos' || (o.kind === 'request' && d.type === 'medevac') ? 'danger' : undefined}
       onClose={onClose}

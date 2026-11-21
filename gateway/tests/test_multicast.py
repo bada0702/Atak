@@ -66,7 +66,17 @@ def _listener(port):
     if hasattr(socket, 'SO_REUSEPORT'):
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
     s.bind(('', port))
-    s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, struct.pack('4s4s', socket.inet_aton(GROUP), socket.inet_aton('0.0.0.0')))
+    from gateway.multicast import local_ipv4
+    err = None
+    for ip in ['0.0.0.0', *local_ipv4()]:  # 윈도우는 0.0.0.0 참가가 안 될 수 있다 → 이 PC 주소로
+        try:
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, struct.pack('4s4s', socket.inet_aton(GROUP), socket.inet_aton(ip)))
+            break
+        except OSError as e:
+            err = e
+    else:
+        s.close()
+        raise err or OSError('인터페이스 없음')
     s.settimeout(2)
     return s
 
@@ -221,3 +231,79 @@ def test_own_mobile_id(tmp_path):
     is_own = _own_mobile_id(s)
     assert is_own('c1') and is_own(f"pos-{u['id']}")
     assert not is_own('c-other') and not is_own('pos-nobody')
+
+
+def test_iface_auto_falls_back_to_local_address(tmp_path, monkeypatch):
+    """자동(빈 값): 0.0.0.0 참가가 안 되면(윈도우 WinError 10065) 이 PC 주소를 차례로 시도한다."""
+    import gateway.multicast as mc
+    monkeypatch.setattr(mc, 'local_ipv4', lambda: ['10.0.0.7', '192.168.0.101'])
+    m = Multicast(tmp_path / 'm.json', Upstream('ws://127.0.0.1:1/ws', False, TargetBook()), contacts=list, positions=list)
+    tried = []
+
+    def fake_join(ip):
+        tried.append(ip)
+        if ip != '192.168.0.101':
+            raise OSError(10065, '연결할 수 없는 호스트')
+        return 'sock'
+    m._join = fake_join
+    assert m._open_socket() == 'sock'
+    assert tried == ['0.0.0.0', '10.0.0.7', '192.168.0.101'] and m.iface_in_use == '192.168.0.101'
+    assert m.status()['local_ips'] == ['10.0.0.7', '192.168.0.101']
+
+
+def test_iface_of_another_pc_falls_back_to_auto(tmp_path, monkeypatch):
+    """같은 설정을 여러 PC 에서 쓸 때: 다른 PC 주소가 들어 있으면 경고만 하고 이 PC 주소로 연결한다."""
+    import gateway.multicast as mc
+    monkeypatch.setattr(mc, 'local_ipv4', lambda: ['192.168.0.101'])
+    m = Multicast(tmp_path / 'm.json', Upstream('ws://127.0.0.1:1/ws', False, TargetBook()), contacts=list, positions=list)
+    m.config['iface'] = '192.168.0.159'
+    tried = []
+
+    def fake_join(ip):
+        tried.append(ip)
+        if ip == '0.0.0.0':
+            raise OSError(10065, '연결할 수 없는 호스트')
+        return 'sock'
+    m._join = fake_join
+    assert m._open_socket() == 'sock'
+    assert tried == ['0.0.0.0', '192.168.0.101'] and m.iface_in_use == '192.168.0.101'
+    assert '192.168.0.159 는 이 PC 주소가 아니라 자동으로 연결합니다 (이 PC: 192.168.0.101)' in m.status()['warning']
+
+
+def test_targets_from_other_athena_survive_local_refresh(tmp_path):
+    """여러 ATHENA: 다른 ATHENA 표적은 자기 ATHENA(DB) 전체 갱신에 지워지지 않고, 소식이 끊기면 만료된다."""
+    import time
+    import gateway.multicast as mc
+    book = TargetBook()
+    up = Upstream('ws://127.0.0.1:1/ws', False, book)
+    m = Multicast(tmp_path / 'm.json', up, contacts=list, positions=list)
+    pkt = lambda d: json.dumps(d).encode()
+    other = ('192.168.0.159', 5007)
+    m.received(pkt({'action': 'upsert', 'target': {'id': 'B0007', 'latitude': 37.5, 'longitude': 126.1, 'status': 'enemy'}}), other)
+    m.received(pkt({'action': 'targets_update', 'data': [{'id': 'B0008', 'latitude': 37.6, 'longitude': 126.2}]}), other)
+    # 자기 ATHENA(직접 연동) 가 목록을 갈아 끼워도 남는다
+    book.replace_all([{'id': 'A0001', 'latitude': 37.0, 'longitude': 126.0}])
+    book.replace_all([{'id': 'A0001', 'latitude': 37.0, 'longitude': 126.0}, {'id': 'A0002', 'latitude': 37.1, 'longitude': 126.0}])
+    assert set(book.view(None)) == {'A0001', 'A0002', 'B0007', 'B0008'}
+    # 자기 ATHENA 에서 지워진 표적은 멀티캐스트 사본도 내린다
+    m.received(pkt({'action': 'upsert', 'target': {'id': 'A0002', 'latitude': 37.1, 'longitude': 126.0}}), other)
+    book.replace_all([{'id': 'A0001', 'latitude': 37.0, 'longitude': 126.0}])
+    assert 'A0002' not in book.view(None)
+    # 삭제 메시지
+    m.received(pkt({'action': 'delete', 'id': 'B0008'}), other)
+    assert set(book.view(None)) == {'A0001', 'B0007'}
+    # 모바일 표적(60초)보다 길게(ATHENA_TTL_S) 유지되다가 만료
+    book.prune_peers(time.time() + 120, mc.PEER_TTL_S)
+    assert 'B0007' in book.view(None)
+    book.prune_peers(time.time() + mc.ATHENA_TTL_S + 1, mc.PEER_TTL_S)
+    assert set(book.view(None)) == {'A0001'}
+
+
+def test_periodic_sync_request(tmp_path):
+    """ATHENA 는 바뀔 때만 보내므로 주기적으로 전체 재전송을 요청한다."""
+    import gateway.multicast as mc
+    sent = []
+    m = Multicast(tmp_path / 'm.json', Upstream('ws://127.0.0.1:1/ws', False, TargetBook()), contacts=list, positions=list)
+    m._send = sent.append
+    m.request_sync()
+    assert sent[-1]['action'] == 'sync_request' and m._last_sync_req > 0

@@ -13,6 +13,8 @@ ATHENA 수신기(receiver)는 멀티캐스트 그룹(기본 239.0.0.1:5007)에�
   최근 24시간 안에 지우거나 '내 계통만' 으로 바꾼 모바일 표적은 삭제를 같이 다시 보낸다.
 - 되먹임 방지: 보내는 메시지에 origin 을 붙여 자기가 보낸 것은 버리고, 이 게이트웨이가 만든 모바일 표적
   (id 가 mobile- 로 시작하고 내 DB 에 있는 것)이 다른 노드를 거쳐 되돌아와도 다시 넣지 않는다 (지도에 두 번 그려지지 않게).
+- 여러 ATHENA · 여러 게이트웨이: 같은 그룹의 모든 노드와 동기화한다. 받은 표적은 자기 ATHENA 목록과 따로 둔다
+  (자기 ATHENA 전체 갱신에 지워지지 않게). ATHENA 표적은 SYNC_REQUEST_S 마다 sync_request 로 새로 고치고 ATHENA_TTL_S 뒤 만료.
 - 모바일 ↔ 모바일: 다른 아테나 모바일 게이트웨이가 보낸 mobile- 표적은 받아서 표적 목록에 따로 둔다
   (ATHENA 전체 갱신에 지워지지 않게). 그 게이트웨이는 REFRESH_S 마다 다시 보내므로, PEER_TTL_S 동안 소식이 없으면 내린다.
 
@@ -38,6 +40,10 @@ MAX_PACKET = 60_000
 KN_PER_MS = 1.94384
 REFRESH_S = 10.0  # 모바일 표적·위치 주기 재전송 간격(초)
 PEER_TTL_S = 60.0  # 다른 모바일 게이트웨이 표적: 이만큼 재전송이 없으면 내린다(초)
+# 다른 ATHENA 표적: ATHENA 는 바뀔 때만 보내므로 SYNC_REQUEST_S 마다 전체 재전송을 요청해 새로 고치고,
+# ATHENA_TTL_S 동안 소식이 없으면(그 ATHENA 가 꺼졌으면) 내린다
+SYNC_REQUEST_S = 300.0
+ATHENA_TTL_S = 900.0
 MOBILE_TARGET_KINDS = ('contact', 'marker')
 # 마커 종류 이름 (app/src/map/marks.ts MARKERS 와 같게)
 MARKER_KO = {'rp': '집결지', 'lz': '착륙지대', 'op': '관측소', 'cp': '검문소', 'obj': '목표', 'poi': '관심지점',
@@ -81,6 +87,29 @@ def validate(raw: dict) -> dict:
         raise ConfigError('TTL 은 1~32 사이여야 합니다')
     return {'enabled': bool(cfg['enabled']), 'group': str(group), 'port': port, 'iface': iface, 'ttl': ttl,
             'send_contacts': bool(cfg['send_contacts']), 'send_positions': bool(cfg['send_positions'])}
+
+
+def local_ipv4() -> list[str]:
+    """이 PC 의 IPv4 주소 (루프백·링크로컬 제외). 멀티캐스트 수신 인터페이스 후보."""
+    ips: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.append(info[4][0])
+    except OSError:
+        pass
+    # 기본 경로의 주소 (UDP connect 는 패킷을 보내지 않는다)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(('10.255.255.255', 1))
+            ips.insert(0, s.getsockname()[0])
+    except OSError:
+        pass
+    out = []
+    for ip in ips:
+        if ip.startswith(('127.', '169.254.', '0.')) or ip in out:
+            continue
+        out.append(ip)
+    return out
 
 
 def _now() -> str:
@@ -150,6 +179,9 @@ class Multicast:
         self.last_rx_from: str | None = None
         self.refresh_s = REFRESH_S
         self._refresh_task: asyncio.Task | None = None
+        self.iface_in_use: str | None = None  # 실제로 그룹에 참가한 인터페이스 (자동이면 고른 주소)
+        self.warning: str | None = None       # 설정한 인터페이스가 이 PC 주소가 아니어서 자동으로 바꿨을 때
+        self._last_sync_req = 0.0
 
     # ── 설정 ──
     def _load(self) -> dict:
@@ -173,6 +205,7 @@ class Multicast:
 
     def status(self) -> dict:
         return {'config': self.config, 'running': self.transport is not None, 'error': self.error,
+                'iface_in_use': self.iface_in_use, 'local_ips': local_ipv4(), 'warning': self.warning,
                 'rx': self.rx, 'tx': self.tx, 'dropped': self.dropped, 'last_rx_from': self.last_rx_from,
                 'last_rx_age_s': round(time.time() - self.last_rx, 1) if self.last_rx else None}
 
@@ -180,6 +213,8 @@ class Multicast:
     async def start(self) -> None:
         self.stop()
         self.error = None
+        self.iface_in_use = None
+        self.warning = None
         if not self.config['enabled']:
             return
         try:
@@ -193,7 +228,7 @@ class Multicast:
             log.warning('멀티캐스트 %s', self.error)
             return
         # ATHENA 는 표적이 바뀔 때만 보낸다. 연결하자마자 전체 표적을 다시 보내 달라고 요청한다
-        self._send({'action': 'sync_request', 'data': {}})
+        self.request_sync()
         self.sync_all()
         self._refresh_task = asyncio.create_task(self._refresh_loop())
 
@@ -201,7 +236,10 @@ class Multicast:
         while True:
             await asyncio.sleep(self.refresh_s)
             try:
-                self.upstream.book.prune_peers(time.time(), PEER_TTL_S)
+                now = time.time()
+                self.upstream.book.prune_peers(now, PEER_TTL_S)
+                if now - self._last_sync_req >= SYNC_REQUEST_S:
+                    self.request_sync()
                 self.sync_all()
             except Exception as e:  # 한 번 실패해도 재전송은 계속한다
                 log.warning('멀티캐스트 재전송 실패: %s', e)
@@ -215,6 +253,28 @@ class Multicast:
             self.transport = None
 
     def _open_socket(self) -> socket.socket:
+        """그룹에 참가한 소켓. 인터페이스를 비우면(자동) 0.0.0.0 → 이 PC 의 IPv4 주소들 순서로 되는 것을 쓴다
+        (윈도우는 기본 멀티캐스트 경로가 없으면 0.0.0.0 참가가 WinError 10065 로 실패한다)."""
+        cfg = self.config
+        local = local_ipv4()
+        iface_cfg = cfg['iface']
+        if iface_cfg and iface_cfg not in local:
+            # 같은 설정을 여러 PC(리눅스 서버·다른 ATHENA PC)에서 함께 쓰는 경우: 다른 PC 주소면 이 PC 에서는 자동으로
+            self.warning = f"인터페이스 {iface_cfg} 는 이 PC 주소가 아니라 자동으로 연결합니다 (이 PC: {', '.join(local) or '찾지 못함'})"
+            log.warning('멀티캐스트 %s', self.warning)
+            iface_cfg = ''
+        tries = [iface_cfg] if iface_cfg else ['0.0.0.0', *local]
+        last: OSError | None = None
+        for iface_ip in tries:
+            try:
+                sock = self._join(iface_ip)
+                self.iface_in_use = None if iface_ip == '0.0.0.0' else iface_ip
+                return sock
+            except OSError as e:
+                last = e
+        raise last or OSError('수신할 인터페이스가 없습니다')
+
+    def _join(self, iface_ip: str) -> socket.socket:
         cfg = self.config
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         try:
@@ -226,11 +286,11 @@ class Multicast:
                 except OSError:
                     pass
             sock.bind(('', cfg['port']))
-            iface = socket.inet_aton(cfg['iface'] or '0.0.0.0')
+            iface = socket.inet_aton(iface_ip)
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, struct.pack('4s4s', socket.inet_aton(cfg['group']), iface))
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, cfg['ttl'])
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)  # 같은 PC 의 ATHENA 도 받게
-            if cfg['iface']:
+            if iface_ip != '0.0.0.0':
                 sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, iface)
             sock.setblocking(False)
             return sock
@@ -266,10 +326,23 @@ class Multicast:
         self.upstream.last_mcast_at = self.last_rx
         if not self.upstream.upstream_connected and self.upstream.source != 'direct':
             self.upstream._set_status(True, 'multicast')
-        if msg.get('action') == 'sync_request':
+        action = msg.get('action')
+        if action == 'sync_request':
             self.sync_all()
             return
-        self.upstream.handle(msg)
+        # 다른 ATHENA 의 표적: 자기 ATHENA 목록과 따로 둔다 (자기 ATHENA 전체 갱신에 지워지지 않게)
+        if action in ('upsert', 'update') and target:
+            self.upstream.last_message_at = self.last_rx
+            self.upstream.book.peer_upsert(target, self.last_rx, ATHENA_TTL_S)
+        elif action == 'targets_update' and isinstance(msg.get('data'), list):
+            self.upstream.last_message_at = self.last_rx
+            for t in msg['data']:
+                if isinstance(t, dict) and not str(t.get('id', '')).startswith(MOBILE_PREFIX):
+                    self.upstream.book.peer_upsert(t, self.last_rx, ATHENA_TTL_S)
+        elif action == 'delete' and tid:
+            self.upstream.book.delete(tid)
+        else:
+            self.upstream.handle(msg)  # 경계 단계 등
 
     # ── 보내기 ──
     def _send(self, msg: dict) -> None:
@@ -284,6 +357,11 @@ class Multicast:
             self.tx += 1
         except OSError as e:
             self.error = f'송신 실패: {e.strerror or e}'
+
+    def request_sync(self) -> None:
+        """같은 그룹의 ATHENA·게이트웨이에 전체 표적을 다시 보내 달라고 한다."""
+        self._last_sync_req = time.time()
+        self._send({'action': 'sync_request', 'data': {}})
 
     def _upsert(self, target: dict | None) -> None:
         if target:

@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -431,3 +433,238 @@ def test_existing_users_are_backfilled_with_tn(tmp_path):
     with store._conn() as c:
         c.execute('UPDATE users SET tn=NULL')
     assert Store(db).get_user_by_username('a')['tn'].startswith('M')
+
+
+def test_my_trail_is_stored_in_db(env, monkeypatch):
+    """내 위치 보고가 이동궤적으로 DB 에 쌓이고, 앱을 다시 열어도 받아 갈 수 있다."""
+    monkeypatch.setattr('gateway.app.POSITION_MIN_INTERVAL_S', 0)
+    h, other = auth_header(env), auth_header(env, 'k3')
+    env.post('/api/me/pos', headers=h, json={'lat': 37.4000, 'lon': 125.9})
+    env.post('/api/me/pos', headers=h, json={'lat': 37.4000 + 0.00005, 'lon': 125.9})  # 약 5m — 너무 가까워 건너뜀
+    env.post('/api/me/pos', headers=h, json={'lat': 37.4010, 'lon': 125.9, 'accuracy': 500})  # 오차가 커서 건너뜀
+    env.post('/api/me/pos', headers=h, json={'lat': 37.4010, 'lon': 125.9, 'accuracy': 10})
+    env.post('/api/me/pos', headers=other, json={'lat': 36.0, 'lon': 126.0})
+
+    pts = env.get('/api/me/trail', headers=h).json()
+    assert [(p['lat'], p['lon']) for p in pts] == [(37.4, 125.9), (37.401, 125.9)]
+    assert pts[0]['t'] <= pts[1]['t'] and pts[0]['t'] > 1e12  # 단말과 같은 ms 단위
+
+    assert env.delete('/api/me/trail', headers=h).json() == {'success': True}
+    assert env.get('/api/me/trail', headers=h).json() == []
+    assert len(env.get('/api/me/trail', headers=other).json()) == 1
+
+
+def test_my_trail_range_query(env):
+    """경로추적 달력: since~until(ms) 기간의 내 궤적만 돌려준다."""
+    h = auth_header(env)
+    uid = env.get('/api/me', headers=h).json()['user']['id']
+    day = 86400
+    now = time.time()
+    for i, ts in enumerate([now - 3 * day, now - 2 * day, now - 1 * day]):
+        env.store.add_trail_point(uid, 37.0 + i * 0.01, 126.0, ts)
+
+    pts = env.get('/api/me/trail', headers=h,
+                  params={'since': int((now - 2.5 * day) * 1000), 'until': int((now - 0.5 * day) * 1000)}).json()
+    assert [p['lat'] for p in pts] == [37.01, 37.02]
+    # until 만 주면 보관 기간 처음부터
+    assert len(env.get('/api/me/trail', headers=h, params={'until': int((now - 2.5 * day) * 1000)}).json()) == 1
+
+
+def test_trail_prune_drops_old_points(tmp_path):
+    store = Store(tmp_path / 't.db')
+    store.add_trail_point('u1', 37.0, 126.0, 1000.0)
+    store.add_trail_point('u1', 37.1, 126.0, 5000.0)
+    assert store.prune_trail(before=2000.0) == 1
+    assert [p['t'] for p in store.list_trail('u1', since=0)] == [5000.0]
+
+
+def test_weather_comes_from_open_meteo_not_athena(env, monkeypatch):
+    """기상은 ATHENA 가 아니라 게이트웨이가 직접 받는다. 위치 보고가 없으면 작전구역 중심 기준."""
+    asked = []
+
+    async def fake_get(self, http, lat, lon):
+        asked.append((lat, lon))
+        return {'live': True, 'observed': '2026-11-16T12:15:00+00:00', 'hs': 0.5}
+    monkeypatch.setattr('gateway.weather.Weather.get', fake_get)
+    h = auth_header(env)
+
+    body = env.get('/api/weather', headers=h).json()
+    assert body['source'] == 'Open-Meteo' and body['points'][0]['name'] == '작전구역 중심'
+    assert body['points'][0]['env']['hs'] == 0.5 and asked[-1] == (37.402, 125.977)
+
+    env.post('/api/me/pos', headers=h, json={'lat': 37.5, 'lon': 126.1})
+    assert env.get('/api/weather', headers=h).json()['points'][0]['name'] == '내 위치'
+    assert asked[-1] == (37.5, 126.1)
+
+
+def test_relay_keeps_original_author_and_never_overwrites(env):
+    """블루투스로 받은 팀원 표적을 대신 올림: 원작성자를 유지하고, 서버에 이미 있으면 그대로 둔다."""
+    k2, k2m = auth_header(env), auth_header(env, 'k2m')
+    k2_id = env.store.get_user_by_username('k2')['id']
+    k2m_id = env.store.get_user_by_username('k2m')['id']
+    body = {'kind': 'marker', 'author_id': k2_id, 'data': {'label': '관측소', 'geom': {'type': 'Point', 'coordinates': [126.0, 37.4]}}}
+    res = env.put('/api/objects/m-relay/relay', headers=k2m, json=body)
+    assert res.status_code == 200
+    assert res.json()['author_id'] == k2_id and res.json()['data']['label'] == '관측소'
+    # 원작성자는 이어서 고칠 수 있다
+    newer = {'kind': 'marker', 'data': {'label': '관측소-수정', 'geom': {'type': 'Point', 'coordinates': [126.0, 37.4]}}}
+    assert env.put('/api/objects/m-relay', headers=k2, json=newer).status_code == 200
+    # 늦게 도착한 중계본은 최신판을 덮지 않는다
+    again = env.put('/api/objects/m-relay/relay', headers=k2m, json=body)
+    assert again.status_code == 200 and again.json()['data']['label'] == '관측소-수정'
+    # 교신 등 표적이 아닌 종류는 중계할 수 없다
+    assert env.put('/api/objects/x-relay/relay', headers=k2m, json={'kind': 'msg', 'author_id': k2_id, 'data': {'text': 'a'}}).status_code == 400
+    # 모르는 작성자면 올린 사람이 작성자가 된다
+    res = env.put('/api/objects/m-relay2/relay', headers=k2m, json={**body, 'author_id': 'nobody'})
+    assert res.json()['author_id'] == k2m_id
+
+
+def test_file_url_must_point_to_our_files(env):
+    """첨부 주소는 우리 서버 파일만 허용 — 외부 주소면 단말이 토큰을 붙여 요청해 토큰이 샌다."""
+    k2 = auth_header(env)
+    geom = {'type': 'Point', 'coordinates': [126.0, 37.4]}
+    evil = {'id': 'abc', 'url': 'https://evil.example/x', 'mime': 'image/jpeg'}
+    res = env.put('/api/objects/m-evil', headers=k2, json={'kind': 'marker', 'data': {'geom': geom, 'file': evil}})
+    assert res.status_code == 200 and 'file' not in res.json()['data']
+    ok = {'id': 'abc123', 'url': '/api/files/abc123', 'mime': 'image/jpeg'}
+    res = env.put('/api/objects/m-ok', headers=k2, json={'kind': 'marker', 'data': {'geom': geom, 'file': ok}})
+    assert res.json()['data']['file']['url'] == '/api/files/abc123'
+
+
+def test_relay_does_not_overwrite_inside_transaction(env):
+    """확인과 생성 사이에 원작성자 판이 먼저 들어와도 중계본이 덮지 않는다."""
+    store = env.store
+    k2 = store.get_user_by_username('k2')
+    k2m = store.get_user_by_username('k2m')
+    geom = {'type': 'Point', 'coordinates': [126.0, 37.4]}
+    real_get = store.get_object
+    calls = {'n': 0}
+
+    def racing_get(obj_id):  # relay 의 사전 확인 직후 원작성자가 새 판을 올린 상황
+        calls['n'] += 1
+        if calls['n'] == 1:
+            store.put_object(k2, obj_id, 'marker', {'geom': geom, 'label': '최신'})
+            return None
+        return real_get(obj_id)
+
+    store.get_object = racing_get
+    try:
+        obj, _ = store.relay_object(k2m, 'm-race', 'marker', {'geom': geom, 'label': '옛판'}, 'all', k2['id'])
+    finally:
+        store.get_object = real_get
+    assert real_get('m-race')['data']['label'] == '최신'
+
+
+def test_relay_records_who_relayed_and_it_cannot_be_forged(env):
+    """중계본엔 실제로 올린 사람(토큰의 사용자)이 남고, 클라이언트가 이 값을 넣거나 지울 수 없다."""
+    k2, k2m = auth_header(env), auth_header(env, 'k2m')
+    k2_id = env.store.get_user_by_username('k2')['id']
+    k2m_id = env.store.get_user_by_username('k2m')['id']
+    geom = {'type': 'Point', 'coordinates': [126.0, 37.4]}
+    fake = {'user_id': 'someone', 'name': '가짜', 'at': 'x'}
+    res = env.put('/api/objects/m-r1/relay', headers=k2m,
+                  json={'kind': 'marker', 'author_id': k2_id, 'data': {'geom': geom, 'relay': fake}}).json()
+    assert res['author_id'] == k2_id
+    assert res['data']['relay']['user_id'] == k2m_id and res['data']['relay']['name'] == '갈매기 1-1'
+    # 원작성자가 고쳐도(relay 를 빼거나 바꿔 보내도) 기록은 남는다
+    res = env.put('/api/objects/m-r1', headers=k2, json={'kind': 'marker', 'data': {'geom': geom, 'label': '수정', 'relay': fake}}).json()
+    assert res['data']['label'] == '수정' and res['data']['relay']['user_id'] == k2m_id
+    # 일반 저장으로는 중계 기록을 꾸며 넣을 수 없다
+    res = env.put('/api/objects/m-r2', headers=k2, json={'kind': 'marker', 'data': {'geom': geom, 'relay': fake}}).json()
+    assert 'relay' not in res['data']
+
+
+def test_glyphs_placeholder_is_empty_and_public(env):
+    res = env.get('/glyphs/Plex KR Medium/0-255.pbf')
+    assert res.status_code == 200 and res.content == b''
+
+
+def test_admin_dashboard_gets_every_target_but_terminals_only_their_area(env):
+    # 관리자 대시보드(all=true)는 작전구역 밖 표적(E-900)까지, 지휘자는 all 을 보내도 작전구역 안만
+    env.store.add_user('boss2', '관리자', 'K2', hash_password(PASSWORD), '지휘관', 'admin')
+    for who, want in (('boss2', ['E-900', 'T-031']), ('k2', ['T-031'])):
+        token = login(env, username=who).json()['token']
+        with env.websocket_connect('/ws') as ws:
+            ws.send_json({'op': 'auth', 'token': token, 'profile': 'sat', 'all': True})
+            assert ws.receive_json()['op'] == 'hello'
+            snap = ws.receive_json()
+            assert sorted(t['id'] for t in snap['targets']) == want, who
+        ids = sorted(t['id'] for t in env.get('/api/targets?all=1', headers=auth_header(env, who)).json())
+        assert ids == want, who
+
+
+def test_task_accepts_new_mission_types(env):
+    """방어·추적·차단·나포검문 임무를 표적에 걸어 하달할 수 있다."""
+    k2 = auth_header(env, 'k2')
+    for i, mtype in enumerate(('defend', 'track', 'block', 'board')):
+        res = env.put(f'/api/objects/t-new-{i}', headers=k2, json={'kind': 'task', 'data': {
+            'title': f'T-031 {mtype}', 'mtype': mtype, 'assignee_unit': 'K2', 'target_id': 'T-031'}})
+        assert res.status_code == 200, res.text
+        assert res.json()['data']['mtype'] == mtype
+
+
+def test_assigned_task_reaches_assignee_unit(env):
+    """임무를 받으면 받은 제대의 임무 목록에 들어온다 — 하달한 쪽이 다른 계통(관리자 본부)이어도."""
+    env.store.add_unit('HQ', '본부', 'vessel')
+    env.store.add_user('hq', '본부 관리자', 'HQ', hash_password(PASSWORD), '본부', 'admin')
+    hq, k3, k2 = auth_header(env, 'hq'), auth_header(env, 'k3'), auth_header(env, 'k2')
+    res = env.put('/api/objects/t-hq', headers=hq, json={'kind': 'task', 'scope': 'unit', 'data': {
+        'title': 'T-031 차단', 'mtype': 'block', 'assignee_unit': 'K3', 'target_id': 'T-031'}})
+    assert res.status_code == 200, res.text
+    ids = lambda who: {o['id'] for o in env.get('/api/objects', headers=who).json()['items']}
+    assert 't-hq' in ids(k3)       # 받은 제대
+    assert 't-hq' not in ids(k2)   # 상관없는 형제 제대는 계통 한정 임무를 보지 않는다
+
+
+def test_contact_motion_is_validated(env):
+    """이동·공격 중인 접촉 보고의 이동 방향(0~359°)과 속도(km/h·kn)를 저장한다. 이상한 값은 버린다."""
+    k2 = auth_header(env, 'k2')
+    geom = {'type': 'Point', 'coordinates': [126.0, 37.44]}
+    put = lambda oid, **d: env.put(f'/api/objects/{oid}', headers=k2,
+                                   json={'kind': 'contact', 'data': {'geom': geom, 'activity': '이동', **d}})
+    ok = put('c-mv', heading=405, speed=12.34, speed_unit='kmh').json()['data']
+    assert (ok['heading'], ok['speed'], ok['speed_unit']) == (45, 12.3, 'kmh')
+    bad = put('c-bad', heading='북', speed=-3, speed_unit='mph').json()['data']
+    assert 'heading' not in bad and 'speed' not in bad and 'speed_unit' not in bad
+
+
+def test_contact_track_keeps_valid_history(env):
+    """재관측으로 옮긴 접촉 보고는 이전 위치들(track)을 남긴다. 좌표가 이상한 점은 버리고 최근 50개만 둔다."""
+    k2 = auth_header(env, 'k2')
+    track = [{'lon': 126.0 + i * 0.001, 'lat': 37.4, 'at': f'2026-11-18T0{i % 10}:00:00Z'} for i in range(60)]
+    track += [{'lon': 500, 'lat': 37.4, 'at': 'x'}, {'lat': 37.4}, 'junk']
+    data = env.put('/api/objects/c-trk', headers=k2, json={'kind': 'contact', 'data': {
+        'geom': {'type': 'Point', 'coordinates': [126.1, 37.45]}, 'track': track}}).json()['data']
+    assert len(data['track']) == 50
+    assert data['track'][-1] == {'lon': 126.059, 'lat': 37.4, 'at': '2026-11-18T09:00:00Z'}
+    bad = env.put('/api/objects/c-trk2', headers=k2, json={'kind': 'contact', 'data': {
+        'geom': {'type': 'Point', 'coordinates': [126.1, 37.45]}, 'track': 'nope'}}).json()['data']
+    assert 'track' not in bad
+
+
+def test_uav_launch_list_stop(env):
+    headers = auth_header(env)
+    route = [[125.98, 37.44], [126.0, 37.44]]
+    assert env.post('/api/uav', json={'route': route[:1]}, headers=headers).status_code == 400
+    sortie = env.post('/api/uav', json={'route': route}, headers=headers).json()
+    assert sortie['state'] == 'flying' and sortie['route'] == route
+    assert [s['id'] for s in env.get('/api/uav', headers=headers).json()] == [sortie['id']]
+    # 다른 계통 지휘자는 중지할 수 없다
+    assert env.delete(f'/api/uav/{sortie["id"]}', headers=auth_header(env, 'k3')).status_code == 403
+    assert env.delete(f'/api/uav/{sortie["id"]}', headers=headers).json()['success']
+    assert env.get('/api/uav', headers=headers).json()[0]['state'] == 'done'
+    assert env.delete('/api/uav/nope', headers=headers).status_code == 404
+
+
+def test_uav_state_is_pushed_over_ws(env):
+    token = login(env).json()['token']
+    env.post('/api/uav', json={'route': [[125.98, 37.44], [126.0, 37.44]]}, headers={'Authorization': f'Bearer {token}'})
+    with env.websocket_connect('/ws') as ws:
+        ws.send_json({'op': 'auth', 'token': token})
+        for _ in range(10):
+            msg = ws.receive_json()
+            if msg['op'] == 'uav':
+                assert msg['list'][0]['callsign'].startswith('UAV-')
+                break
+        else:
+            pytest.fail('uav 상태를 받지 못했다')

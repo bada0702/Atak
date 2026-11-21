@@ -16,5 +16,9 @@ export default defineConfig({
       '/ws': { target: GATEWAY.replace(/^http/, 'ws'), ws: true },
     },
   },
-  build: { chunkSizeWarningLimit: 1500 },
+  build: {
+    chunkSizeWarningLimit: 1500,
+    // 단말 앱(/) 과 관리자 대시보드(/admin/) 두 화면을 함께 만든다
+    rolldownOptions: { input: { main: 'index.html', admin: 'admin/index.html' } },
+  },
 });

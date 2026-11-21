@@ -131,3 +131,24 @@ def test_upstream_applies_athena_messages():
     up.handle({'action': 'targets_update', 'data': [{'id': 'b', 'latitude': 2, 'longitude': 2},
                                                    {'id': 'c', 'latitude': 3, 'longitude': 3}]})
     assert book.version == v, '내용이 같으면 바뀐 것으로 보지 않는다'
+
+
+def test_target_first_seen_is_kept_while_target_stays():
+    """ATHENA 는 등록 시각을 주지 않으므로 게이트웨이가 처음 받은 시각을 '등록'으로 붙인다."""
+    book = TargetBook()
+    book.replace_all([{'id': 'a', 'latitude': 1, 'longitude': 1}])
+    first = book.view(None)['a']['first_seen']
+    assert first.endswith('+00:00')
+    v = book.version
+    book.replace_all([{'id': 'a', 'latitude': 1, 'longitude': 1}])
+    assert book.version == v  # 같은 목록이면 변경 아님
+    book.replace_all([{'id': 'a', 'latitude': 1.5, 'longitude': 1}, {'id': 'b', 'latitude': 2, 'longitude': 2}])
+    assert book.view(None)['a']['first_seen'] == first  # 움직여도 등록 시각은 그대로
+    assert 'first_seen' in book.view(None)['b']
+    book.upsert({'id': 'a', 'latitude': 1.6, 'longitude': 1})
+    assert book.view(None)['a']['first_seen'] == first
+    book.peer_upsert({'id': 'p', 'latitude': 3, 'longitude': 3}, now=0)
+    assert 'first_seen' in book.view(None)['p']
+    book.delete('a')
+    book.replace_all([{'id': 'b', 'latitude': 2, 'longitude': 2}])
+    assert 'a' not in book._first_seen  # 사라진 표적의 기록은 쌓아 두지 않는다

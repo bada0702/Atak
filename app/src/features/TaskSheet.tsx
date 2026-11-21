@@ -28,7 +28,10 @@ export const TASK_STATE: Record<string, { ko: string; tone: string }> = {
   edit: { ko: '변경', tone: '' },
 };
 export const TASK_PRIORITY_KO: Record<string, string> = { urgent: '긴급', priority: '우선', routine: '통상' };
-export const TASK_TYPE_KO: Record<string, string> = { recon: '정찰', surveil: '감시', strike: '공격', other: '기타' };
+// 서버 store.TASK_TYPES 와 같은 순서·값을 유지한다
+export const TASK_TYPE_KO: Record<string, string> = {
+  recon: '정찰', surveil: '감시', track: '추적', block: '차단', strike: '공격', defend: '방어', board: '나포·검문', other: '기타',
+};
 export const TASK_OUTCOME: Record<string, { ko: string; tone: string }> = {
   success: { ko: '완료', tone: 'done' }, partial: { ko: '부분 완료', tone: 'next' }, fail: { ko: '미완료', tone: 'order' },
 };
@@ -160,7 +163,9 @@ export function TaskSheet({ edit, initialTargetId, onClose, onSaved }: {
         <button type="button" className="btn btn-primary" disabled={!valid} onClick={save}>{edit ? '저장' : '등록'}</button>
       </>}>
       <Field label="임무 종류">
-        <Seg value={mtype} onChange={setMtype} options={Object.entries(TASK_TYPE_KO).map(([v, label]) => ({ v, label }))} />
+        <div className="chips-pick">{Object.entries(TASK_TYPE_KO).map(([v, label]) => (
+          <button key={v} type="button" className={mtype === v ? 'on' : ''} onClick={() => setMtype(v)}>{label}</button>
+        ))}</div>
       </Field>
       <Field label="임무">
         <input className="fld-input" value={title} maxLength={80} autoFocus={!edit} placeholder="예: 초계선 ALPHA 감시"

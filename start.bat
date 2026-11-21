@@ -1,5 +1,5 @@
-﻿@echo off
-setlocal EnableDelayedExpansion
+@echo off
+setlocal
 title ATHENA Mobile - START
 chcp 65001 >nul
 
@@ -31,7 +31,7 @@ call :listening 5001
 if not errorlevel 1 (
     echo [1/4] ATHENA v4 본체 연결 확인 [포트 5001, 실시간 본체 WebSocket 수신]
 ) else (
-    echo [1/4] ATHENA v4 본체 미실행 -^> D:\개발\athena_v4 실제 DB 직접 연동 모드로 가동!
+    echo [1/4] ATHENA v4 본체 미실행 -^> D:\개발\athena_v4 실제 DB 직접 연동 모드로 가동
     echo        [표적 25개, 해상 기상, 작전 명령, 브리핑, VTC 등 실제 데이터 정상 연동]
 )
 

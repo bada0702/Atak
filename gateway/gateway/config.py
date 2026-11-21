@@ -24,6 +24,8 @@ class Settings:
     ai_timeout_s: float = 90.0
     # 3D 지형: ATHENA v4 GEBCO 고도 격자 폴더 (depth_i16.bin/.json)
     dem_dir: Path = Path('D:/개발/athena_v4/map/bathymetry')
+    # 이동궤적을 DB 에 남겨 두는 기간(일). 지난 점은 한 시간마다 지운다
+    trail_keep_days: float = 30.0
 
     @property
     def tile_cache_dir(self) -> Path:
@@ -53,4 +55,5 @@ def load() -> Settings:
         ai_model=os.environ.get('MOBILE_AI_MODEL') or os.environ.get('OLLAMA_MODEL') or 'exaone3.5:2.4b',
         ai_timeout_s=float(os.environ.get('MOBILE_AI_TIMEOUT_S', '90')),
         dem_dir=Path(os.environ.get('MOBILE_DEM_DIR') or (_v4_root() / 'map' / 'bathymetry')),
+        trail_keep_days=float(os.environ.get('MOBILE_TRAIL_DAYS', '30')),
     )

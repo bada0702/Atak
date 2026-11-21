@@ -97,7 +97,8 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (request.method !== 'GET') return;
   if (url.origin === self.location.origin) {
-    if (url.pathname.startsWith('/api/') || url.pathname === '/ws') return;
+    // 관리자 대시보드는 온라인 전용 — 단말 앱 캐시('/')에 섞이면 안 된다
+    if (url.pathname.startsWith('/api/') || url.pathname === '/ws' || url.pathname.startsWith('/admin')) return;
     if (url.pathname.startsWith('/tiles/')) event.respondWith(tile(request));
     else if (request.mode === 'navigate') event.respondWith(page(request));
     else if (url.pathname.startsWith('/assets/') || SHELL.includes(url.pathname)) event.respondWith(asset(request));

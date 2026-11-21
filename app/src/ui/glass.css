@@ -647,6 +647,7 @@
   background: var(--solid); border: 1px solid var(--line); outline: none; resize: vertical;
 }
 .fld-input:focus { border-color: var(--hot); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.18); }
+.fld-range { width: 100%; accent-color: var(--hot); height: 28px; }
 select.fld-input { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%); background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 30px; }
 .fld-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .fld-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
@@ -1618,8 +1619,14 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
   pointer-events: none;
 }
 
+/* 세로 화면: 상단 SITREP 알약을 가리지 않게 그 아래로 */
+@media (orientation: portrait) {
+  .mission-hud-bar { top: 190px; }
+}
+
 .mission-pill {
   pointer-events: auto;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2335,15 +2342,6 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 .settings:not(.settings-account) .page-body { grid-template-columns: minmax(0, 640px); }
 .settings.settings-account .page-body { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); max-width: 1000px; }
 .settings .page-body > .panel { min-height: 0; }
-/* 폰에서 탭 다섯 개가 넘치면 줄바꿈 대신 가로로 민다 */
-.settings-tabs { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
-.settings-tabs::-webkit-scrollbar { display: none; }
-.settings-tabs button { flex: none; white-space: nowrap; }
-@media (max-width: 640px) {
-  .settings .statusbar .sb-sub { display: flex; flex-wrap: wrap; align-items: center; row-gap: 6px; }
-  .settings-tabs { margin-left: 0; flex-basis: 100%; }
-  .settings-tabs button { height: 30px; padding: 0 12px; }
-}
 
 /* ── 경로 안내 패널: 오른쪽 (지도 가운데를 가리지 않게) ──
    가로 화면: 지도 조작 버튼 줄 왼쪽, 상단 상태바 아래에 세로로. 세로 화면: 상단 상태바 아래 가로 띠. */
@@ -2356,4 +2354,92 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 }
 @media (orientation: portrait) {
   .guide-bar.nav-panel { left: calc(var(--dial) + 6px); right: calc(var(--safe-r) + 6px); width: auto; max-height: 40vh; }
+}
+
+/* 멀티캐스트: 이 PC 주소 고르기 */
+.mc-ips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.mc-ip { height: 24px; padding: 0 8px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); color: var(--text); font-family: var(--mono, monospace); font-size: 11px; }
+.mc-ip.on { border-color: var(--accent); background: rgba(43, 140, 255, 0.18); }
+
+/* 측정 알약: 끝내기 버튼 (지도 위 HUD 는 누름을 지도로 넘기므로 알약만 누를 수 있게) */
+.measure-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 10px; }
+.measure-pill .measure-close { height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid rgba(255, 210, 138, 0.5); background: rgba(255, 210, 138, 0.12); color: #ffd28a; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.measure-pill .measure-close:active { filter: brightness(0.85); }
+
+/* ── 요청: 표적 고르기 목록 ── */
+.tgt-pick { display: flex; flex-direction: column; gap: 3px; max-height: 240px; overflow-y: auto; padding-right: 2px; }
+.tgt-pick-head { padding: 0 2px 2px; }
+.tgt-row { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px;
+  border-radius: 4px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--text); text-align: left; }
+.tgt-row.on { border-color: var(--accent); background: rgba(43, 140, 255, 0.16); }
+.tgt-dot { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.4); }
+.tgt-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.tgt-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.tgt-title b { font-size: 13px; flex: none; }
+.tgt-title span { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.tgt-title em { font-style: normal; font-size: 11px; color: var(--dim); flex: none; }
+.tgt-main small { font-size: 11px; color: var(--dim); }
+.tgt-dist { font-size: 12px; color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tgt-row.on .tgt-dist { color: var(--text); }
+
+/* 사진 썸네일: 지도 화면이 40km 보다 넓으면 숨긴다 (MapView MEDIA_MAX_SPAN_KM) */
+.maplibregl-map.media-far .media-pin-wrap { display: none; }
+
+/* ── 화면 탭 줄 (임무 · 팀 · 설정): 제목줄 바로 아래. 폰에서 넘치면 가로로 민다 ── */
+.page-tabbar { flex: none; pointer-events: auto; display: flex; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.page-tabbar::-webkit-scrollbar { display: none; }
+.page-tabbar .page-tabs { display: flex; flex-wrap: nowrap; gap: 4px; margin-left: 0; padding: 3px; border-radius: 6px; background: var(--glass-strong); border: 0.5px solid var(--line); }
+.page-tabbar .page-tabs button { flex: none; white-space: nowrap; height: 30px; padding: 0 14px; font-size: 12.5px; }
+@media (max-width: 640px) {
+  .page-tabbar .page-tabs button { height: 34px; padding: 0 12px; }
+}
+
+/* 관리자 긴급 알림: 화면 전체를 덮고 '확인'을 눌러야 닫힌다 */
+.alert-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 16px; background: rgba(40, 0, 0, 0.82); }
+.alert-overlay.warning { background: rgba(50, 34, 0, 0.78); }
+.alert-overlay.info { background: rgba(0, 18, 40, 0.78); }
+.alert-card { width: min(520px, 100%); padding: 22px; border-radius: 14px; background: var(--glass-strong); border: 2px solid var(--bad); box-shadow: 0 0 40px rgba(255, 60, 60, 0.5); text-align: center; }
+.alert-overlay.warning .alert-card { border-color: var(--warn); box-shadow: 0 0 40px rgba(245, 185, 74, 0.45); }
+.alert-overlay.info .alert-card { border-color: var(--accent); box-shadow: none; }
+.alert-level { font-size: 22px; font-weight: 700; letter-spacing: 0.1em; color: var(--bad); }
+.alert-overlay.warning .alert-level { color: var(--warn); }
+.alert-overlay.info .alert-level { color: var(--accent); }
+.alert-text { margin: 14px 0; font-size: 20px; line-height: 1.45; color: var(--text); white-space: pre-wrap; word-break: break-word; }
+.alert-meta { font-size: 12px; color: var(--dim); margin-bottom: 16px; }
+.alert-ok { width: 100%; min-height: 48px; font-size: 18px; }
+
+/* ── 경로추적 패널 (경로 안내 패널 자리·크기를 그대로 쓴다) ── */
+.track-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.track-modes button { min-height: 34px; align-items: center; }
+.track-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.track-presets button { height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); color: var(--text); font-size: 12px; }
+.track-cal { display: flex; flex-direction: column; gap: 4px; }
+.track-cal-head { display: flex; align-items: center; justify-content: space-between; }
+.track-cal-head b { font-size: 13px; }
+.track-cal-head button { width: 30px; height: 28px; border-radius: 4px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--text); font-size: 16px; }
+.track-cal-head button:disabled { opacity: 0.3; }
+.track-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.track-cal-wd { text-align: center; font-size: 11px; color: var(--dim); padding: 2px 0; }
+.track-cal-grid button { position: relative; height: 32px; border-radius: 4px; border: 1px solid transparent; background: none; color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
+.track-cal-grid button:disabled { opacity: 0.25; }
+.track-cal-grid button.today { border-color: var(--line-strong, var(--line)); }
+/* 기록 있는 날: 아래 점 */
+.track-cal-grid button.has::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #34d399; }
+.track-cal-grid button.in { background: rgba(56, 189, 248, 0.16); }
+.track-cal-grid button.edge { background: #38bdf8; color: #06121f; font-weight: 700; }
+.track-sum { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 6px; background: rgba(6, 18, 31, 0.55); border: 1px solid var(--line); }
+.track-sum-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 13px; }
+.track-sum-title .warn { color: var(--warn); font-size: 11px; }
+.track-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.track-stats div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.track-stats small { font-size: 11px; color: var(--dim); }
+.track-stats b { font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.track-groups { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.track-groups button { width: 100%; display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 4px; border: 1px solid transparent; background: rgba(255, 255, 255, 0.03); color: var(--text); font-size: 12px; text-align: left; }
+.track-groups button.on { border-color: #38bdf8; background: rgba(56, 189, 248, 0.14); }
+.track-groups small { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.track-bar { display: block; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+.track-bar > i { display: block; height: 100%; background: #38bdf8; }
+@media (orientation: portrait) {
+  .guide-bar.nav-panel.track-panel { max-height: 56vh; }
 }

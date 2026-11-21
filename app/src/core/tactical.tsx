@@ -13,6 +13,9 @@ export type Theme = 'dusk' | 'day' | 'night';
 export interface Ctl {
   setProfile(p: Profile): void;
   logout(): void;
+  /** 표적·공유 객체를 서버에서 다시 받는다. 연결이 없으면 false */
+  resync(): boolean;
+  syncing: boolean;
   /** 개인 설정을 바꾼 뒤 세션(사용자·소속·토큰)을 새 값으로 바꾼다 */
   updateSession(patch: Partial<SessionInfo>): void;
   /** 내 위치를 팀에 보고하는가 */
@@ -42,6 +45,8 @@ export interface Tac {
   /** 공유 객체 만들기·고치기. 보낼 함을 거쳐 보내고 화면에는 바로 반영한다. 객체 ID 를 돌려준다. */
   put(kind: ObjectKind, data: SharedObject['data'], opts?: { id?: string; scope?: 'all' | 'unit'; file?: { blob: Blob; name: string }; label?: string }): string;
   del(id: string): void;
+  /** 팀원에게 근거리로 받은 표적을 합친다 (더 새 것만). 망이 돌아오면 서버에 중계한다. 합친 수를 돌려준다. */
+  receive(list: SharedObject[]): number;
   ack(id: string): void;
   setStatus(id: string, status: string, note?: string, extra?: { debrief: Record<string, unknown> }): void;
   canEdit(o: SharedObject): boolean;
@@ -59,7 +64,7 @@ export function useTac(): Tac {
 }
 
 const KIND_KO: Record<ObjectKind, string> = {
-  marker: '마커', line: '선', area: '구역', contact: '접촉 보고', request: '요청', sos: '비상 경보', msg: '교신', task: '임무', bda: '교전 결과', ready: '전투력 보고',
+  marker: '마커', line: '선', area: '구역', contact: '접촉 보고', request: '요청', sos: '비상 경보', msg: '교신', task: '임무', bda: '교전 결과', ready: '전투력 보고', alert: '긴급 알림',
 };
 
 export function TacProvider({ children, ctl, session, geo, link, now, targets, objects, positions, outbox, applyLocal }: {
@@ -129,6 +134,25 @@ export function TacProvider({ children, ctl, session, geo, link, now, targets, o
     outbox.enqueue({ key: `obj:${id}`, method: 'DELETE', path: `/api/objects/${encodeURIComponent(id)}`, label: `${o ? KIND_KO[o.kind] : '객체'} 삭제` });
   }, [applyLocal, objects, outbox]);
 
+  const receive = useCallback((list: SharedObject[]) => {
+    let n = 0;
+    for (const o of list) {
+      const cur = objects[o.id];
+      // 내가 아직 안 보낸 변경이 있거나 내 판이 같거나 더 새 것이면 그대로 둔다
+      // 서버(…+00:00)와 단말(…Z) 시각 형식이 달라 문자열로 비교하면 같은 초에서 틀린다 → 시각 값으로 비교
+      if (cur && (cur.pending || Date.parse(cur.updated_at) >= Date.parse(o.updated_at))) continue;
+      // 중계가 끝날 때까지 미전송으로 둔다 — 전체 다시 받기에서도 지워지지 않는다
+      applyLocal({ ...o, pending: true });
+      outbox.enqueue({
+        key: `relay:${o.id}`, method: 'PUT', path: `/api/objects/${encodeURIComponent(o.id)}/relay`,
+        body: { kind: o.kind, scope: o.scope, data: o.data, author_id: o.author_id },
+        label: `팀원 수신 중계 · ${KIND_KO[o.kind]}${o.data.label ? ` · ${o.data.label}` : ''}`,
+      });
+      n++;
+    }
+    return n;
+  }, [applyLocal, objects, outbox]);
+
   const ack = useCallback((id: string) => {
     const o = objects[id];
     if (o && !o.data.acks?.some(a => a.user_id === user.id)) {
@@ -166,7 +190,7 @@ export function TacProvider({ children, ctl, session, geo, link, now, targets, o
 
   const value: Tac = {
     ctl, session, token, geo, link, now, targets, objects, positions, units, outbox, toast,
-    put, del, ack, setStatus, canEdit, canCommand, unitName, reloadUnits,
+    put, del, receive, ack, setStatus, canEdit, canCommand, unitName, reloadUnits,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

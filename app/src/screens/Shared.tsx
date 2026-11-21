@@ -57,7 +57,7 @@ export function Team({ onShowPosition, onClose }: { onShowPosition(userId: strin
   );
 
   return (
-    <Page eyebrow="TEAM" title="팀" sub={<>· 위치 정상 {live} / {list.length}명 {tabs}</>} className="team" onClose={onClose}>
+    <Page eyebrow="TEAM" title="팀" sub={`· 위치 정상 ${live} / ${list.length}명`} tabs={tabs} className="team" onClose={onClose}>
       {cur === 'roster' && (
         <>
           <section className="lg panel roster">

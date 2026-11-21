@@ -1,13 +1,17 @@
 import type { StyleSpecification } from 'maplibre-gl';
+import { MAP_FONT, MAP_FONT_FACES } from './fonts';
 
 /**
  * 어두운 해도풍 지도. ATHENA 의 오프라인 벡터 타일(asia.mbtiles, OpenMapTiles 스키마)과
- * 위성 타일(한반도)을 게이트웨이를 거쳐 받는다. 글자 폰트(glyph)를 받지 않도록 지명은 그리지 않는다.
+ * 위성 타일(한반도)을 게이트웨이를 거쳐 받는다. 지명은 글꼴 서버 없이 앱에 든 한글 글꼴(fonts.ts)로 단말에서 그린다.
  * 바탕은 전술(어두움) · OSM(밝음, 같은 벡터 타일) · 위성 세 가지.
  */
 export function buildStyle(origin: string): StyleSpecification {
   return {
     version: 8,
+    // 글자는 font-faces(앱에 든 글꼴)로 그린다. glyphs 주소는 스타일 규칙상 필요해서 두며, 게이트웨이는 빈 응답을 준다
+    glyphs: `${origin}/glyphs/{fontstack}/{range}.pbf`,
+    'font-faces': MAP_FONT_FACES,
     sources: {
       omt: {
         type: 'vector', tiles: [`${origin}/tiles/vector/{z}/{x}/{y}`], minzoom: 0, maxzoom: 14,
@@ -68,9 +72,55 @@ export function buildStyle(origin: string): StyleSpecification {
           'fill-extrusion-opacity': 0.85,
         },
       },
+      ...LABEL_LAYERS,
     ],
   };
 }
+
+/* ── 지명 (모든 바탕 공통, 맨 위) ──
+   한글 이름(name:ko)이 있으면 그것, 없으면 현지 이름. 어두운 테두리를 둘러 전술·OSM·위성 어디서나 읽히게 한다. */
+const NAME = ['coalesce', ['get', 'name:ko'], ['get', 'name']] as never;
+const HALO = { 'text-halo-color': 'rgba(8, 10, 9, 0.85)', 'text-halo-width': 1.4, 'text-halo-blur': 0.4 };
+const LABEL_LAYERS: StyleSpecification['layers'] = [
+  {
+    id: 'label-water', type: 'symbol', source: 'omt', 'source-layer': 'water_name', minzoom: 4,
+    layout: { 'text-field': NAME, 'text-font': [MAP_FONT], 'text-size': ['interpolate', ['linear'], ['zoom'], 4, 11, 10, 13] as never, 'text-letter-spacing': 0.15, 'text-max-width': 8,
+      'symbol-placement': 'point' },
+    paint: { 'text-color': '#8fb3c4', ...HALO },
+  },
+  {
+    id: 'label-peak', type: 'symbol', source: 'omt', 'source-layer': 'mountain_peak', minzoom: 11,
+    filter: ['has', 'name'],
+    layout: { 'text-field': ['concat', '▲ ', NAME] as never, 'text-font': [MAP_FONT], 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0, 0.4] },
+    paint: { 'text-color': '#c9b99a', ...HALO },
+  },
+  {
+    id: 'label-place-minor', type: 'symbol', source: 'omt', 'source-layer': 'place', minzoom: 11,
+    filter: ['match', ['get', 'class'], ['village', 'hamlet', 'suburb', 'quarter', 'neighbourhood', 'island'], true, false] as never,
+    layout: { 'text-field': NAME, 'text-font': [MAP_FONT], 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 11, 15, 13] as never, 'text-max-width': 7,
+      'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] as never },
+    paint: { 'text-color': '#b9c1bd', ...HALO },
+  },
+  {
+    id: 'label-place', type: 'symbol', source: 'omt', 'source-layer': 'place', minzoom: 3,
+    filter: ['any',
+      ['==', ['get', 'class'], 'country'],
+      ['all', ['==', ['get', 'class'], 'city'], ['>=', ['zoom'], 5]],
+      ['all', ['==', ['get', 'class'], 'town'], ['>=', ['zoom'], 8]],
+    ] as never,
+    layout: {
+      'text-field': NAME, 'text-font': [MAP_FONT], 'text-max-width': 8,
+      // 줌 보간은 식의 맨 바깥에 한 번만 둘 수 있다
+      'text-size': ['interpolate', ['linear'], ['zoom'],
+        5, ['match', ['get', 'class'], 'country', 15, 'city', 12, 11],
+        12, ['match', ['get', 'class'], 'country', 15, 'city', 17, 13],
+        14, ['match', ['get', 'class'], 'country', 15, 'city', 18, 14]] as never,
+      'text-letter-spacing': ['match', ['get', 'class'], 'country', 0.2, 0.04] as never,
+      'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] as never,
+    },
+    paint: { 'text-color': ['match', ['get', 'class'], 'country', '#e8ece9', 'city', '#eef2ef', '#d4dad6'] as never, ...HALO },
+  },
+];
 
 /** 지형 고도 타일 범위 (gateway/gateway/dem.py, depth_i16.json 과 같게) */
 export const DEM_MAX_ZOOM = 11;

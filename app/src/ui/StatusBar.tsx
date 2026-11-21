@@ -125,6 +125,9 @@ export default function StatusBar({
                 <button type="button" className="btn" onClick={() => outbox.flush()}>지금 다시 보내기</button>
               </>
             )}
+            <button type="button" className="btn" disabled={!link.online || ctl.syncing} onClick={() => ctl.resync()}>
+              {ctl.syncing ? '서버에서 받는 중…' : '표적·공유 객체 다시 받기'}
+            </button>
             <div className="pop-row">
               <button type="button" className="btn" onClick={fullscreen}>전체화면</button>
               <button type="button" className="btn" onClick={ctl.logout}>로그아웃</button>

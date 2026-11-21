@@ -6,9 +6,10 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { staleness } from '../core/tactical';
 import { bearingDeg, circle, destination, distanceNm, pad3, type Fix } from '../geo';
-import { statusOf, type Ao, type Position, type SharedObject, type Target } from '../types';
+import { contactMotion, statusOf, type Ao, type Position, type SharedObject, type Target, type UavSortie } from '../types';
 import { areaKind, LINE_KINDS, lineKind, markerSvg, staleSvg, unitSvg } from './marks';
 import { buildStyle, LAYERS_3D, OSM_LAYER_IDS } from './style';
+import { circlePolygon, fmtArea, fmtLength, isCircle, lineLength, metersBetween, midpointAlong, polygonArea, ringCenter } from './measure';
 import { iconKey, isLob, TARGET_ICON_PX } from './ntds';
 import { ensureImages, labelKey, RING_KEY, textKey, type ExtraImage } from './symbols';
 
@@ -27,7 +28,11 @@ export interface MapHandle {
   center(): LngLat | null;
   /** 지금 화면에 보이는 범위 [서, 남, 동, 북] (오프라인 지도 받기) */
   bounds(): [number, number, number, number] | null;
+  /** 이 위치에 원이 퍼지는 효과를 잠깐 띄운다 (목록에서 고른 표적이 어디인지 보이게) */
+  ping(lon: number, lat: number): void;
 }
+
+const PING_MS = 6000; // styles.css .map-ping 애니메이션(1.8s × 3회)이 끝난 뒤 지운다
 
 export interface MapViewState { zoom: number; bearing: number; lat: number }
 export type BaseLayer = 'vector' | 'osm' | 'sat';
@@ -51,15 +56,16 @@ interface Props {
   guideLine?: [LngLat, LngLat] | null;
   /** 도로 경로 (도보·차량 안내): 경로선, 출발·도착 직선 구간(점선), 회전 지점 */
   route?: { mode: 'walk' | 'drive'; coords: LngLat[]; start: LngLat; end: LngLat; turns: LngLat[] } | null;
-  /** 이동 경로(항적): 시간순 점. 선과 시각 눈금으로 그린다 */
+  /** 이동궤적(지나온 길): 시간순 점. 선과 시각 눈금으로 그린다 */
   trail?: TrailPt[] | null;
   /** 팀원 위치 (나 제외) */
   positions: Position[];
   /** 지도에 그리는 공유 객체 (교신 제외) */
   objects: SharedObject[];
-  /** 출격 진행 중인 드론 / 폭격기 임무 */
+  /** 정찰 중인 드론 (시뮬레이션): 계획 경로 · 지나온 궤적 · 센서 범위 · 기체 */
+  uavs?: UavSortie[];
   /** 그리는 중인 선·구역 */
-  draft?: { kind: 'line' | 'area'; pts: LngLat[] } | null;
+  draft?: { kind: 'line' | 'area' | 'circle'; pts: LngLat[] } | null;
   /** 지도를 누르면 위치만 받는 상태 (마커 놓기·선 그리기) */
   picking: boolean;
   now: number;
@@ -67,6 +73,7 @@ interface Props {
   onPick(pt: LngLat): void;
   onSelect(id: string | null, at?: ScreenPt): void;
   onPositionTap(userId: string, at: ScreenPt): void;
+  onMeTap(at: ScreenPt): void;
   onObjectTap(id: string, at?: ScreenPt): void;
   onLongPress(at: ScreenPt, pt: LngLat, armed: boolean): void;
   /** 사용자가 지도를 끌었다 (추적 고정 해제용) */
@@ -98,6 +105,55 @@ const pt = (c: [number, number], properties: Record<string, unknown>): GeoJSON.F
 function targetData(targets: Target[]): FC {
   return fc(targets.map(t => pt([t.longitude, t.latitude],
     { id: t.id, icon: iconKey(t), label: labelKey(t), rank: PRIORITY[t.status || ''] ?? 1, prio: labelPrio(t) })));
+}
+
+/** 이동 중인 접촉 보고도 ATHENA 표적처럼 속향벡터를 그리도록 같은 모양으로 바꾼다 */
+function movingContacts(objects: SharedObject[]): Target[] {
+  const out: Target[] = [];
+  for (const o of objects) {
+    const mv = o.kind === 'contact' && o.data.geom?.type === 'Point' ? contactMotion(o.data) : null;
+    if (!mv) continue;
+    const [lon, lat] = o.data.geom!.coordinates as [number, number];
+    out.push({ id: o.id, latitude: lat, longitude: lon, speed: mv.kn, heading: mv.heading, status: String(o.data.affiliation || 'unidentified') });
+  }
+  return out;
+}
+
+/** 재관측 이력: 이전 관측 지점들 → 지금 위치를 점선으로 잇고, 이전 지점마다 관측 시각(HHMM) 라벨 */
+function trackData(objects: SharedObject[]): { fc: FC; images: ExtraImage[] } {
+  const out: GeoJSON.Feature[] = [];
+  const images: ExtraImage[] = [];
+  for (const o of objects) {
+    const track = o.kind === 'contact' && o.data.geom?.type === 'Point' ? o.data.track : undefined;
+    if (!track?.length) continue;
+    const color = statusOf({ status: String(o.data.affiliation || 'unidentified') } as Target).color;
+    const cur = o.data.geom!.coordinates as [number, number];
+    out.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: [...track.map(p => [p.lon, p.lat]), cur] }, properties: { color } });
+    for (const p of track) {
+      const d = new Date(p.at);
+      const text = Number.isNaN(d.getTime()) ? '' : `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+      if (text) images.push({ key: textKey(text), text });
+      out.push(pt([p.lon, p.lat], { color, label: text ? textKey(text) : '' }));
+    }
+  }
+  return { fc: fc(out), images };
+}
+
+/** 예상 이동 지점(분): 지금 속력·침로를 그대로 유지한다고 가정한 추측항법 위치 */
+const PREDICT_MIN = [10, 30, 60];
+const PREDICT_IMAGES: ExtraImage[] = PREDICT_MIN.map(m => ({ key: textKey(`+${m}분`), text: `+${m}분` }));
+
+function predictData(list: Target[]): FC {
+  const out: GeoJSON.Feature[] = [];
+  for (const t of list) {
+    const kn = Number(t.speed) || 0;
+    if (kn < 0.5 || t.heading == null || isLob(t.type)) continue;
+    const color = statusOf(t).color;
+    const pts = PREDICT_MIN.map(m => destination(t.latitude, t.longitude, Number(t.heading), (kn * m) / 60));
+    out.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: [[t.longitude, t.latitude], ...pts] }, properties: { color } });
+    pts.forEach((c, i) => out.push(pt(c, { color, label: textKey(`+${PREDICT_MIN[i]}분`) })));
+  }
+  return fc(out);
 }
 
 /** ATHENA updateVector 와 같은 선: 속향벡터(1분 눈금) · 방위선(대권, 점선) */
@@ -139,10 +195,18 @@ function objectData(objects: SharedObject[]) {
     img({ key, text: text.slice(0, 24) });
     return key;
   };
+  // 측정 라벨 (선 길이 · 구역 면적): 이름 라벨과 다른 층으로, 이름과 겹치지 않는 자리에
+  const measure = (text: string) => {
+    const key = textKey(text.slice(0, 36));
+    img({ key, text: text.slice(0, 36) });
+    return key;
+  };
   for (const o of objects) {
     const g = o.data.geom;
     if (!g) continue;
     const pending = !!o.pending;
+    // 지도 표시 불투명도 (작성자가 정한 값, 기본 1) — 전송 대기 중이면 조금 더 흐리게
+    const op = Math.min(1, Math.max(0.1, Number(o.data.opacity) || 1));
     if (g.type === 'Point') {
       let icon = '';
       // 마커·접촉 보고는 ATHENA 표적처럼 TN 을 라벨로 (TN 은 서버가 매기므로 전송 대기 중에는 이름으로)
@@ -167,21 +231,56 @@ function objectData(objects: SharedObject[]) {
         icon = `m|${k}|${pending ? 1 : 0}`;
         img({ key: icon, svg: () => markerSvg(k, 24 * SCALE, pending) });
       }
-      pts.push(pt(g.coordinates, { id: o.id, icon, label: label(text), pending }));
+      pts.push(pt(g.coordinates, { id: o.id, icon, label: label(text), pending, op }));
     } else if (g.type === 'LineString') {
       const k = lineKind(String(o.data.icon || ''));
-      lines.push({ type: 'Feature', geometry: g, properties: { id: o.id, kind: k.id, color: String(o.data.color || k.color), pending } });
+      lines.push({ type: 'Feature', geometry: g, properties: { id: o.id, kind: k.id, color: String(o.data.color || k.color), pending, op } });
       if (o.data.label) pts.push(pt(g.coordinates[0], { id: o.id, icon: '', label: label(o.data.label), pending }));
+      if (g.coordinates.length >= 2) {
+        pts.push(pt(midpointAlong(g.coordinates as [number, number][]), { id: o.id, icon: '', label: measure(fmtLength(lineLength(g.coordinates as [number, number][]))), pending, measure: true, anc: 'top' }));
+      }
     } else if (g.type === 'Polygon') {
       const k = areaKind(String(o.data.icon || ''));
-      areas.push({ type: 'Feature', geometry: g, properties: { id: o.id, color: String(o.data.color || k.color), pending } });
+      areas.push({ type: 'Feature', geometry: g, properties: { id: o.id, color: String(o.data.color || k.color), pending, op } });
       const ring = g.coordinates[0];
       const n = Math.max(1, ring.length - 1);
       const c: [number, number] = [ring.slice(0, n).reduce((s, p) => s + p[0], 0) / n, ring.slice(0, n).reduce((s, p) => s + p[1], 0) / n];
       if (o.data.label) pts.push(pt(c, { id: o.id, icon: '', label: label(o.data.label), pending }));
+      // 면적 (원형 구역은 반경도): 가운데 위쪽에 — 이름 라벨은 가운데 아래쪽
+      const circ = isCircle(o.data.circle) ? o.data.circle : null;
+      const area = fmtArea(circ ? Math.PI * circ.r * circ.r : polygonArea(ring as [number, number][]));
+      pts.push(pt(circ ? circ.c : c, { id: o.id, icon: '', label: measure(area), pending, measure: true, anc: 'bottom' }));
+      if (circ) pts.push(pt(circ.c, { id: o.id, icon: '', label: measure(`반경 ${fmtLength(circ.r)}`), pending, measure: true, anc: 'top' }));
     }
   }
   return { pts: fc(pts), lines: fc(lines), areas: fc(areas), sos, images };
+}
+
+const UAV_COLOR = '#7dd3fc';
+const UAV_ICON = 'uav|craft';
+/** 위에서 본 쿼드콥터 (위쪽이 진행 방향). icon-rotate 로 방위만큼 돌린다 */
+const uavSvg = () => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<g stroke="#04070b" stroke-width="3" fill="none"><path d="M18 18L46 46M46 18L18 46"/></g>
+<g stroke="${UAV_COLOR}" stroke-width="5" fill="none" stroke-linecap="round"><path d="M18 18L46 46M46 18L18 46"/></g>
+<g fill="none" stroke="${UAV_COLOR}" stroke-width="3">${[[16, 16], [48, 16], [16, 48], [48, 48]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="9"/>`).join('')}</g>
+<path d="M32 10L41 30H23Z" fill="${UAV_COLOR}" stroke="#04070b" stroke-width="2"/>
+<circle cx="32" cy="32" r="6" fill="#04070b" stroke="${UAV_COLOR}" stroke-width="3"/></svg>`;
+
+/** 드론 → 지도 데이터 (경로·궤적 선, 센서 원, 기체 점) */
+function uavData(uavs: UavSortie[]) {
+  const lines: GeoJSON.Feature[] = [];
+  const crafts: GeoJSON.Feature[] = [];
+  const images: ExtraImage[] = [{ key: UAV_ICON, svg: uavSvg }];
+  for (const u of uavs) {
+    const flying = u.state === 'flying';
+    lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: u.route }, properties: { part: 'route' } });
+    if (u.trail.length >= 2) lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: u.trail }, properties: { part: 'trail' } });
+    if (flying) lines.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [circle(u.pos[1], u.pos[0], u.sensor_m / 1852, 48)] }, properties: { part: 'sensor' } });
+    const text = `${u.callsign}${flying ? '' : ' · 임무 종료'}`;
+    images.push({ key: textKey(text), text });
+    crafts.push(pt(u.pos, { id: u.id, icon: UAV_ICON, label: textKey(text), heading: u.heading, op: flying ? 1 : 0.5 }));
+  }
+  return { lines: fc(lines), crafts: fc(crafts), images };
 }
 
 /** 팀원 위치 → 지도 데이터. 보고가 늦어질수록 흐려지고, 두절되면 회색이 된다. */
@@ -208,7 +307,10 @@ function teamData(positions: Position[], now: number) {
 }
 
 /** 썸네일을 표적 부호 위로 띄우는 높이(px): 부호 반쪽 + 꼬리 + 여유. 부호를 가리지 않아 표적을 그대로 누를 수 있다. */
-const PIN_LIFT = 36;
+// 사진 썸네일: 꼬리(8px) 끝이 표적 아이콘(27px) 윗변에 닿게 — 표적 바로 위
+const PIN_LIFT = 23;
+/** 지도 화면이 이보다 넓으면(긴 쪽 기준 km) 사진 썸네일을 숨긴다 — 축소하면 썸네일이 지도를 가리지 않게 */
+const MEDIA_MAX_SPAN_KM = 40;
 /** 지도 마커 틀. maplibre 가 이 요소를 position:absolute 로 옮기므로, 모양을 가진 단추는 안쪽에 넣는다. */
 function wrapPin(pin: HTMLElement): HTMLElement {
   const wrap = document.createElement('div');
@@ -284,6 +386,15 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     },
     resetNorth: () => mapRef.current?.resetNorth({ duration: 400 }),
     zoomBy: delta => mapRef.current?.zoomTo(mapRef.current.getZoom() + delta, { duration: 250 }),
+    ping: (lon, lat) => {
+      const map = mapRef.current;
+      if (!map) return;
+      const el = document.createElement('div');
+      el.className = 'map-ping';
+      el.innerHTML = '<i></i><i></i><i></i>';
+      const marker = new Marker({ element: el }).setLngLat([lon, lat]).addTo(map);
+      window.setTimeout(() => marker.remove(), PING_MS);
+    },
     project: (lon, lat) => {
       const m = mapRef.current;
       if (!m) return null;
@@ -320,21 +431,32 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     map.touchZoomRotate.enableRotation();
     const report = () => latest.current.onView({ zoom: map.getZoom(), bearing: map.getBearing(), lat: map.getCenter().lat });
 
+    // 사진 썸네일 보이기: 화면이 MEDIA_MAX_SPAN_KM 이내로 확대됐을 때만
+    const mediaVisibility = () => {
+      const b = map.getBounds(), c = map.getCenter();
+      const widthKm = distanceNm(c.lat, b.getWest(), c.lat, b.getEast()) * 1.852;
+      const heightKm = distanceNm(b.getSouth(), c.lng, b.getNorth(), c.lng) * 1.852;
+      map.getContainer().classList.toggle('media-far', Math.max(widthKm, heightKm) > MEDIA_MAX_SPAN_KM);
+    };
+    map.on('moveend', mediaVisibility);
+    map.on('zoomend', mediaVisibility);
+    map.on('resize', mediaVisibility);
     map.on('load', () => {
+      mediaVisibility();
       const empty = fc([]);
-      for (const id of ['ao', 'accuracy', 'leaders', 'targets', 'selected', 'measure', 'guide', 'route', 'trail', 'obj-area', 'obj-line', 'obj-arrow', 'draft-arrow', 'obj-pt', 'team', 'sos', 'draft']) {
+      for (const id of ['ao', 'accuracy', 'leaders', 'targets', 'selected', 'measure', 'guide', 'route', 'trail', 'obj-area', 'obj-line', 'obj-arrow', 'draft-arrow', 'obj-pt', 'team', 'sos', 'draft', 'draft-label', 'predict', 'hist', 'uav-lines', 'uav']) {
         map.addSource(id, { type: 'geojson', data: empty });
       }
       map.addLayer({ id: 'ao', type: 'line', source: 'ao', paint: { 'line-color': '#22e3ff', 'line-opacity': 0.45, 'line-width': 1.2, 'line-dasharray': [4, 3] } });
       // 공유 구역·선 (표적 아래)
       map.addLayer({ id: 'obj-area-fill', type: 'fill', source: 'obj-area',
-        paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['case', ['get', 'pending'], 0.06, 0.13] } });
+        paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['*', ['coalesce', ['get', 'op'], 1], ['case', ['get', 'pending'], 0.06, 0.13]] } });
       map.addLayer({ id: 'obj-area-line', type: 'line', source: 'obj-area',
-        paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-opacity': 0.9, 'line-dasharray': [5, 2] } });
+        paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-opacity': ['*', ['coalesce', ['get', 'op'], 1], 0.9], 'line-dasharray': [5, 2] } });
       for (const k of LINE_KINDS) {
         map.addLayer({ id: `obj-line-${k.id}`, type: 'line', source: 'obj-line', filter: ['==', ['get', 'kind'], k.id],
           layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': ['get', 'color'], 'line-width': 2.6, 'line-opacity': ['case', ['get', 'pending'], 0.55, 0.95],
+          paint: { 'line-color': ['get', 'color'], 'line-width': 2.6, 'line-opacity': ['*', ['coalesce', ['get', 'op'], 1], ['case', ['get', 'pending'], 0.55, 0.95]],
             ...(k.dash.length ? { 'line-dasharray': k.dash } : {}) } });
       }
       map.addLayer({ id: 'accuracy', type: 'fill', source: 'accuracy', paint: { 'fill-color': '#2b8cff', 'fill-opacity': 0.12, 'fill-outline-color': '#2b8cff' } });
@@ -361,6 +483,22 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
         paint: { 'line-color': ['get', 'color'], 'line-width': 1, 'line-opacity': 0.75 } });
       map.addLayer({ id: 'bearings', type: 'line', source: 'leaders', filter: ['get', 'lob'],
         paint: { 'line-color': ['get', 'color'], 'line-width': 1, 'line-opacity': 0.85, 'line-dasharray': [4, 3] } });
+      // 재관측 이력(지나온 경로): 촘촘한 점선 + 속 빈 작은 점 + 관측 시각
+      map.addLayer({ id: 'hist-line', type: 'line', source: 'hist', filter: ['==', ['geometry-type'], 'LineString'],
+        paint: { 'line-color': ['get', 'color'], 'line-width': 1.5, 'line-opacity': 0.7, 'line-dasharray': [1, 2] } });
+      map.addLayer({ id: 'hist-pts', type: 'circle', source: 'hist', filter: ['==', ['geometry-type'], 'Point'],
+        paint: { 'circle-radius': 3.5, 'circle-color': ['get', 'color'], 'circle-opacity': 0.35, 'circle-stroke-width': 1.5, 'circle-stroke-color': ['get', 'color'] } });
+      map.addLayer({ id: 'hist-labels', type: 'symbol', source: 'hist', filter: ['all', ['==', ['geometry-type'], 'Point'], ['!=', ['get', 'label'], '']], layout: {
+        'icon-image': ['get', 'label'], 'icon-anchor': 'top', 'icon-offset': [0, 6], 'icon-allow-overlap': false,
+      } });
+      // 예상 이동 지점: 표적에서 점선으로 잇고, 시간 지점마다 점 + '+10분' 라벨
+      map.addLayer({ id: 'predict-line', type: 'line', source: 'predict', filter: ['==', ['geometry-type'], 'LineString'],
+        paint: { 'line-color': ['get', 'color'], 'line-width': 1.2, 'line-opacity': 0.55, 'line-dasharray': [2, 3] } });
+      map.addLayer({ id: 'predict-pts', type: 'circle', source: 'predict', filter: ['==', ['geometry-type'], 'Point'],
+        paint: { 'circle-radius': 4, 'circle-color': '#0b0f14', 'circle-stroke-width': 2, 'circle-stroke-color': ['get', 'color'] } });
+      map.addLayer({ id: 'predict-labels', type: 'symbol', source: 'predict', filter: ['==', ['geometry-type'], 'Point'], layout: {
+        'icon-image': ['get', 'label'], 'icon-anchor': 'left', 'icon-offset': [7, 0], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      } });
       // 비상: 붉은 고리 (공유 SOS 와 SOS 상태 팀원)
       map.addLayer({ id: 'sos-halo', type: 'circle', source: 'sos',
         paint: { 'circle-radius': 26, 'circle-color': '#ff2d2d', 'circle-opacity': 0.18, 'circle-stroke-width': 2.5, 'circle-stroke-color': '#ff4d4d' } });
@@ -384,12 +522,16 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
         }, paint: { 'icon-opacity': ['case', ['get', 'pending'], 0.55, 1] } });
       }
       // 공유 지점 (마커·접촉·요청·비상)
-      map.addLayer({ id: 'obj-labels', type: 'symbol', source: 'obj-pt', filter: ['!=', ['get', 'label'], ''], layout: {
+      map.addLayer({ id: 'obj-labels', type: 'symbol', source: 'obj-pt', filter: ['all', ['!=', ['get', 'label'], ''], ['!', ['has', 'measure']]], layout: {
         'icon-image': ['get', 'label'], 'icon-anchor': 'top', 'icon-offset': [0, 16.5], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
       } });
+      // 선 길이 · 구역 면적 (선은 가운데 지점 아래, 구역은 가운데 위 · 원형은 반경을 아래에)
+      map.addLayer({ id: 'obj-measure', type: 'symbol', source: 'obj-pt', filter: ['has', 'measure'], minzoom: 8, layout: {
+        'icon-image': ['get', 'label'], 'icon-anchor': ['get', 'anc'] as never, 'icon-offset': [0, 4], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      }, paint: { 'icon-opacity': ['case', ['get', 'pending'], 0.6, 0.95] } });
       map.addLayer({ id: 'obj-icons', type: 'symbol', source: 'obj-pt', filter: ['!=', ['get', 'icon'], ''], layout: {
         'icon-image': ['get', 'icon'], 'icon-size': ICON_SIZE, 'icon-allow-overlap': true,
-      }, paint: { 'icon-opacity': ['case', ['get', 'pending'], 0.6, 1] } });
+      }, paint: { 'icon-opacity': ['*', ['coalesce', ['get', 'op'], 1], ['case', ['get', 'pending'], 0.6, 1]] } });
       // 팀원
       map.addLayer({ id: 'team-labels', type: 'symbol', source: 'team', layout: {
         'icon-image': ['get', 'label'], 'icon-anchor': 'top', 'icon-offset': [0, 16.5], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
@@ -397,6 +539,20 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       map.addLayer({ id: 'team', type: 'symbol', source: 'team', layout: {
         'icon-image': ['get', 'icon'], 'icon-size': ICON_SIZE, 'icon-allow-overlap': true,
       }, paint: { 'icon-opacity': ['get', 'fade'] } });
+      // 드론 정찰: 센서 범위 · 계획 경로(점선) · 지나온 궤적(실선) · 기체
+      map.addLayer({ id: 'uav-sensor', type: 'fill', source: 'uav-lines', filter: ['==', ['get', 'part'], 'sensor'],
+        paint: { 'fill-color': UAV_COLOR, 'fill-opacity': 0.12, 'fill-outline-color': UAV_COLOR } });
+      map.addLayer({ id: 'uav-route', type: 'line', source: 'uav-lines', filter: ['==', ['get', 'part'], 'route'],
+        paint: { 'line-color': UAV_COLOR, 'line-width': 1.6, 'line-opacity': 0.7, 'line-dasharray': [3, 2] } });
+      map.addLayer({ id: 'uav-trail', type: 'line', source: 'uav-lines', filter: ['==', ['get', 'part'], 'trail'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': UAV_COLOR, 'line-width': 3 } });
+      map.addLayer({ id: 'uav-labels', type: 'symbol', source: 'uav', layout: {
+        'icon-image': ['get', 'label'], 'icon-anchor': 'top', 'icon-offset': [0, 18], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      }, paint: { 'icon-opacity': ['get', 'op'] } });
+      map.addLayer({ id: 'uav', type: 'symbol', source: 'uav', layout: {
+        'icon-image': ['get', 'icon'], 'icon-size': 0.9, 'icon-rotate': ['get', 'heading'], 'icon-rotation-alignment': 'map',
+        'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      }, paint: { 'icon-opacity': ['get', 'op'] } });
       // 그리는 중
       map.addLayer({ id: 'draft-fill', type: 'fill', source: 'draft', filter: ['==', ['geometry-type'], 'Polygon'],
         paint: { 'fill-color': '#22e3ff', 'fill-opacity': 0.12 } });
@@ -404,6 +560,9 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
         paint: { 'line-color': '#22e3ff', 'line-width': 2.2, 'line-dasharray': [2, 2] } });
       map.addLayer({ id: 'draft-pt', type: 'circle', source: 'draft', filter: ['==', ['geometry-type'], 'Point'],
         paint: { 'circle-radius': 6, 'circle-color': '#22e3ff', 'circle-stroke-color': '#04070b', 'circle-stroke-width': 2 } });
+      map.addLayer({ id: 'draft-label', type: 'symbol', source: 'draft-label', layout: {
+        'icon-image': ['get', 'label'], 'icon-anchor': 'bottom', 'icon-offset': [0, -10], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      } });
       map.addLayer({ id: 'measure-line', type: 'line', source: 'measure', filter: ['==', ['geometry-type'], 'LineString'],
         paint: { 'line-color': '#f5b94a', 'line-width': 2, 'line-dasharray': [3, 2] } });
       map.addLayer({ id: 'measure-pt', type: 'circle', source: 'measure', filter: ['==', ['geometry-type'], 'Point'],
@@ -457,11 +616,16 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       const r = el.getBoundingClientRect();
       const at = { x: x + r.left, y: y + r.top };
       const box: [[number, number], [number, number]] = [[x - TAP_PX, y - TAP_PX], [x + TAP_PX, y + TAP_PX]];
+      // 내 위치 점은 HTML 마커(누름을 지도로 흘려보냄)라 지도 레이어 검색에 안 잡힌다. 화면 거리로 직접 판정한다
+      if (cur.me) {
+        const m = map.project([cur.me.lon, cur.me.lat]);
+        if (Math.abs(m.x - x) <= TAP_PX && Math.abs(m.y - y) <= TAP_PX) { cur.onMeTap(at); return; }
+      }
       const team = map.queryRenderedFeatures(box, { layers: ['team'] });
       if (team.length) { cur.onPositionTap(String(team[0].properties?.id), at); return; }
       const objs = map.queryRenderedFeatures(box, { layers: ['obj-icons', 'obj-labels'] });
       if (objs.length) { cur.onObjectTap(String(objs[0].properties?.id), at); return; }
-      const hits = map.queryRenderedFeatures(box, { layers: ['targets'] });
+      const hits = map.queryRenderedFeatures(box, { layers: ['targets', 'labels'] }); // TN 글자를 눌러도 선택
       if (hits.length) { cur.onSelect(String(hits[0].properties?.id), at); return; }
       const shapes = map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: [...LINE_KINDS.map(k => `obj-line-${k.id}`), 'obj-area-fill'] });
       if (shapes.length) { cur.onObjectTap(String(shapes[0].properties?.id), at); return; }
@@ -498,11 +662,16 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     const { targets, selectedId } = props;
     const objs = objectData(props.objects);
     const team = teamData(props.positions, props.now);
-    ensureImages(map, targets, [...objs.images, ...team.images]).then(() => {
+    const moving = movingContacts(props.objects);
+    const hist = trackData(props.objects);
+    ensureImages(map, targets, [...objs.images, ...team.images, ...PREDICT_IMAGES, ...hist.images]).then(() => {
       if (seq !== drawSeq.current || !mapRef.current) return;
       source('targets')?.setData(targetData(targets));
-      source('leaders')?.setData(vectorData(targets));
+      source('leaders')?.setData(vectorData([...targets, ...moving]));
       const sel = targets.find(t => t.id === selectedId);
+      // 예상 이동 지점: 이동 중인 접촉 보고는 항상, ATHENA 표적은 고른 것만 (전부 그리면 지도가 점으로 덮인다)
+      source('predict')?.setData(predictData(sel ? [...moving, sel] : moving));
+      source('hist')?.setData(hist.fc);
       source('selected')?.setData(fc(sel ? [pt([sel.longitude, sel.latitude], {})] : []));
       source('obj-pt')?.setData(objs.pts);
       source('obj-line')?.setData(objs.lines);
@@ -544,12 +713,33 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     if (!ready) return;
     const d = props.draft;
     const feats: GeoJSON.Feature[] = d ? d.pts.map(p => pt(p, {})) : [];
-    if (d && d.pts.length >= 2) {
-      feats.push(d.kind === 'area' && d.pts.length >= 3
+    let text = '', at: LngLat | null = null;
+    if (d && d.kind === 'circle' && d.pts.length >= 2) {
+      // 원형: 첫 점이 중심, 마지막 점까지가 반경
+      const r = metersBetween(d.pts[0], d.pts[d.pts.length - 1]);
+      feats.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [circlePolygon(d.pts[0], r)] }, properties: {} });
+      feats.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: [d.pts[0], d.pts[d.pts.length - 1]] }, properties: {} });
+      text = `반경 ${fmtLength(r)} · ${fmtArea(Math.PI * r * r)}`;
+      at = d.pts[d.pts.length - 1];
+    } else if (d && d.pts.length >= 2) {
+      const area = d.kind === 'area' && d.pts.length >= 3;
+      feats.push(area
         ? { type: 'Feature', geometry: { type: 'Polygon', coordinates: [[...d.pts, d.pts[0]]] }, properties: {} }
         : { type: 'Feature', geometry: { type: 'LineString', coordinates: d.pts }, properties: {} });
+      text = area ? fmtArea(polygonArea(d.pts)) : fmtLength(lineLength(d.pts));
+      at = area ? ringCenter(d.pts) : d.pts[d.pts.length - 1];
     }
     source('draft')?.setData(fc(feats));
+    const map = mapRef.current!;
+    if (text && at) {
+      const key = textKey(text.slice(0, 40));
+      const point = at;
+      ensureImages(map, [], [{ key, text: text.slice(0, 40) }]).then(() => {
+        source('draft-label')?.setData(fc([pt(point, { label: key })]));
+      });
+    } else {
+      source('draft-label')?.setData(fc([]));
+    }
     source('draft-arrow')?.setData(fc(d && d.kind === 'line' && d.pts.length >= 2
       ? arrowHeads(mapRef.current!, [{ type: 'Feature', geometry: { type: 'LineString', coordinates: d.pts }, properties: { color: '#22e3ff' } }]) : []));
   }, [ready, props.draft]);
@@ -676,7 +866,18 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     }
   }, [ready, props.targets, props.objects]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 이동 경로: 선 + 시각 눈금 (지도 글꼴이 없어 눈금 글자는 DOM 마커로 올린다)
+  // 드론 정찰 (1초마다 바뀐다 — 표적·객체 그리기와 따로 둔다)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    const d = uavData(props.uavs || []);
+    ensureImages(map, [], d.images).then(() => {
+      source('uav-lines')?.setData(d.lines);
+      source('uav')?.setData(d.crafts);
+    });
+  }, [ready, props.uavs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 이동궤적: 선 + 시각 눈금 (지도 글꼴이 없어 눈금 글자는 DOM 마커로 올린다)
   useEffect(() => {
     const map = mapRef.current;
     if (!ready || !map) return;
@@ -687,10 +888,13 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       ...ticks.map(q => pt([q.lon, q.lat], {})),
     ] : []));
     for (const m of trailMarkers.current) m.remove();
+    // 여러 날에 걸친 궤적(경로추적 기간 조회)은 시각만으로 구분이 안 되므로 날짜를 붙인다
+    const multiDay = pts.length >= 2 && new Date(pts[0].t).toDateString() !== new Date(pts[pts.length - 1].t).toDateString();
+    const label = (t: number) => (multiDay ? `${new Date(t).getMonth() + 1}/${new Date(t).getDate()} ${clock(t)}` : clock(t));
     trailMarkers.current = ticks.map((q, i) => {
       const el = document.createElement('div');
       el.className = `trail-tick${i === 0 ? ' start' : i === ticks.length - 1 ? ' end' : ''}`;
-      el.textContent = i === 0 ? `출발 ${clock(q.t)}` : clock(q.t);
+      el.textContent = i === 0 ? `출발 ${label(q.t)}` : label(q.t);
       return new Marker({ element: el, anchor: 'bottom', offset: [0, -8] }).setLngLat([q.lon, q.lat]).addTo(map);
     });
   }, [ready, props.trail]);
