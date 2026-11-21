@@ -16,7 +16,7 @@ netsh advfirewall firewall add rule name="ATHENA_Mobile_5101" dir=in action=allo
 if not errorlevel 1 (
     echo.
     echo [SUCCESS] Port 5101 firewall rule registered successfully!
-    echo           Mobile: https://192.168.0.32:5101/
+    echo           Mobile: https://<PC-IP>:5101/
 ) else (
     echo.
     echo [ERROR] Failed to add firewall rule. Run as Administrator.
