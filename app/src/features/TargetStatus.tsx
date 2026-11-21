@@ -101,7 +101,7 @@ export function TargetStatus({ id, targets, onEdit, onTask, onOpenTask, onShowOn
     const ring = Array.from({ length: 9 }, (_, i) => destination(at[1], at[0], i * 45, RECON_RADIUS_M / 1852));
     const fix = tac.geo.fix;
     const route = fix && distKm(fix.lat, fix.lon, at[1], at[0]) <= RECON_FROM_ME_KM ? [[fix.lon, fix.lat], ...ring] : ring;
-    api<{ callsign: string }>(tac.token, '/api/uav', { method: 'POST', body: JSON.stringify({ route }) })
+    api<{ callsign: string }>(tac.token, '/api/uav', { method: 'POST', body: JSON.stringify({ route, target_id: id }) })
       .then(s => { tac.toast(`${s.callsign} 출격 · ${tn} 주변 ${RECON_RADIUS_M}m 정찰`, 'ok'); onShowOnMap(id, at); })
       .catch(e => tac.toast(e.message, 'warn'));
   };

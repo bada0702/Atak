@@ -273,7 +273,7 @@ function uavData(uavs: UavSortie[]) {
   const images: ExtraImage[] = [{ key: UAV_ICON, svg: uavSvg }];
   for (const u of uavs) {
     const flying = u.state === 'flying';
-    lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: u.route }, properties: { part: 'route' } });
+    if (u.route.length >= 2) lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: u.route }, properties: { part: 'route' } });
     if (u.trail.length >= 2) lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: u.trail }, properties: { part: 'trail' } });
     if (flying) lines.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [circle(u.pos[1], u.pos[0], u.sensor_m / 1852, 48)] }, properties: { part: 'sensor' } });
     const text = `${u.callsign}${flying ? '' : ' · 임무 종료'}`;

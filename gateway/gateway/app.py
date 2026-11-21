@@ -30,6 +30,7 @@ from .multicast import ConfigError, Multicast
 from .targets import NM_M, TargetBook, apply, diff, distance_nm
 from .upstream import Upstream
 from .uav import UavError, UavSim
+from .apollo import ApolloLink
 
 log = logging.getLogger('gateway')
 
@@ -56,6 +57,7 @@ USER_RECHECK_S = 30
 WAKE_BATCH_S = 0.1
 POSITION_MIN_INTERVAL_S = 1.0
 UAV_TICK_S = 1.0
+APOLLO_NOTIFY_S = 1.0  # apollo 는 초당 여러 번 보낸다 — 드론 위치만 바뀐 알림은 이 간격으로 묶는다
 # 이동궤적: 단말(trail.ts)과 같은 기준 — 15m 이상 움직였고 오차 100m 이내인 위치만 점으로 남긴다
 TRAIL_MIN_M = 15.0
 TRAIL_MAX_ACCURACY_M = 100.0
@@ -130,6 +132,7 @@ class RelayBody(ObjectBody):
 
 class UavBody(BaseModel):
     route: list[list[float]]
+    target_id: str | None = Field(default=None, max_length=64)  # 표적에서 출격하면 정찰 임무를 그 표적에 연결
 
 
 class AskBody(BaseModel):
@@ -323,7 +326,20 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     files_dir.mkdir(parents=True, exist_ok=True)
     dem = Dem(settings.dem_dir)
 
-    uav = UavSim(store)
+    uav = UavSim(store, targets=lambda: list(book.view(None).values()))
+    apollo = ApolloLink(settings.apollo_ws_url, book, store)
+    apollo_notified = [0.0]
+
+    def apollo_changed(changed: list[dict]) -> None:
+        for obj in changed:
+            mcast.object_changed(obj)
+        now = time.monotonic()
+        if changed or now - apollo_notified[0] >= APOLLO_NOTIFY_S:
+            apollo_notified[0] = now
+            hub.notify()
+
+    def drones() -> list[dict]:
+        return uav.view() + apollo.drones()
 
     async def uav_loop():
         """드론 시뮬레이션: 떠 있는 드론이 있을 때만 1초마다 진행하고 단말을 깨운다."""
@@ -343,6 +359,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         app.state.http = httpx.AsyncClient(verify=settings.athena_verify_tls, timeout=5.0)
         task = asyncio.create_task(upstream.run()) if start_upstream else None
         uav_task = asyncio.create_task(uav_loop())
+        apollo_task = asyncio.create_task(apollo.run(apollo_changed)) if start_upstream and settings.apollo_ws_url else None
         await mcast.start()
         try:
             yield
@@ -351,6 +368,8 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
             if task:
                 task.cancel()
             uav_task.cancel()
+            if apollo_task:
+                apollo_task.cancel()
             await app.state.http.aclose()
 
     app = FastAPI(title='ATHENA Mobile Gateway', lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -667,12 +686,12 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     # ── 드론 정찰 (시뮬레이션) ──
     @app.get('/api/uav')
     async def list_uav(user: dict = Depends(current_user)):
-        return uav.view()
+        return drones()
 
     @app.post('/api/uav')
     async def launch_uav(body: UavBody, user: dict = Depends(current_user)):
         try:
-            sortie = uav.launch(user, body.route)
+            sortie = uav.launch(user, body.route, target_id=body.target_id)
         except UavError as e:
             raise HTTPException(400, str(e)) from e
         hub.notify()
@@ -1209,9 +1228,9 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                 if upstream.status_version != status_version:
                     status_version = upstream.status_version
                     await ws.send_json({'op': 'status', 'athena': upstream.status(), 'profile': session['profile']})
-                if uav.version != uav_version:
-                    uav_version = uav.version
-                    await ws.send_json({'op': 'uav', 'list': uav.view()})
+                if uav.version + apollo.version != uav_version:
+                    uav_version = uav.version + apollo.version
+                    await ws.send_json({'op': 'uav', 'list': drones()})
                 if session['obj_seq'] is not None:
                     while session['obj_seq'] < store.max_seq():
                         items, last, more = store.objects_since(session['user'], session['obj_seq'])

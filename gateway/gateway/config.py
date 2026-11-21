@@ -26,6 +26,8 @@ class Settings:
     dem_dir: Path = Path('D:/개발/athena_v4/map/bathymetry')
     # 이동궤적을 DB 에 남겨 두는 기간(일). 지난 점은 한 시간마다 지운다
     trail_keep_days: float = 30.0
+    # APOLLO 드론 연동 (apollo 서버 HUD 주소). 빈 값이면 끈다
+    apollo_ws_url: str = 'wss://127.0.0.1:8443/ws/hud'
 
     @property
     def tile_cache_dir(self) -> Path:
@@ -56,4 +58,5 @@ def load() -> Settings:
         ai_timeout_s=float(os.environ.get('MOBILE_AI_TIMEOUT_S', '90')),
         dem_dir=Path(os.environ.get('MOBILE_DEM_DIR') or (_v4_root() / 'map' / 'bathymetry')),
         trail_keep_days=float(os.environ.get('MOBILE_TRAIL_DAYS', '30')),
+        apollo_ws_url=os.environ.get('APOLLO_WS_URL', 'wss://127.0.0.1:8443/ws/hud').strip(),
     )

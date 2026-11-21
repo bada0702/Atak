@@ -31,7 +31,7 @@ import { TaskSheet } from './features/TaskSheet';
 import { UavHud } from './features/UavHud';
 import { api } from './core/api';
 import { EMBED_ADMIN, forgetOffline, loadSession, refreshSession, saveSession } from './session';
-import { contactMotion, isOwnShip, statusOf, targetLabel, TYPE_KO, type SessionInfo, type SharedObject, type Target } from './types';
+import { apolloTwin, contactMotion, isOwnShip, statusOf, targetLabel, TYPE_KO, type SessionInfo, type SharedObject, type Target } from './types';
 import Login from './ui/Login';
 import NavDial, { SCREENS, type ScreenKey } from './ui/NavDial';
 
@@ -658,7 +658,9 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
   const mapObjects = useMemo(() => Object.values(objects).filter(o => o.kind !== 'msg' && o.kind !== 'bda' && o.kind !== 'ready' && o.kind !== 'alert'
     && !(o.kind === 'sos' && !activeSos(o))
-    && !(o.kind === 'request' && ['done', 'cancelled', 'denied'].includes(String(o.data.status)))), [objects]);
+    && !(o.kind === 'request' && ['done', 'cancelled', 'denied'].includes(String(o.data.status)))
+    // 아폴로 적 접촉 보고는 실시간 표적이 살아 있는 동안 숨긴다 (같은 적이 두 번 그려지지 않게)
+    && !(apolloTwin(o) && targets[apolloTwin(o)!])), [objects, targets]);
 
   const picking = !!mode;
 
@@ -857,7 +859,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
         {screen === 'weather' && <WeatherScreen onClose={() => setScreen('map')} />}
         {screen === 'hud' && (
-          <HudScreen fix={geo.fix} objects={Object.values(objects)} uavs={uavs} onClose={() => setScreen('map')}
+          <HudScreen fix={geo.fix} objects={Object.values(objects)} targets={tacticalList} uavs={uavs} onClose={() => setScreen('map')}
             onFocus={id => {
               setScreen('map');
               const u = uavs.find(x => x.id === id);

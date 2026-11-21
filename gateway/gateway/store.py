@@ -837,6 +837,33 @@ class Store:
             return {**cur['data'], 'status': status, 'log': log[-30:]}
         return self._mutate(obj_id, fn)
 
+    def system_task_status(self, obj_id: str, status: str, by: str, note: str = '', debrief: dict | None = None) -> dict:
+        """시스템이 스스로 수행하는 임무(드론 정찰 시뮬레이터)의 단계 기록. 사람의 검토·승인 흐름을 거치지 않으므로
+        API 로 노출하지 않는다 (작전명령 issue_order 처럼 서버 안에서만 쓴다)."""
+        if status not in TASK_STATES:
+            raise StoreError(f'임무 상태는 {TASK_STATES} 중 하나입니다')
+
+        def fn(cur):
+            if cur['kind'] != 'task':
+                raise StoreError('임무가 아닙니다')
+            data = {**cur['data'], 'status': status}
+            if debrief is not None:
+                data['debrief'] = {**_debrief(debrief), 'by': by, 'at': now_iso()}
+            log = list(cur['data'].get('log') or [])
+            log.append({'status': status, 'by': by, 'note': str(note)[:200], 'at': now_iso()})
+            data['log'] = log[-TASK_LOG_MAX:]
+            return data
+        return self._mutate(obj_id, fn)
+
+    def system_mark_seen(self, obj_id: str, by: str) -> dict:
+        """드론이 접촉 보고 표적을 다시 확인했다: 관측 시각을 갱신하고 누가 언제 확인했는지 남긴다 (서버 안에서만)."""
+        def fn(cur):
+            if cur['kind'] != 'contact':
+                raise StoreError('접촉 보고가 아닙니다')
+            at = now_iso()
+            return {**cur['data'], 'observed_at': at, 'uav_seen': {'by': str(by)[:40], 'at': at}}
+        return self._mutate(obj_id, fn)
+
     def _task_status(self, actor: dict, cur: dict, status: str, note: str, debrief: dict | None = None) -> dict:
         """임무 단계. 검토·승인·반려는 상위 지휘자만(자기 임무는 스스로 승인 못 한다),
         접수부터 결과 보고까지는 임무를 받은 제대도, 나머지는 만든 사람·지휘자."""

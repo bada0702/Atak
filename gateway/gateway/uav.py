@@ -1,38 +1,29 @@
 """드론 정찰 시뮬레이터 (시연용).
 
-실제 기체 연동이 없으므로 게이트웨이가 드론 비행과 탐지를 흉내 낸다.
+실제 기체 연동이 없으므로 게이트웨이가 드론 비행을 흉내 낸다.
 - 단말이 찍은 경로를 일정 속도로 따라 날고, 위치는 메모리에만 두고 단말에 보낸다 (DB 에 저장하지 않음).
-- 출격할 때 경로 양옆에 가상 적을 숨겨 두고, 센서 반경 안에 들어오면 출격시킨 사람 이름으로 접촉 보고를 올린다.
-  접촉 보고로 올리므로 지도 표시·알림 팝업·위협표적 현황·예상 이동 지점이 기존 흐름 그대로 동작한다.
-- 가상 적의 정답 위치는 단말에 보내지 않는다 (발견해야 보인다).
+- 가짜 표적은 만들지 않는다. 센서 반경 안에 들어온 '이미 있는' 적·미식별 표적만 탐지한다.
+  · 팀 접촉 보고: 관측 시각을 갱신하고 'UAV 확인' 기록(uav_seen)을 남긴다 → 단말 화면이 바로 바뀐다.
+  · ATHENA 표적: 모바일에서 고칠 수 없으므로 임무 결과에만 남긴다.
+- 출격하면 정찰 임무를 '수행 중' 으로 등록하고, 끝나면 결과 보고(탐지 목록)까지 기록한다. 임무는 기록으로 남는다.
 """
 import math
-import random
 import time
 import uuid
 from dataclasses import dataclass, field
+from typing import Callable
 
-SPEED_MPS = 25.0      # 약 90km/h — 소형 정찰 드론 순항 속도 가정
+SPEED_MPS = 70 / 3.6  # 70km/h (약 19.4m/s) — 소형 정찰 드론 최대 속도
 ALT_M = 150
-SENSOR_M = 400.0      # 탐지 반경 (경로 양옆 숨김 폭과 같게 — 숨긴 적을 거의 다 찾는다)
-CORRIDOR_M = 400.0    # 가상 적을 숨기는 경로 양옆 폭
-ENEMY_COUNT = (3, 6)
-KEEP_DONE_S = 300     # 임무가 끝난 드론을 지도에 남겨 두는 시간
+SENSOR_M = 400.0      # 탐지 반경
+KEEP_DONE_S = 300     # 임무가 끝난 드론을 지도에 남겨 두는 시간 (결과 확인용)
 TRAIL_STEP_M = 30     # 비행 궤적 점 간격
 MAX_ROUTE_POINTS = 50
 MAX_ROUTE_M = 50_000
 MAX_ACTIVE = 4        # 동시에 나는 드론 수 (시연 부하 제한)
+HOSTILE = ('enemy', 'unidentified', 'danger')  # 탐지 대상 (아군·중립 제외)
 M_PER_DEG_LAT = 110_540.0
 M_PER_DEG_LON = 111_320.0
-
-# (이름, 지상 부호, 인원 범위) — 가상 데이터
-ENEMY_KINDS = [
-    ('적 소총분대', 'inf', (6, 10)),
-    ('적 수색조', 'rec', (3, 5)),
-    ('적 박격포반', 'mor', (4, 6)),
-    ('적 차량', 'truck', (2, 4)),
-    ('적 대전차조', 'at', (2, 4)),
-]
 
 
 class UavError(ValueError):
@@ -59,18 +50,6 @@ def _heading(a: list[float], b: list[float]) -> int:
 
 
 @dataclass
-class Enemy:
-    lon: float
-    lat: float
-    name: str
-    symbol: str
-    count: int
-    heading: int        # 8방위 (접촉 보고 양식과 같게)
-    speed_kmh: float    # 0 이면 정지
-    found: bool = False
-
-
-@dataclass
 class Sortie:
     id: str
     callsign: str
@@ -86,8 +65,9 @@ class Sortie:
     state: str = 'flying'   # flying · done
     ended: float | None = None
     trail: list[list[float]] = field(default_factory=list)
-    enemies: list[Enemy] = field(default_factory=list)
-    detected: int = 0
+    seen: set[str] = field(default_factory=set)       # 이번 출격에서 탐지한 표적 id (한 번만 센다)
+    found: list[str] = field(default_factory=list)    # 결과 보고용 'TN 이름'
+    task_id: str | None = None
 
     def where(self) -> tuple[list[float], int]:
         """지금 위치와 진행 방위."""
@@ -102,9 +82,10 @@ class Sortie:
 
 
 class UavSim:
-    def __init__(self, store, rng: random.Random | None = None):
+    def __init__(self, store, targets: Callable[[], list[dict]] = lambda: []):
+        """targets: 지금의 ATHENA 표적 목록을 돌려주는 함수."""
         self.store = store
-        self.rng = rng or random.Random()
+        self.targets = targets
         self.sorties: dict[str, Sortie] = {}
         self.version = 0
         self._seq = 0
@@ -113,7 +94,7 @@ class UavSim:
     def active(self) -> bool:
         return bool(self.sorties)
 
-    def launch(self, user: dict, route, now: float | None = None) -> dict:
+    def launch(self, user: dict, route, now: float | None = None, target_id: str | None = None) -> dict:
         now = time.time() if now is None else now
         pts = self._route(route)
         if sum(s.state == 'flying' for s in self.sorties.values()) >= MAX_ACTIVE:
@@ -128,7 +109,7 @@ class UavSim:
         s = Sortie(id=f'uav-{uuid.uuid4().hex[:8]}', callsign=f'UAV-{self._seq:02d}', user_id=user['id'],
                    unit_id=user['unit_id'], route=pts, legs=legs, total_m=total, speed=SPEED_MPS,
                    started=now, last=now, trail=[pts[0]])
-        s.enemies = self._hide_enemies(s)
+        s.task_id = self._open_task(user, s, target_id)
         self.sorties[s.id] = s
         self.version += 1
         return self._public(s)
@@ -140,14 +121,13 @@ class UavSim:
         if s.user_id != user['id'] and not self.store.can_command(user, s.unit_id):
             raise PermissionError('출격시킨 사람이나 지휘자만 중지할 수 있습니다')
         if s.state == 'flying':
-            s.state, s.ended = 'done', time.time() if now is None else now
-            self.version += 1
+            self._finish(s, time.time() if now is None else now, completed=False)
         return True
 
     def tick(self, now: float | None = None) -> list[dict]:
-        """시간을 진행한다. 새로 올린 접촉 보고 객체들을 돌려준다 (호출 측이 단말·멀티캐스트에 알린다)."""
+        """시간을 진행한다. 바뀐 객체(확인한 접촉 보고·임무)를 돌려준다 (호출 측이 단말·멀티캐스트에 알린다)."""
         now = time.time() if now is None else now
-        created: list[dict] = []
+        changed: list[dict] = []
         for sid, s in list(self.sorties.items()):
             if s.state == 'done':
                 if now - (s.ended or now) > KEEP_DONE_S:
@@ -156,7 +136,6 @@ class UavSim:
                 continue
             dt = max(0.0, now - s.last)
             s.last = now
-            self._move_enemies(s, dt)
             # 긴 간격에도 센서가 지나간 길을 빠뜨리지 않게 센서 반경보다 잘게 나눠 진행한다
             target = min(s.total_m, s.flown_m + s.speed * dt)
             while True:
@@ -164,14 +143,14 @@ class UavSim:
                 pos, _ = s.where()
                 if _dist(s.trail[-1], pos) >= TRAIL_STEP_M:
                     s.trail.append(pos)
-                created += self._detect(s, pos)
+                changed += self._detect(s, pos)
                 if s.flown_m >= target:
                     break
             if s.flown_m >= s.total_m:
-                s.state, s.ended = 'done', now
                 s.trail.append(s.route[-1])
+                changed += self._finish(s, now, completed=True)
             self.version += 1
-        return created
+        return changed
 
     def view(self) -> list[dict]:
         return [self._public(s) for s in self.sorties.values()]
@@ -191,51 +170,62 @@ class UavSim:
             pts.append([round(lon, 6), round(lat, 6)])
         return pts
 
-    def _hide_enemies(self, s: Sortie) -> list[Enemy]:
-        out = []
-        for _ in range(self.rng.randint(*ENEMY_COUNT)):
-            # 출발 직후는 비워 둔다 (띄우자마자 발견되면 시연이 싱겁다)
-            s.flown_m = self.rng.uniform(0.15, 1.0) * s.total_m
-            pos, hdg = s.where()
-            side = self.rng.uniform(-CORRIDOR_M, CORRIDOR_M)
-            r = math.radians(hdg + 90)
-            lon, lat = offset(pos[0], pos[1], side * math.sin(r), side * math.cos(r))
-            name, symbol, (lo, hi) = self.rng.choice(ENEMY_KINDS)
-            moving = self.rng.random() < 0.5
-            out.append(Enemy(lon=lon, lat=lat, name=name, symbol=symbol, count=self.rng.randint(lo, hi),
-                             heading=self.rng.randrange(8) * 45, speed_kmh=self.rng.uniform(3, 8) if moving else 0.0))
-        s.flown_m = 0.0
-        return out
-
-    def _move_enemies(self, s: Sortie, dt: float) -> None:
-        for e in s.enemies:
-            if e.speed_kmh > 0 and not e.found:
-                m = e.speed_kmh / 3.6 * dt
-                r = math.radians(e.heading)
-                e.lon, e.lat = offset(e.lon, e.lat, m * math.sin(r), m * math.cos(r))
-
     def _detect(self, s: Sortie, pos: list[float]) -> list[dict]:
+        """센서 반경 안의 기존 적·미식별 표적 (접촉 보고 + ATHENA). 한 출격에서 같은 표적은 한 번만."""
         out = []
-        for i, e in enumerate(s.enemies):
-            if e.found or _dist(pos, [e.lon, e.lat]) > SENSOR_M:
+        for o in self.store.live_objects('contact'):
+            d = o['data']
+            g = d.get('geom') or {}
+            if o['id'] in s.seen or g.get('type') != 'Point' or d.get('affiliation', 'unidentified') not in HOSTILE:
                 continue
-            e.found = True
-            s.detected += 1
-            user = self.store.get_user(s.user_id)
-            if not user:
+            if _dist(pos, g['coordinates']) > SENSOR_M:
                 continue
-            moving = e.speed_kmh > 0
-            data = {
-                'geom': {'type': 'Point', 'coordinates': [round(e.lon, 6), round(e.lat, 6)]},
-                'label': e.name, 'affiliation': 'enemy', 'symbol': e.symbol, 'count': e.count,
-                'activity': '이동' if moving else '정지',
-                'note': f'{s.callsign} 정찰 중 자동 탐지 (시뮬레이션)',
-                'observed_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'uav': s.id,
-                **({'heading': e.heading, 'speed': round(e.speed_kmh, 1), 'speed_unit': 'kmh'} if moving else {}),
-            }
-            obj, _ = self.store.put_object(user, f'{s.id}-{i}', 'contact', data, 'all')
-            out.append(obj)
+            s.seen.add(o['id'])
+            s.found.append(f"{d.get('tn', '')} {d.get('label') or '접촉'}".strip())
+            out.append(self.store.system_mark_seen(o['id'], s.callsign))
+        for t in self.targets():
+            tid = f"athena:{t.get('id')}"
+            if tid in s.seen or t.get('status') not in HOSTILE:
+                continue
+            try:
+                at = [float(t['longitude']), float(t['latitude'])]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if _dist(pos, at) > SENSOR_M:
+                continue
+            s.seen.add(tid)
+            s.found.append(f"{t.get('tn') or t.get('id')} {t.get('name') or 'ATHENA 표적'}".strip())
         return out
+
+    def _open_task(self, user: dict, s: Sortie, target_id: str | None) -> str | None:
+        """정찰 임무 등록 → 바로 '수행 중' (드론이 스스로 수행하므로 검토·승인 단계를 거치지 않는다)."""
+        tid = f'{s.id}-task'
+        data = {'title': f'{s.callsign} 드론 정찰', 'mtype': 'recon', 'priority': 'routine', 'uav': True,
+                'purpose': f'드론 경로 정찰 {s.total_m / 1000:.1f}km (시뮬레이션)',
+                'assignee_unit': s.unit_id, 'assignee_name': s.callsign,
+                **({'target_id': str(target_id)[:64]} if target_id else {})}
+        try:
+            self.store.put_object(user, tid, 'task', data, 'all')
+            self.store.system_task_status(tid, 'active', s.callsign, '출격')
+        except Exception:  # 임무 기록에 실패해도 비행은 계속한다
+            return None
+        return tid
+
+    def _finish(self, s: Sortie, now: float, completed: bool) -> list[dict]:
+        """임무 종료: 상태를 바꾸고 정찰 임무에 결과 보고를 남긴다. 바뀐 임무 객체를 돌려준다."""
+        s.state, s.ended = 'done', now
+        self.version += 1
+        if not s.task_id:
+            return []
+        found = ', '.join(s.found) if s.found else '없음'
+        summary = (f"경로 {s.flown_m / 1000:.1f}/{s.total_m / 1000:.1f}km {'완주' if completed else '중지'}. "
+                   f'탐지 {len(s.found)}건: {found}')
+        try:
+            self.store.system_task_status(s.task_id, 'done', s.callsign, '정찰 완료' if completed else '정찰 중지')
+            return [self.store.system_task_status(s.task_id, 'reported', s.callsign, f'탐지 {len(s.found)}건',
+                                                  {'outcome': 'success' if completed else 'partial', 'summary': summary[:600]})]
+        except Exception:
+            return []
 
     def _public(self, s: Sortie) -> dict:
         pos, hdg = s.where()
@@ -245,5 +235,5 @@ class UavSim:
             'pos': pos, 'heading': hdg, 'alt': ALT_M, 'speed': s.speed if s.state == 'flying' else 0,
             'progress': round(s.flown_m / s.total_m, 3) if s.total_m else 1,
             'remain_s': round((s.total_m - s.flown_m) / s.speed) if s.state == 'flying' else 0,
-            'sensor_m': SENSOR_M, 'detected': s.detected, 'started': s.started,
+            'sensor_m': SENSOR_M, 'detected': len(s.seen), 'started': s.started, 'task_id': s.task_id,
         }

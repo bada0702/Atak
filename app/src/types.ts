@@ -152,7 +152,12 @@ export interface UavSortie {
   sensor_m: number;
   detected: number;
   started: number;
+  /** apollo: APOLLO 연동 실기체(폰) — 경로·진행률이 없고 중지할 수 없다 */
+  kind?: 'apollo';
 }
+
+/** APOLLO 실시간 표적(APL-드론-번호)과 짝인 적 접촉 보고(apollo-드론-번호): 실시간 표적이 있으면 그쪽만 보인다 */
+export const apolloTwin = (o: SharedObject) => (o.data.apollo ? `APL-${o.id.slice('apollo-'.length)}` : null);
 
 export type ObjectKind = 'marker' | 'line' | 'area' | 'contact' | 'request' | 'sos' | 'msg' | 'task' | 'bda' | 'ready' | 'alert';
 export type Geom =

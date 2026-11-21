@@ -25,8 +25,11 @@ export function UavHud({ uavs, token, onFocus, onError }: {
         <div key={u.id} className="mission-pill mono" role="button" tabIndex={0} onClick={() => onFocus(u.pos)}
           onKeyDown={e => e.key === 'Enter' && onFocus(u.pos)} title="드론 위치로 이동">
           {u.state === 'flying' && <span className="mission-glow-dot" />}
-          <span className="mission-type-tag">UAV</span>
+          <span className="mission-type-tag">{u.kind === 'apollo' ? 'LIVE' : 'UAV'}</span>
           <span className="mission-asset-name">{u.callsign}</span>
+          {u.kind === 'apollo' ? (
+            <span className="mission-status-chip">{u.alt}m {Math.round(u.speed * 3.6)}km/h {pad3(u.heading)}° · 적 {u.detected}</span>
+          ) : <>
           <span className="mission-target-text">
             {u.state === 'flying'
               ? `${u.alt}m ${Math.round(u.speed * 3.6)}km/h ${pad3(u.heading)}°`
@@ -35,7 +38,8 @@ export function UavHud({ uavs, token, onFocus, onError }: {
           <span className="mission-status-chip">
             {Math.round(u.progress * 100)}%{u.state === 'flying' ? ` ${remain(u.remain_s)}` : ''} · 탐지 {u.detected}
           </span>
-          {u.state === 'flying' && (
+          </>}
+          {u.state === 'flying' && u.kind !== 'apollo' && (
             <button type="button" className="mission-cancel-btn" aria-label={`${u.callsign} 정찰 중지`}
               onClick={e => { e.stopPropagation(); stop(u); }}>✕</button>
           )}

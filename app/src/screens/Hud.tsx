@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { bearingDeg, distanceNm, pad3, type Fix } from '../geo';
-import { STATUS, type SharedObject, type UavSortie } from '../types';
+import { apolloTwin, STATUS, statusOf, targetLabel, type SharedObject, type Target, type UavSortie } from '../types';
 
 /**
  * 전술 HUD (apollo HUD 이식): 후면 카메라 시야 위에 드론이 찾은 표적(접촉 보고)과 드론을 방위·거리에 맞춰 겹친다.
@@ -84,9 +84,11 @@ function useCamera(video: React.RefObject<HTMLVideoElement | null>) {
 
 interface Item { id: string; kind: 'contact' | 'uav'; brg: number; dist: number; color: string; title: string; sub: string }
 
-export default function HudScreen({ fix, objects, uavs, onClose, onFocus }: {
+export default function HudScreen({ fix, objects, targets, uavs, onClose, onFocus }: {
   fix: Fix | null;
   objects: SharedObject[];
+  /** ATHENA·APOLLO 실시간 표적 */
+  targets: Target[];
   uavs: UavSortie[];
   onClose(): void;
   /** 표적을 눌렀을 때: 지도에서 보기 */
@@ -108,6 +110,8 @@ export default function HudScreen({ fix, objects, uavs, onClose, onFocus }: {
       if (o.kind !== 'contact' || o.data.geom?.type !== 'Point') continue;
       const aff = String(o.data.affiliation || 'unidentified');
       if (aff === 'friendly') continue;
+      const twin = apolloTwin(o);
+      if (twin && targets.some(t => t.id === twin)) continue; // 실시간 표적으로 보인다
       const [lon, lat] = o.data.geom.coordinates as [number, number];
       const dist = distanceNm(fix.lat, fix.lon, lat, lon) * 1852;
       if (dist > RANGE_M) continue;
@@ -116,6 +120,13 @@ export default function HudScreen({ fix, objects, uavs, onClose, onFocus }: {
         title: `${o.data.tn ? `${String(o.data.tn)} ` : ''}${o.data.label || '접촉'}`,
         sub: `${o.data.count ? `${String(o.data.count)}명 · ` : ''}${String(o.data.activity || '')}${o.data.uav ? ' · UAV 탐지' : ''}`,
       });
+    }
+    for (const t of targets) {
+      if (!['enemy', 'unidentified', 'danger'].includes(String(t.status))) continue;
+      const dist = distanceNm(fix.lat, fix.lon, t.latitude, t.longitude) * 1852;
+      if (dist > RANGE_M) continue;
+      items.push({ id: t.id, kind: 'contact', brg: bearingDeg(fix.lat, fix.lon, t.latitude, t.longitude), dist, color: statusOf(t).color,
+        title: targetLabel(t), sub: `${statusOf(t).ko}${t.source_type === 'apollo' ? ' · 아폴로 실시간' : ''}` });
     }
     for (const u of uavs) {
       if (u.state !== 'flying') continue;
