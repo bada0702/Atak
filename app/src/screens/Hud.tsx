@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { bearingDeg, distanceNm, pad3, type Fix } from '../geo';
 import { apolloTwin, STATUS, statusOf, targetLabel, type SharedObject, type Target, type UavSortie } from '../types';
+import { unitSvg } from '../map/marks';
+import { svgUri, targetSvg } from '../map/ntds';
+
+const SYM_PX = 64; // 지도와 같은 부호를 HUD 크기로 (CSS 로 줄여 그린다)
 
 /**
  * 전술 HUD (apollo HUD 이식): 후면 카메라 시야 위에 드론이 찾은 표적(접촉 보고)과 드론을 방위·거리에 맞춰 겹친다.
@@ -82,7 +86,8 @@ function useCamera(video: React.RefObject<HTMLVideoElement | null>) {
   return ok;
 }
 
-interface Item { id: string; kind: 'contact' | 'uav'; brg: number; dist: number; color: string; title: string; sub: string }
+/** sym: 지도와 같은 지정 부호 (data URI). 없으면(드론) 원형 표시 */
+interface Item { id: string; kind: 'contact' | 'uav'; brg: number; dist: number; color: string; title: string; sub: string; sym?: string }
 
 export default function HudScreen({ fix, objects, targets, uavs, onClose, onFocus }: {
   fix: Fix | null;
@@ -119,6 +124,7 @@ export default function HudScreen({ fix, objects, targets, uavs, onClose, onFocu
         id: o.id, kind: 'contact', brg: bearingDeg(fix.lat, fix.lon, lat, lon), dist, color: (STATUS[aff] || STATUS.unidentified).color,
         title: `${o.data.tn ? `${String(o.data.tn)} ` : ''}${o.data.label || '접촉'}`,
         sub: `${o.data.count ? `${String(o.data.count)}명 · ` : ''}${String(o.data.activity || '')}${o.data.uav ? ' · UAV 탐지' : ''}`,
+        sym: svgUri(unitSvg(String(o.data.symbol || 'land'), aff, SYM_PX, o.data.echelon ? String(o.data.echelon) : undefined)),
       });
     }
     for (const t of targets) {
@@ -126,7 +132,7 @@ export default function HudScreen({ fix, objects, targets, uavs, onClose, onFocu
       const dist = distanceNm(fix.lat, fix.lon, t.latitude, t.longitude) * 1852;
       if (dist > RANGE_M) continue;
       items.push({ id: t.id, kind: 'contact', brg: bearingDeg(fix.lat, fix.lon, t.latitude, t.longitude), dist, color: statusOf(t).color,
-        title: targetLabel(t), sub: `${statusOf(t).ko}${t.source_type === 'apollo' ? ' · 아폴로 실시간' : ''}` });
+        title: targetLabel(t), sub: `${statusOf(t).ko}${t.source_type === 'apollo' ? ' · 아폴로 실시간' : ''}`, sym: svgUri(targetSvg(t, SYM_PX)) });
     }
     for (const u of uavs) {
       if (u.state !== 'flying') continue;
@@ -198,7 +204,7 @@ export default function HudScreen({ fix, objects, targets, uavs, onClose, onFocu
           <button key={it.id} type="button" className={`hud-mark ${it.kind}${x > 70 ? ' r' : x < 30 ? ' l' : ''}`}
             style={{ left: `${x}%`, top: `${y}%`, ['--c' as string]: it.color, ['--row' as string]: row }}
             onClick={() => onFocus(it.id)} onPointerDown={e => e.stopPropagation()}>
-            <i className="hud-glyph" />
+            {it.sym ? <img className="hud-sym" src={it.sym} alt="" draggable={false} /> : <i className="hud-glyph" />}
             <span className="hud-label mono"><b>{it.title}</b><small>{fmtDist(it.dist)} · {pad3(it.brg)}° · {it.sub}</small></span>
           </button>
         );

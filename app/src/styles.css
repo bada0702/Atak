@@ -2021,6 +2021,8 @@ button:disabled { cursor: default; }
   background: none !important; border: 0; padding: 4px; color: inherit; cursor: pointer; }
 .hud-glyph { width: 18px; height: 18px; border: 2.5px solid var(--c); transform: rotate(45deg); box-shadow: 0 0 10px var(--c); }
 .hud-mark.uav .hud-glyph { transform: none; border-radius: 50%; }
+/* 지정 부호 (지도와 같은 그림) — 카메라 화면 위에서도 보이게 소속 색 그림자 */
+.hud-sym { width: 32px; height: 32px; filter: drop-shadow(0 0 4px var(--c)) drop-shadow(0 0 1px #000); pointer-events: none; }
 .hud-label { display: flex; flex-direction: column; align-items: center; padding: 2px 6px; border-radius: 4px; background: rgba(4, 7, 11, 0.7);
   border-left: 2px solid var(--c); white-space: nowrap; }
 /* 라벨은 부호 아래에 띄운다. 화면 좌우 끝에서는 안쪽으로 붙여 잘리지 않게 */
