@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 네이티브 HTTP(백그라운드 위치 전송)가 게이트웨이 자체 서명 인증서를 신뢰하도록 한다.
+     raw/gateway_cert.pem 은 ../build_apk.sh 가 빌드할 때 복사한다 (커밋하지 않음). -->
+<network-security-config>
+    <base-config>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/gateway_cert" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

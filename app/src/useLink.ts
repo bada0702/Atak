@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { kvGet, kvSet, outboxAll } from './core/idb';
 import type { LinkState, Position, Profile, SharedObject, Target, UavSortie } from './types';
 import { EMBED_ADMIN } from './session';
+import { isNative, postPosNative } from './native';
 
 type Targets = Record<string, Target>;
 type Objects = Record<string, SharedObject>;
@@ -237,12 +238,17 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
 
   /** 내 위치 보고 (연결돼 있을 때만 — 지난 위치는 다시 보낼 가치가 없다) */
   const sendPos = useCallback((p: PosReport) => {
+    // 앱이 뒤로 가 있으면 WebSocket 이 묶이므로 네이티브 HTTP 로 보낸다
+    if (isNative && document.hidden) {
+      void postPosNative(token, p);
+      return true;
+    }
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ op: 'pos', ...p }));
       return true;
     }
     return false;
-  }, []);
+  }, [token]);
 
   /** 내 변경을 서버 응답 전에 먼저 화면에 반영 (보낼 함이 보내면 서버 판으로 바뀐다) */
   const applyLocal = useCallback((obj: SharedObject | { id: string; deleted: true }) => {

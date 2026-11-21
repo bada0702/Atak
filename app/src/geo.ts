@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { forward } from 'mgrs';
+import { isNative, watchNative } from './native';
 
 export interface Fix {
   lat: number;
@@ -18,6 +19,15 @@ export interface GeoState { fix: Fix | null; error: string | null }
 export function useGeolocation(): GeoState {
   const [state, setState] = useState<GeoState>({ fix: null, error: null });
   useEffect(() => {
+    if (isNative) {
+      return watchNative(
+        l => setState({
+          error: null,
+          fix: { lat: l.latitude, lon: l.longitude, accuracy: l.accuracy, heading: l.bearing, speed: l.speed, time: l.time ?? Date.now() },
+        }),
+        error => setState(s => ({ ...s, error })),
+      );
+    }
     if (!('geolocation' in navigator)) {
       setState({ fix: null, error: '이 단말은 위치를 지원하지 않습니다' });
       return;
