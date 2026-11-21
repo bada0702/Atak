@@ -2443,3 +2443,7 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 @media (orientation: portrait) {
   .guide-bar.nav-panel.track-panel { max-height: 56vh; }
 }
+/* 가로 화면: 경로추적 화면에서는 지도 조작 버튼·상황 요약이 숨으므로 그 자리를 비우지 않고 오른쪽 가장자리에 붙인다 */
+@media (orientation: landscape) {
+  .guide-bar.nav-panel.track-panel { right: calc(var(--gap) * 2 + var(--safe-r)); }
+}
