@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { bearingDeg, distanceNm, pad3, type Fix } from '../geo';
-import { apolloTwin, STATUS, statusOf, targetLabel, type SharedObject, type Target, type UavSortie } from '../types';
-import { unitSvg } from '../map/marks';
+import { apolloTwin, isOwnShip, STATUS, statusOf, targetLabel, type Position, type SharedObject, type Target, type UavSortie } from '../types';
+import { staleSvg, unitSvg } from '../map/marks';
+import { staleness, STALE_KO } from '../core/tactical';
 import { svgUri, targetSvg } from '../map/ntds';
 
 const SYM_PX = 64; // 지도와 같은 부호를 HUD 크기로 (CSS 로 줄여 그린다)
@@ -86,14 +87,17 @@ function useCamera(video: React.RefObject<HTMLVideoElement | null>) {
   return ok;
 }
 
-/** sym: 지도와 같은 지정 부호 (data URI). 없으면(드론) 원형 표시 */
-interface Item { id: string; kind: 'contact' | 'uav'; brg: number; dist: number; color: string; title: string; sub: string; sym?: string }
+/** sym: 지도와 같은 지정 부호 (data URI). 없으면(드론) 원형 표시. hostile: 최근접 적 계산 대상 */
+interface Item { id: string; kind: 'contact' | 'uav' | 'team'; brg: number; dist: number; color: string; title: string; sub: string; sym?: string; hostile?: boolean }
+const HOSTILE = ['enemy', 'unidentified', 'danger'];
 
-export default function HudScreen({ fix, objects, targets, uavs, onClose, onFocus }: {
+export default function HudScreen({ fix, objects, targets, team, uavs, onClose, onFocus }: {
   fix: Fix | null;
   objects: SharedObject[];
   /** ATHENA·APOLLO 실시간 표적 */
   targets: Target[];
+  /** 팀원 위치 (나 제외) */
+  team: Position[];
   uavs: UavSortie[];
   onClose(): void;
   /** 표적을 눌렀을 때: 지도에서 보기 */
@@ -114,7 +118,6 @@ export default function HudScreen({ fix, objects, targets, uavs, onClose, onFocu
     for (const o of objects) {
       if (o.kind !== 'contact' || o.data.geom?.type !== 'Point') continue;
       const aff = String(o.data.affiliation || 'unidentified');
-      if (aff === 'friendly') continue;
       const twin = apolloTwin(o);
       if (twin && targets.some(t => t.id === twin)) continue; // 실시간 표적으로 보인다
       const [lon, lat] = o.data.geom.coordinates as [number, number];
@@ -125,14 +128,24 @@ export default function HudScreen({ fix, objects, targets, uavs, onClose, onFocu
         title: `${o.data.tn ? `${String(o.data.tn)} ` : ''}${o.data.label || '접촉'}`,
         sub: `${o.data.count ? `${String(o.data.count)}명 · ` : ''}${String(o.data.activity || '')}${o.data.uav ? ' · UAV 탐지' : ''}`,
         sym: svgUri(unitSvg(String(o.data.symbol || 'land'), aff, SYM_PX, o.data.echelon ? String(o.data.echelon) : undefined)),
+        hostile: HOSTILE.includes(aff),
       });
     }
     for (const t of targets) {
-      if (!['enemy', 'unidentified', 'danger'].includes(String(t.status))) continue;
+      if (isOwnShip(t)) continue;
       const dist = distanceNm(fix.lat, fix.lon, t.latitude, t.longitude) * 1852;
       if (dist > RANGE_M) continue;
       items.push({ id: t.id, kind: 'contact', brg: bearingDeg(fix.lat, fix.lon, t.latitude, t.longitude), dist, color: statusOf(t).color,
-        title: targetLabel(t), sub: `${statusOf(t).ko}${t.source_type === 'apollo' ? ' · 아폴로 실시간' : ''}`, sym: svgUri(targetSvg(t, SYM_PX)) });
+        title: targetLabel(t), sub: `${statusOf(t).ko}${t.source_type === 'apollo' ? ' · 아폴로 실시간' : ''}`, sym: svgUri(targetSvg(t, SYM_PX)), hostile: HOSTILE.includes(String(t.status)) });
+    }
+    const now = Date.now();
+    for (const p of team) {
+      const dist = distanceNm(fix.lat, fix.lon, p.lat, p.lon) * 1852;
+      if (dist > RANGE_M) continue;
+      const st = staleness(p.t, now);
+      items.push({ id: p.user_id, kind: 'team', brg: bearingDeg(fix.lat, fix.lon, p.lat, p.lon), dist, color: STATUS.friendly.color,
+        title: p.callsign || p.display_name, sub: `팀원 · 위치 ${STALE_KO[st]}${p.state === 'sos' ? ' · SOS' : ''}`,
+        sym: svgUri(st === 'lost' ? staleSvg(p.symbol || 'per', SYM_PX) : unitSvg(p.symbol || 'per', 'friendly', SYM_PX)) });
     }
     for (const u of uavs) {
       if (u.state !== 'flying') continue;
@@ -142,7 +155,7 @@ export default function HudScreen({ fix, objects, targets, uavs, onClose, onFocu
     }
   }
   const placed: { x: number; y: number }[] = [];
-  const nearest = items.filter(i => i.kind === 'contact').sort((a, b) => a.dist - b.dist)[0];
+  const nearest = items.filter(i => i.hostile).sort((a, b) => a.dist - b.dist)[0];
 
   const down = (e: RPointerEvent) => { drag.current = { x: e.clientX, o: offset }; };
   const move = (e: RPointerEvent) => {

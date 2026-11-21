@@ -859,11 +859,14 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
         {screen === 'weather' && <WeatherScreen onClose={() => setScreen('map')} />}
         {screen === 'hud' && (
-          <HudScreen fix={geo.fix} objects={Object.values(objects)} targets={tacticalList} uavs={uavs} onClose={() => setScreen('map')}
+          <HudScreen fix={geo.fix} objects={Object.values(objects)} targets={tacticalList} team={teamPositions} uavs={uavs} onClose={() => setScreen('map')}
             onFocus={id => {
               setScreen('map');
               const u = uavs.find(x => x.id === id);
-              if (u) flyTo(u.pos[0], u.pos[1], Math.max(view.zoom, 14)); else focusObject(id);
+              if (u) flyTo(u.pos[0], u.pos[1], Math.max(view.zoom, 14));
+              else if (targets[id]) showTarget(id);
+              else if (positions[id]) showPosition(id);
+              else focusObject(id);
             }} />
         )}
         {screen === 'ai' && (
