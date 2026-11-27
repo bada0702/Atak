@@ -418,6 +418,15 @@ body { letter-spacing: -0.005em; }
 .net-del:hover, .net-del:active { background: rgba(255, 77, 77, 0.18); color: #ff8a8a; }
 .net-del .hold-fill { background: linear-gradient(0deg, rgba(255, 77, 77, 0.45) calc(var(--hold, 0) * 100%), transparent 0); opacity: 1; }
 
+/* ── 교신 한 건 삭제 단추 (메시지 머리 오른쪽) ── */
+.msg-head > span { margin-left: auto; } /* 단추가 붙어도 시각은 오른쪽에 */
+.msg-head .msg-del {
+  margin-left: 4px; width: 26px; height: 22px; flex-shrink: 0; display: grid; place-items: center; border-radius: var(--r-in);
+  color: var(--dim); opacity: 0.7;
+}
+.msg-head .msg-del:hover, .msg-head .msg-del:active { background: rgba(255, 77, 77, 0.18); color: #ff8a8a; opacity: 1; }
+.msg-head .msg-del .hold-fill { background: linear-gradient(90deg, rgba(255, 77, 77, 0.45) calc(var(--hold, 0) * 100%), transparent 0); opacity: 1; }
+
 /* ── 펼침 목록(select): 열린 목록이 밝은 기본색으로 뜨지 않게 어두운 면 + 밝은 글자 ── */
 select, select.fld-input, .form-row select { color-scheme: dark; color: var(--text); }
 select option, select optgroup { background-color: #1c1d1f; color: #f1f2f3; }
