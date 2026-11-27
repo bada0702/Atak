@@ -296,3 +296,33 @@ def test_object_changes_reach_cot(env):  # noqa: F811
     sent.clear()
     assert env.post('/api/me/pos', headers=k2, json={'lat': 37.4, 'lon': 126.0}).status_code == 200
     assert _uids(sent) == [f'athena-{cot.node}-pos-' + env.store.list_users()[[u['username'] for u in env.store.list_users()].index('k2')]['id']]
+
+
+def test_sync_skips_old_positions(tmp_path):
+    """오래전에 끊긴 팀원 위치를 ATAK 에 현재 위치처럼 계속 보내지 않는다."""
+    import time
+    sent = []
+    now_ms = int(time.time() * 1000)
+    fresh, old = _pos(user_id='u1', t=now_ms), _pos(user_id='u2', t=now_ms - 3600_000)
+    c = _cot(tmp_path, positions=lambda: [fresh, old])
+    c._send = sent.append
+    c.sync_all()
+    assert _uids(sent) == [f'athena-{c.node}-pos-u1']
+
+
+def test_refresh_prune_keeps_multicast_peer_ttl(tmp_path):
+    """CoT 재전송의 표적 정리가 ATHENA 멀티캐스트 표적(만료 초 없음)을 기본 60초보다 일찍 내리지 않는다."""
+    import time
+    from gateway.multicast import PEER_TTL_S
+    book = TargetBook()
+    book.peer_upsert({'id': 'mobile-p1', 'latitude': 37, 'longitude': 126}, time.time() - 40)
+    c = _cot(tmp_path, book=book)
+    c.refresh_s = 0.01
+
+    async def run():
+        c.transport = type('T', (), {'close': lambda self: None, 'sendto': lambda self, *a: None})()
+        task = asyncio.create_task(c._refresh_loop())
+        await asyncio.sleep(0.05)
+        task.cancel()
+    asyncio.run(run())
+    assert PEER_TTL_S > 40 and 'mobile-p1' in book.view(None)

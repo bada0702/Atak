@@ -314,7 +314,8 @@ class Cot:
         while True:
             await asyncio.sleep(self.refresh_s)
             try:
-                self.book.prune_peers(time.time(), TTL_MIN_S)
+                # 만료 초가 없는 표적(ATHENA 멀티캐스트의 다른 게이트웨이 것)은 멀티캐스트 기준을 그대로 쓴다
+                self.book.prune_peers(time.time(), multicast.PEER_TTL_S)
                 self.sync_all()
             except Exception as e:  # 한 번 실패해도 재전송은 계속한다
                 log.warning('ATAK CoT 재전송 실패: %s', e)
@@ -358,7 +359,9 @@ class Cot:
             out += [d for o in self.contacts() if (d := object_event(o, self.node, now))]
             out += [delete_event(uid_for_object(self.node, oid), now) for oid in self.removed()]
         if self.config['send_positions']:
-            out += [position_event(p, self.node, now) for p in self.positions()]
+            # 보고가 끊긴 팀원은 다시 보내지 않는다 (ATAK 지도에 현재 위치처럼 남지 않게)
+            out += [position_event(p, self.node, now) for p in self.positions()
+                    if now - (p.get('t') or 0) / 1000 <= STALE_POS_S]
         if self.config['send_athena']:
             out += [d for t in self.athena() if not str(t.get('id', '')).startswith(('atak-', 'mobile-'))
                     and (d := target_event(t, self.node, now))]
