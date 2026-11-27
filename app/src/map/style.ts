@@ -1,4 +1,5 @@
 import type { StyleSpecification } from 'maplibre-gl';
+import { CONTOUR_MIN_ZOOM, DEM_MAX_ZOOM } from './contours';
 import { MAP_FONT, MAP_FONT_FACES } from './fonts';
 
 /**
@@ -6,7 +7,7 @@ import { MAP_FONT, MAP_FONT_FACES } from './fonts';
  * 위성 타일(한반도)을 게이트웨이를 거쳐 받는다. 지명은 글꼴 서버 없이 앱에 든 한글 글꼴(fonts.ts)로 단말에서 그린다.
  * 바탕은 전술(어두움) · OSM(밝음, 같은 벡터 타일) · 위성 세 가지.
  */
-export function buildStyle(origin: string): StyleSpecification {
+export function buildStyle(origin: string, contourTiles?: string): StyleSpecification {
   return {
     version: 8,
     // 글자는 font-faces(앱에 든 글꼴)로 그린다. glyphs 주소는 스타일 규칙상 필요해서 두며, 게이트웨이는 빈 응답을 준다
@@ -30,6 +31,8 @@ export function buildStyle(origin: string): StyleSpecification {
         type: 'raster-dem', tiles: [`${origin}/tiles/dem/{z}/{x}/{y}`], tileSize: 256, encoding: 'terrarium',
         minzoom: 0, maxzoom: DEM_MAX_ZOOM, bounds: DEM_BOUNDS,
       },
+      // 등고선: contours.ts 가 고도 타일로 만든 벡터 타일 (지도 화면에서만 — 관리자 상황판은 넘기지 않는다)
+      ...(contourTiles ? { contours: { type: 'vector' as const, tiles: [contourTiles], minzoom: CONTOUR_MIN_ZOOM, maxzoom: 15 } } : {}),
     },
     layers: [
       { id: 'land', type: 'background', paint: { 'background-color': '#1b1d1e' } },
@@ -58,6 +61,7 @@ export function buildStyle(origin: string): StyleSpecification {
         paint: { 'line-color': '#555b60', 'line-width': 0.9, 'line-dasharray': [3, 2] },
       },
       ...OSM_STYLE_LAYERS,
+      ...(contourTiles ? CONTOUR_STYLE_LAYERS : []),
       // ── 3D 전용 (평소에는 숨김) ──
       {
         id: 'hillshade', type: 'hillshade', source: 'dem-hs', layout: { visibility: 'none' },
@@ -122,8 +126,34 @@ const LABEL_LAYERS: StyleSpecification['layers'] = [
   },
 ];
 
+/* ── 등고선 (1:50,000: 계곡선 100m 굵게·고도 숫자, 주곡선 20m) ── 기본은 숨김, MapView 가 켠다 */
+const CONTOUR_COLOR = '#a0643c';
+const CONTOUR_STYLE_LAYERS: StyleSpecification['layers'] = [
+  {
+    id: 'contour-minor', type: 'line', source: 'contours', 'source-layer': 'contours', minzoom: 12, layout: { visibility: 'none' },
+    filter: ['==', ['get', 'level'], 0],
+    paint: { 'line-color': CONTOUR_COLOR, 'line-width': 0.6, 'line-opacity': 0.75 },
+  },
+  {
+    id: 'contour-major', type: 'line', source: 'contours', 'source-layer': 'contours', minzoom: CONTOUR_MIN_ZOOM, layout: { visibility: 'none' },
+    filter: ['>=', ['get', 'level'], 1],
+    paint: { 'line-color': CONTOUR_COLOR, 'line-width': 1.2, 'line-opacity': 0.9 },
+  },
+  {
+    id: 'contour-label', type: 'symbol', source: 'contours', 'source-layer': 'contours', minzoom: 12,
+    filter: ['>=', ['get', 'level'], 1],
+    layout: {
+      visibility: 'none', 'symbol-placement': 'line', 'text-field': ['concat', ['to-string', ['get', 'ele']], 'm'] as never,
+      'text-font': [MAP_FONT], 'text-size': 10, 'symbol-spacing': 280,
+    },
+    paint: { 'text-color': CONTOUR_COLOR, 'text-halo-color': 'rgba(247, 245, 238, 0.9)', 'text-halo-width': 1.2 },
+  },
+];
+/** 등고선 층 (켜고 끄기용) */
+export const CONTOUR_LAYERS = CONTOUR_STYLE_LAYERS.map(l => l.id);
+
 /** 지형 고도 타일 범위 (gateway/gateway/dem.py, depth_i16.json 과 같게) */
-export const DEM_MAX_ZOOM = 11;
+export { DEM_MAX_ZOOM };
 const DEM_BOUNDS: [number, number, number, number] = [119.5, 31.0, 133.5, 41.8];
 /** 3D 에서만 보이는 층 */
 export const LAYERS_3D = ['hillshade', 'building-3d'];

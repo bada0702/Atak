@@ -8,6 +8,7 @@ import { staleness } from '../core/tactical';
 import { bearingDeg, circle, destination, distanceNm, pad3, type Fix } from '../geo';
 import { contactMotion, statusOf, type Ao, type Position, type SharedObject, type Target, type UavSortie } from '../types';
 import { areaKind, LINE_KINDS, lineKind, markerSvg, staleSvg, unitSvg } from './marks';
+import { contourSource } from './contours';
 import { buildStyle, LAYERS_3D, OSM_LAYER_IDS } from './style';
 import { circlePolygon, fmtArea, fmtLength, isCircle, lineLength, metersBetween, midpointAlong, polygonArea, ringCenter } from './measure';
 import { iconKey, isLob, TARGET_ICON_PX } from './ntds';
@@ -414,9 +415,11 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
 
   useEffect(() => {
     const ao = latest.current.ao;
+    const contours = contourSource(location.origin, () => latest.current.token);
+    contours.setup();
     const map = new MLMap({
       container: container.current!,
-      style: buildStyle(location.origin),
+      style: buildStyle(location.origin, contours.tilesUrl),
       center: ao ? [ao.lon, ao.lat] : [125.95, 37.45],
       zoom: ao ? 11 : 10.5,
       maxPitch: 0,
