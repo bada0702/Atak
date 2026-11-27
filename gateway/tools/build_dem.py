@@ -35,8 +35,12 @@ def tile_name(lat: int, lon: int) -> str:
     return f'N{lat:02d}E{lon:03d}'
 
 
-def write_tile(out_dir: Path, name: str, values: array, width: int, height: int) -> None:
-    """칸 하나를 압축해 쓰고 index.json 에 합친다."""
+def write_tile(out_dir: Path, name: str, values: array, width: int, height: int,
+               grid: dict | None = None) -> None:
+    """칸 하나를 압축해 쓰고 index.json 에 합친다.
+
+    grid: 첫 화소(북서) 중심 좌표와 간격 {'lon0','lat0','dx','dy'}. 없으면 칸을 width×height 로 똑같이 나눈 화소의 중심으로 본다.
+    (Copernicus 원본은 화소 중심이 정수 도 선에 놓이므로 실제 변환에서는 원본 좌표를 그대로 적는다 — 반 화소(15m) 어긋남 방지)"""
     d = out_dir / 'glo30'
     d.mkdir(parents=True, exist_ok=True)
     vals = array('h', values)
@@ -46,7 +50,7 @@ def write_tile(out_dir: Path, name: str, values: array, width: int, height: int)
     idx_path = d / 'index.json'
     idx = json.loads(idx_path.read_text(encoding='utf-8')) if idx_path.exists() else {'tiles': {}}
     idx['source'] = 'Copernicus GLO-30'
-    idx['tiles'][name] = {'width': width, 'height': height}
+    idx['tiles'][name] = {'width': width, 'height': height, **(grid or {})}
     idx_path.write_text(json.dumps(idx, ensure_ascii=False, sort_keys=True), encoding='utf-8')
 
 
@@ -64,14 +68,17 @@ def download(src: Path, lat: int, lon: int) -> Path | None:
     return path
 
 
-def convert(tif: Path) -> tuple[array, int, int]:
+def convert(tif: Path) -> tuple[array, int, int, dict]:
     import rasterio  # 준비 도구에서만 필요 — 게이트웨이·테스트는 rasterio 없이 돈다
 
     with rasterio.open(tif) as ds:
         band = ds.read(1, masked=True).filled(0)
         h, w = band.shape
         vals = array('h', (max(-32768, min(32767, int(round(float(v))))) for v in band.ravel()))
-    return vals, w, h
+        t = ds.transform
+        lon0, lat0 = t * (0.5, 0.5)
+        grid = {'lon0': lon0, 'lat0': lat0, 'dx': t.a, 'dy': -t.e}
+    return vals, w, h, grid
 
 
 def main() -> None:
@@ -91,8 +98,8 @@ def main() -> None:
             if tif is None or not tif.exists():
                 log.info('%s: 원본 없음 (바다) — 건너뜀', name)
                 continue
-            vals, w, h = convert(tif)
-            write_tile(a.out, name, vals, w, h)
+            vals, w, h, grid = convert(tif)
+            write_tile(a.out, name, vals, w, h, grid)
             log.info('%s: %dx%d 변환', name, w, h)
 
 

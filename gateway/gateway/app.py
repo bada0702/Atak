@@ -1133,7 +1133,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         if not (0 <= z <= DEM_MAX_ZOOM) or not (0 <= x < 2 ** z and 0 <= y < 2 ** z):
             raise HTTPException(404, '없는 타일')
         headers = {'Cache-Control': 'private, max-age=2592000'}
-        path = settings.tile_cache_dir / 'dem1' / str(z) / str(x) / f'{y}.png'
+        path = settings.tile_cache_dir / 'dem2' / str(z) / str(x) / f'{y}.png'
         if path.exists():
             return Response(path.read_bytes(), media_type='image/png', headers=headers)
         if not dem.available:
