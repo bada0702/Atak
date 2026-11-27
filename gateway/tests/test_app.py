@@ -237,6 +237,12 @@ def test_password_net_create_join_kick_delete(env):
     assert env.delete(f'/api/nets/{net_id}/members/{k3_id}', headers=flag).status_code == 200
     assert not env.store.is_net_member(net_id, k3_id)
 
+    # 개별 교신 삭제: 보낸 사람·지휘자만, 지운 교신은 망 기록에서 빠진다
+    assert env.put('/api/objects/m-2', headers=k2, json=msg).status_code == 200
+    assert env.delete('/api/objects/m-2', headers=k3).status_code == 403
+    assert env.delete('/api/objects/m-2', headers=k2).status_code == 200
+    assert [o['id'] for o in env.get(f'/api/nets/{net_id}/history', headers=flag).json()['items']] == ['m-1']
+
     # 삭제는 망 관리자만, 교신도 함께 지운다
     assert env.delete(f'/api/nets/{net_id}', headers=k2).status_code == 403
     assert env.delete(f'/api/nets/{net_id}', headers=flag).json()['removed_messages'] == 1

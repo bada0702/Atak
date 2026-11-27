@@ -308,6 +308,17 @@ function NetDelete({ name, onHold }: { name: string; onHold(): void }) {
   );
 }
 
+/** 교신 한 건의 삭제 단추 (보낸 사람·지휘자에게만 보인다). 모두의 화면에서 지워지므로 길게 눌러야 한다. */
+function MsgDelete({ onHold }: { onHold(): void }) {
+  return (
+    <HoldButton className="msg-del" ms={700} title="길게 눌러 이 교신 삭제 (모든 참여자에게서 지워집니다)" onHold={onHold}>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+      </svg>
+    </HoldButton>
+  );
+}
+
 /**
  * 팀원 관리(편성): 왼쪽에서 팀(제대)을 고르고, 오른쪽 대상 목록에서 팀원을 골라 그 팀에 넣는다.
  * 대상 목록에는 내가 지휘하는 제대(내 제대와 그 아래)에 속한 팀원이 오른다 —
@@ -555,12 +566,18 @@ export function Comms({ onClose }: { onClose?: () => void } = {}) {
     tac.token, tac.link.profile, 15_000);
   // 사용자 망: 참가 전에 오간 교신도 보이게 서버 기록과 합친다
   const netHist = useGateway<{ items: SharedObject[] }>(userNet ? `/api/nets/${userNet.id}/history` : null, tac.token, tac.link.profile, 30_000);
+  // 이 화면에서 지운 교신: 서버 기록(netHist)을 다시 받기 전까지 다시 나타나지 않게 거른다
+  const [removed, setRemoved] = useState<Set<string>>(() => new Set());
   const msgs = useMemo(() => {
     const m = new Map<string, SharedObject>();
-    for (const o of netHist.data?.items || []) m.set(o.id, o);
+    for (const o of netHist.data?.items || []) if (!removed.has(o.id)) m.set(o.id, o);
     for (const o of Object.values(tac.objects)) if (o.kind === 'msg' && o.data.channel === net.id) m.set(o.id, o);
     return [...m.values()].filter(o => o.data.channel === net.id).sort((a, b) => a.created_at.localeCompare(b.created_at));
-  }, [tac.objects, net.id, netHist.data]);
+  }, [tac.objects, net.id, netHist.data, removed]);
+  const removeMsg = (m: SharedObject) => {
+    setRemoved(s => new Set(s).add(m.id));
+    tac.del(m.id);
+  };
   const unread = (id: string) => Object.values(tac.objects).filter(o => o.kind === 'msg' && o.data.channel === id && o.author_id !== me.id
     && Date.now() - Date.parse(o.created_at) < 10 * 60_000).length;
   const scroller = useRef<HTMLDivElement>(null);
@@ -695,7 +712,10 @@ export function Comms({ onClose }: { onClose?: () => void } = {}) {
               </div>
             )) : msgs.map(m => (
               <div key={m.id} className={`msg ${m.author_id === me.id ? 'mine' : ''} ${m.data.emergency ? 'emergency' : ''} ${m.pending ? 'pending' : ''}`}>
-                <div className="msg-head"><b>{m.callsign || m.author_name}</b><span className="mono muted">{hhmm(m.created_at)}{m.pending ? ' · 대기' : ''}</span></div>
+                <div className="msg-head">
+                  <b>{m.callsign || m.author_name}</b><span className="mono muted">{hhmm(m.created_at)}{m.pending ? ' · 대기' : ''}</span>
+                  {tac.canEdit(m) && <MsgDelete onHold={() => removeMsg(m)} />}
+                </div>
                 {m.data.text && <div className="msg-text">{m.data.text}</div>}
                 {m.data.file && <VoiceClip url={m.data.file.url} mime={m.data.file.mime} />}
               </div>
