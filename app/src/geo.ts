@@ -15,12 +15,16 @@ export interface Fix {
 
 export interface GeoState { fix: Fix | null; error: string | null }
 
-/** 단말 GPS. HTTPS(또는 localhost)에서만 동작한다. */
-export function useGeolocation(): GeoState {
+/**
+ * 단말 GPS. HTTPS(또는 localhost)에서만 동작한다.
+ * background: Android 앱에서 화면이 꺼져도 위치를 받을지 (팀 공유 중일 때만). 브라우저는 무시.
+ */
+export function useGeolocation(background = false): GeoState {
   const [state, setState] = useState<GeoState>({ fix: null, error: null });
   useEffect(() => {
     if (isNative) {
       return watchNative(
+        background,
         l => setState({
           error: null,
           fix: { lat: l.latitude, lon: l.longitude, accuracy: l.accuracy, heading: l.bearing, speed: l.speed, time: l.time ?? Date.now() },
@@ -49,7 +53,7 @@ export function useGeolocation(): GeoState {
       { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 },
     );
     return () => navigator.geolocation.clearWatch(id);
-  }, []);
+  }, [background]);
   return state;
 }
 

@@ -4,3 +4,4 @@
 # 빌드 때 넣는 내부망 정보 (게이트웨이 주소·인증서)
 /src/main/res/raw/gateway_cert.pem
 /src/main/assets/capacitor.config.json
+/src/main/res/xml/network_security_config.xml

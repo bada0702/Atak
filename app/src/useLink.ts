@@ -236,12 +236,17 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
     if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(JSON.stringify({ op: 'profile', value: profile }));
   }, []);
 
-  /** 내 위치 보고 (연결돼 있을 때만 — 지난 위치는 다시 보낼 가치가 없다) */
-  const sendPos = useCallback((p: PosReport) => {
+  /**
+   * 내 위치 보고 (연결돼 있을 때만 — 지난 위치는 다시 보낼 가치가 없다).
+   * 앱 백그라운드 전송은 결과를 나중에 알 수 있으므로 Promise 로 돌려준다.
+   */
+  const sendPos = useCallback((p: PosReport): boolean | Promise<boolean> => {
     // 앱이 뒤로 가 있으면 WebSocket 이 묶이므로 네이티브 HTTP 로 보낸다
     if (isNative && document.hidden) {
-      void postPosNative(token, p);
-      return true;
+      return postPosNative(token, p).then(status => {
+        if (status === 401) unauthorized.current();
+        return status === 200;
+      });
     }
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ op: 'pos', ...p }));

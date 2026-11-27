@@ -8,15 +8,17 @@ export const isNative = Capacitor.isNativePlatform();
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation');
 
-/** 위치 감시 시작. 해제 함수를 돌려준다. */
-export function watchNative(onFix: (l: Location) => void, onError: (msg: string) => void): () => void {
+/**
+ * 위치 감시 시작. 해제 함수를 돌려준다.
+ * background=false 면 앱이 화면에 있을 때만 위치를 받는다 (포그라운드 서비스·알림 없음).
+ */
+export function watchNative(background: boolean, onFix: (l: Location) => void, onError: (msg: string) => void): () => void {
   let id: string | null = null;
   let stopped = false;
   BackgroundGeolocation.addWatcher(
     {
-      // 이 값이 있어야 백그라운드에서도 위치가 온다 (상단 알림으로 표시됨)
-      backgroundTitle: 'ATHENA 위치 공유 중',
-      backgroundMessage: '팀에 내 위치를 보내고 있습니다',
+      // 이 값이 있어야 백그라운드에서도 위치가 온다 (상단 알림으로 표시됨). 공유 중일 때만 넣는다
+      ...(background ? { backgroundTitle: 'ATHENA 위치 공유 중', backgroundMessage: '팀에 내 위치를 보내고 있습니다' } : {}),
       requestPermissions: true,
       stale: false,
       distanceFilter: 0,
@@ -34,6 +36,8 @@ export function watchNative(onFix: (l: Location) => void, onError: (msg: string)
   ).then(w => {
     if (stopped) void BackgroundGeolocation.removeWatcher({ id: w });
     else id = w;
+  }).catch(() => {
+    if (!stopped) onError('위치 추적을 시작하지 못했습니다');
   });
   return () => {
     stopped = true;
@@ -42,18 +46,22 @@ export function watchNative(onFix: (l: Location) => void, onError: (msg: string)
 }
 
 /**
- * 백그라운드에서는 WebView 의 네트워크(WebSocket 포함)가 5분쯤 뒤 묶이므로
- * 네이티브 HTTP 로 위치를 보낸다.
+ * 백그라운드에서는 WebView 의 네트워크(WebSocket 포함)가 5분쯤 뒤 묶이므로 네이티브 HTTP 로 보낸다.
+ * HTTP 상태 코드와 응답 본문을 돌려준다 (네트워크 오류는 status 0).
  */
-export async function postPosNative(token: string, body: object): Promise<boolean> {
+export async function postNative(path: string, token: string, body: object = {}): Promise<{ status: number; data: unknown }> {
   try {
     const res = await CapacitorHttp.post({
-      url: `${location.origin}/api/me/pos`,
+      url: `${location.origin}${path}`,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       data: body,
     });
-    return res.status === 200;
+    return { status: res.status, data: res.data };
   } catch {
-    return false;
+    return { status: 0, data: null };
   }
+}
+
+export async function postPosNative(token: string, body: object): Promise<number> {
+  return (await postNative('/api/me/pos', token, body)).status;
 }

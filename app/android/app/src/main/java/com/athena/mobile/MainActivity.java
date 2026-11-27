@@ -2,6 +2,7 @@ package com.athena.mobile;
 
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,10 +29,9 @@ public class MainActivity extends BridgeActivity {
         bridge.setWebViewClient(new BridgeWebViewClient(bridge) {
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-                if (trusted != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    Certificate c = error.getCertificate().getX509Certificate();
+                if (trusted != null) {
                     try {
-                        if (c != null && Arrays.equals(c.getEncoded(), trusted)) {
+                        if (Arrays.equals(encoded(error.getCertificate()), trusted)) {
                             handler.proceed();
                             return;
                         }
@@ -48,6 +48,16 @@ public class MainActivity extends BridgeActivity {
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
+    }
+
+    /** 인증서 DER. getX509Certificate() 는 Android 10+ 전용이라, 그 아래는 saveState 의 같은 바이트를 쓴다. */
+    private static byte[] encoded(SslCertificate sc) throws Exception {
+        if (sc == null) return null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Certificate c = sc.getX509Certificate();
+            return c == null ? null : c.getEncoded();
+        }
+        return SslCertificate.saveState(sc).getByteArray("x509-certificate");
     }
 
     private byte[] loadGatewayCert() {

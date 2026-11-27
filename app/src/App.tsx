@@ -30,7 +30,8 @@ import { distKm } from './features/missions';
 import { TaskSheet } from './features/TaskSheet';
 import { UavHud } from './features/UavHud';
 import { api } from './core/api';
-import { EMBED_ADMIN, forgetOffline, loadSession, refreshSession, saveSession } from './session';
+import { EMBED_ADMIN, forgetOffline, loadSession, refreshSession, refreshToken, saveSession, tokenExpiry } from './session';
+import { isNative, postNative } from './native';
 import { apolloTwin, contactMotion, isOwnShip, statusOf, targetLabel, TYPE_KO, type SessionInfo, type SharedObject, type Target } from './types';
 import Login from './ui/Login';
 import NavDial, { SCREENS, type ScreenKey } from './ui/NavDial';
@@ -133,6 +134,8 @@ type Radial = { x: number; y: number; items: RadialItem[]; title: string; subtit
 const DIAL_W = 72;
 const GAP = 6;
 const POS_INTERVAL = { lte: 3000, sat: 12000 };
+const RENEW_BEFORE_MS = 2 * 3_600_000; // 토큰 만료 2시간 전부터 갱신
+const RENEW_RETRY_MS = 5 * 60_000; // 갱신 실패 시 다시 시도하는 간격
 const POS_HEARTBEAT_MS = 20_000;
 
 /* 원형 메뉴 아이콘 */
@@ -175,13 +178,14 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     // 객체를 돌려준 응답만 반영한다 (삭제 응답 {success, id} 는 객체가 아니다)
     if (res && res.id && res.data && typeof res.data === 'object') applyLocal(res);
   });
-  const geo = useGeolocation();
   const now = useNow();
   const vp = useViewport();
   const map = useRef<MapHandle>(null);
 
   // 관리자 대시보드 안에서는 이 PC 위치를 팀에 보내지 않는 것이 기본 (단말 설정과 따로 기억)
   const [sharing, setSharing] = usePref(EMBED_ADMIN ? 'athena_admin_share' : 'athena_mobile_share', !EMBED_ADMIN);
+  // 공유를 끄면 앱의 백그라운드 위치 수집(포그라운드 서비스·알림)도 멈춘다
+  const geo = useGeolocation(sharing);
   const [theme, setTheme] = usePref<Theme>('athena_mobile_theme', 'dusk');
   const [navMode, setNavMode] = usePref<NavMode>('athena_nav_mode', 'walk');
   const [mySymbol, setMySymbol] = usePref('athena_mobile_symbol', 'per');
@@ -232,16 +236,52 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     ? { lat: geo.fix.lat, lon: geo.fix.lon, speed: (geo.fix.speed ?? 0) * 1.94384, heading: geo.fix.heading ?? 0, label: '내 위치' }
     : own ? { lat: own.latitude, lon: own.longitude, speed: own.speed ?? 0, heading: own.heading ?? 0, label: '자함' } : null;
 
+  // ── 토큰 자동 갱신 ──
+  // 장시간 임무 중 토큰이 만료되면 백그라운드 위치 보고가 끊기므로, 만료 전에 미리 새 토큰을 받는다.
+  // 화면이 꺼진 앱에서는 WebView 네트워크가 묶이므로 네이티브 HTTP 로 받는다.
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const onSessionRef = useRef(onSession);
+  onSessionRef.current = onSession;
+  const renewAt = useRef(0); // 마지막 시도 시각 (실패해도 RENEW_RETRY_MS 동안은 다시 묻지 않는다)
+  useEffect(() => {
+    const check = () => {
+      const s = sessionRef.current;
+      const exp = tokenExpiry(s.token);
+      const t = Date.now();
+      if (exp === null || exp <= t || exp - t > RENEW_BEFORE_MS || t - renewAt.current < RENEW_RETRY_MS) return;
+      renewAt.current = t;
+      const fresh: Promise<Partial<SessionInfo>> = isNative && document.hidden
+        ? postNative('/api/auth/refresh', s.token).then(r => {
+          if (r.status !== 200 || !r.data || typeof r.data !== 'object') throw new Error(`HTTP ${r.status}`);
+          return r.data as Partial<SessionInfo>;
+        })
+        : refreshToken(s.token);
+      // 실패(통신 단절 등)는 다음 확인 때 다시 시도한다. 폐기된 토큰은 위치 보고의 401 이 로그아웃시킨다
+      fresh.then(f => { if (sessionRef.current.token === s.token) onSessionRef.current({ ...sessionRef.current, ...f }); }).catch(() => {});
+    };
+    check();
+    const id = setInterval(check, 60_000);
+    document.addEventListener('visibilitychange', check);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', check); };
+  }, []);
+
   // ── 내 위치 보고 (팀 공유 · ATHENA 에는 올리지 않는다) ──
   const lastPos = useRef(0);
   const report = useCallback((force = false) => {
     if (!sharing || !geo.fix) return;
     const t = Date.now();
     if (!force && t - lastPos.current < POS_INTERVAL[link.profile]) return;
-    if (sendPos({
+    const sent = sendPos({
       lat: geo.fix.lat, lon: geo.fix.lon, accuracy: geo.fix.accuracy, heading: geo.fix.heading, speed: geo.fix.speed,
       symbol: mySymbol, state: mySos ? 'sos' : null,
-    })) lastPos.current = t;
+    });
+    if (sent === true) lastPos.current = t;
+    else if (sent instanceof Promise) {
+      // 보내는 동안 중복 전송을 막고, 실패하면 다음 위치에서 바로 다시 보낸다
+      lastPos.current = t;
+      void sent.then(ok => { if (!ok && lastPos.current === t) lastPos.current = 0; });
+    }
   }, [sharing, geo.fix, link.profile, sendPos, mySymbol, mySos]);
   useEffect(() => { report(); }, [report]);
   useEffect(() => { report(true); }, [mySos, mySymbol, link.online]); // eslint-disable-line react-hooks/exhaustive-deps
