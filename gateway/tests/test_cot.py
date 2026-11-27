@@ -136,3 +136,133 @@ def test_parse_ttl_clamped():
     assert parse_event(_xml(stale=-50), NOW)['ttl'] == 30
     assert parse_event(_xml(stale=86400), NOW)['ttl'] == 3600
     assert parse_event(_xml(iso='bad'), NOW)['ttl'] == 30
+
+
+# ── Cot 클래스 ──
+import asyncio  # noqa: E402
+import socket  # noqa: E402
+
+import pytest  # noqa: E402
+
+from gateway.multicast import ConfigError  # noqa: E402
+from gateway.targets import TargetBook  # noqa: E402
+
+
+def _cot(tmp_path, **kw):
+    from gateway.cot import Cot
+    book = kw.pop('book', None)
+    args = {'contacts': list, 'positions': list, 'removed': list, 'athena': list, **kw}
+    return Cot(tmp_path / 'cot.json', TargetBook() if book is None else book, **args)
+
+
+def _uids(sent):
+    return [ET.fromstring(b).get('uid') for b in sent]
+
+
+def test_validate():
+    from gateway.cot import validate
+    cfg = validate({})
+    assert cfg['group'] == '239.2.3.1' and cfg['port'] == 6969 and cfg['send_athena'] is False and cfg['enabled'] is False
+    with pytest.raises(ConfigError):
+        validate({'group': '10.0.0.1'})
+
+
+def test_disabled_opens_no_socket(tmp_path):
+    c = _cot(tmp_path)
+
+    async def run():
+        await c.start()
+    asyncio.run(run())
+    assert c.transport is None and c.status()['running'] is False
+
+
+def test_node_id_is_stable(tmp_path):
+    assert _cot(tmp_path).node == _cot(tmp_path).node and len(_cot(tmp_path).node) == 8
+
+
+def test_received_feeds_book_and_ignores_own(tmp_path):
+    book = TargetBook()
+    c = _cot(tmp_path, book=book)
+    c.received(_xml(detail='<contact callsign="BRAVO"/>'), ('10.0.0.5', 6969))
+    assert book.view(None)['atak-ANDROID-abc']['source_type'] == 'atak'
+    c.received(position_event(_pos(), c.node, NOW), ('10.0.0.6', 6969))
+    assert set(book.view(None)) == {'atak-ANDROID-abc'} and c.dropped == 1
+    c.received(_xml('t-x-d-d', uid='d1', detail='<link uid="ANDROID-abc"/>'), ('10.0.0.5', 6969))
+    assert book.view(None) == {}
+    c.config['receive'] = False
+    c.received(_xml(), ('10.0.0.5', 6969))
+    assert book.view(None) == {}
+
+
+def test_cap_new_uids(tmp_path, monkeypatch):
+    import gateway.cot as cot
+    monkeypatch.setattr(cot, 'MAX_ATAK_TARGETS', 2)
+    book = TargetBook()
+    c = _cot(tmp_path, book=book)
+    for uid in ('A1', 'A2', 'A3'):
+        c.received(_xml(uid=uid), ('h', 1))
+    assert set(book.view(None)) == {'atak-A1', 'atak-A2'}
+    c.received(_xml(uid='A1', lat=36.0), ('h', 1))
+    assert book.view(None)['atak-A1']['latitude'] == 36.0
+    assert c.status()['atak_targets'] == 2 and c.status()['warning']
+
+
+def test_object_changed_scope_and_delete(tmp_path):
+    sent = []
+    c = _cot(tmp_path)
+    c._send = sent.append
+    c.object_changed(_obj(affiliation='enemy'))
+    c.object_changed({**_obj(), 'scope': 'unit'})
+    c.object_changed({**_obj(), 'deleted': True})
+    types = [ET.fromstring(b).get('type') for b in sent]
+    assert types == ['a-h-G', 't-x-d-d', 't-x-d-d']
+    sent.clear()
+    c.config['send_contacts'] = False
+    c.object_changed(_obj())
+    c.object_changed({'id': 'l1', 'kind': 'line', 'scope': 'all', 'data': {}})
+    c.config['send_positions'] = False
+    c.position_changed(_pos())
+    assert sent == []
+    c.config['send_positions'] = True
+    c.position_changed(_pos())
+    assert _uids(sent) == [f'athena-{c.node}-pos-u1']
+
+
+def test_sync_all_sends_live_removed_and_athena(tmp_path):
+    sent = []
+    targets = [{'id': 't1', 'latitude': 37, 'longitude': 125, 'status': 'enemy'},
+               {'id': 'atak-x', 'latitude': 37, 'longitude': 125}, {'id': 'mobile-y', 'latitude': 37, 'longitude': 125}]
+    c = _cot(tmp_path, contacts=lambda: [_obj()], removed=lambda: ['c9'], positions=lambda: [_pos()], athena=lambda: targets)
+    c.config['send_athena'] = True
+    c._send = sent.append
+    c.sync_all()  # 이벤트 루프 밖이면 모두 바로 보낸다
+    n = c.node
+    assert set(_uids(sent)) == {f'athena-{n}-c1', f'athena-{n}-c9-del', f'athena-{n}-pos-u1', f'athena-{n}-t-t1'}
+
+
+def test_loopback_roundtrip(tmp_path):
+    """실제 소켓: 자기 것은 되돌아와도 안 들어가고, 다른 단말의 SA 는 들어온다 (멀티캐스트를 못 쓰면 건너뛴다)."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.bind(('', 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    book = TargetBook()
+    c = _cot(tmp_path, book=book, positions=lambda: [_pos()])
+
+    async def run():
+        st = await c.configure({'enabled': True, 'port': port})
+        if not st['running']:
+            pytest.skip(f"멀티캐스트 불가: {st['error']}")
+        await asyncio.sleep(0.2)
+        assert book.view(None) == {}  # 연결 때 보낸 내 위치가 되돌아와도 안 들어감
+        out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        out.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+        out.sendto(_xml(uid='ANDROID-zz'), ('239.2.3.1', port))
+        out.close()
+        for _ in range(40):
+            if 'atak-ANDROID-zz' in book.view(None):
+                break
+            await asyncio.sleep(0.05)
+        c.stop()
+    asyncio.run(run())
+    assert 'atak-ANDROID-zz' in book.view(None) and c.tx >= 1
