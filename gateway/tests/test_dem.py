@@ -130,3 +130,18 @@ def test_glo30_uses_recorded_pixel_grid(tmp_path):
     d = Dem(tmp_path)
     assert d.elevation(37.999, 126.0) == pytest.approx(0, abs=1)
     assert d.elevation(37.5, 126.5) == pytest.approx(300)
+
+
+def test_low_zoom_uses_gebco_not_glo30(tmp_path):
+    # 단계 8 이하는 화소가 GEBCO 간격만큼 커서 GLO-30 칸을 풀 이유가 없다 (칸을 계속 버렸다 다시 풀어 타일 하나에 수 분 걸림)
+    _grid(tmp_path)
+    write_tile(tmp_path, 'N37E126', array('h', [5000] * 4), 2, 2)
+    d = Dem(tmp_path)
+    assert max(v for r in _decode(d.tile_png(6, 54, 24)) for v in r) < 5000   # GEBCO 최고 1000m
+    assert not d._hi_cells                                                    # GLO-30 칸을 풀지 않음
+    assert max(v for r in _decode(d.tile_png(9, 435, 198)) for v in r) == 5000  # 단계 9 부터는 GLO-30
+
+
+def test_low_zoom_without_gebco_still_uses_glo30(tmp_path):
+    write_tile(tmp_path, 'N37E126', array('h', [5000] * 4), 2, 2)
+    assert max(v for r in _decode(Dem(tmp_path).tile_png(6, 54, 24)) for v in r) == 5000

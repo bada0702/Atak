@@ -20,6 +20,9 @@ from pathlib import Path
 TILE = 256
 MAX_ZOOM = 12  # GLO-30(약 30m) ≈ 단계 12 화소 크기. 그보다 자세한 단계는 지도가 늘려 쓴다
 GLO30_CACHE = 4  # 메모리에 둘 GLO-30 칸 수 (칸 하나 3600×3600 int16 ≈ 26MB)
+# 이 단계 이하는 화소(약 480m 이상)가 GEBCO 간격과 비슷해 GEBCO 를 쓴다. 타일 한 줄이 1° 칸 5~7개를 지나
+# 캐시(4칸)를 넘으면 칸을 계속 버렸다 다시 풀어 타일 하나에 수 분이 걸리기 때문이다 (GEBCO 가 없을 때만 GLO-30).
+GLO30_MIN_ZOOM = 9
 
 
 class Dem:
@@ -96,9 +99,9 @@ class Dem:
             self.error = f'{type(e).__name__}: {e}'
             return False
 
-    def elevation(self, lat: float, lon: float) -> float | None:
-        """쌍선형 보간 고도(m). GLO-30 이 있으면 그것, 없으면 GEBCO. 둘 다 밖이면 None."""
-        e = self._hi_elevation(lat, lon)
+    def elevation(self, lat: float, lon: float, hi: bool = True) -> float | None:
+        """쌍선형 보간 고도(m). GLO-30 이 있으면 그것(hi=False 면 건너뜀), 없으면 GEBCO. 둘 다 밖이면 None."""
+        e = self._hi_elevation(lat, lon) if hi else None
         if e is not None or not self._load():
             return e
         m, g = self.meta, self._grid
@@ -112,6 +115,7 @@ class Dem:
     def tile_png(self, z: int, x: int, y: int, sea: bool = False) -> bytes:
         if not self.available:
             raise RuntimeError(self.error or '고도 자료 없음')
+        hi = z >= GLO30_MIN_ZOOM or not self._load()
         n = 2 ** z
         lons = [(x + (i + 0.5) / TILE) / n * 360 - 180 for i in range(TILE)]
         rows = []
@@ -119,7 +123,7 @@ class Dem:
             lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + (j + 0.5) / TILE) / n))))
             row = bytearray(b'\x00')  # PNG 필터: 없음
             for lon in lons:
-                e = self.elevation(lat, lon)
+                e = self.elevation(lat, lon, hi)
                 if e is None or (not sea and e < 0):
                     e = 0.0
                 v = int(round((e + 32768) * 256))
