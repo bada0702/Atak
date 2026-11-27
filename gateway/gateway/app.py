@@ -26,6 +26,7 @@ from .config import Settings
 from .dem import Dem, MAX_ZOOM as DEM_MAX_ZOOM
 from .direct import DirectProvider
 from .store import ECHELON_KO, ROLES, Forbidden, Store, StoreError, public_unit, public_user
+from .cot import Cot
 from .multicast import ConfigError, Multicast
 from .targets import NM_M, TargetBook, apply, diff, distance_nm
 from .upstream import Upstream
@@ -321,7 +322,20 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     mcast = Multicast(settings.data_dir / 'multicast.json', upstream,
                       contacts=lambda: store.live_objects('contact', 'all') + store.live_objects('marker', 'all'), positions=lambda: list(positions.items.values()),
                       removed=store.removed_mobile_targets, is_own=_own_mobile_id(store))
-    positions.on_update = mcast.position_changed
+    cot = Cot(settings.data_dir / 'cot.json', book,
+              contacts=lambda: store.live_objects('contact', 'all') + store.live_objects('marker', 'all'),
+              positions=lambda: list(positions.items.values()), removed=store.removed_mobile_targets,
+              athena=lambda: list(book.view(None).values()))
+
+    def object_changed(obj: dict) -> None:
+        """공유 객체가 바뀌면 ATHENA 멀티캐스트와 ATAK CoT 양쪽에 알린다."""
+        mcast.object_changed(obj)
+        cot.object_changed(obj)
+
+    def position_changed(pos: dict) -> None:
+        mcast.position_changed(pos)
+        cot.position_changed(pos)
+    positions.on_update = position_changed
     files_dir = settings.data_dir / 'files'
     files_dir.mkdir(parents=True, exist_ok=True)
     dem = Dem(settings.dem_dir)
@@ -332,7 +346,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
 
     def apollo_changed(changed: list[dict]) -> None:
         for obj in changed:
-            mcast.object_changed(obj)
+            object_changed(obj)
         now = time.monotonic()
         if changed or now - apollo_notified[0] >= APOLLO_NOTIFY_S:
             apollo_notified[0] = now
@@ -349,7 +363,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                 continue
             try:
                 for obj in uav.tick():
-                    mcast.object_changed(obj)
+                    object_changed(obj)
             except Exception:
                 log.exception('uav tick 실패')
             hub.notify()
@@ -361,10 +375,12 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         uav_task = asyncio.create_task(uav_loop())
         apollo_task = asyncio.create_task(apollo.run(apollo_changed)) if start_upstream and settings.apollo_ws_url else None
         await mcast.start()
+        await cot.start()
         try:
             yield
         finally:
             mcast.stop()
+            cot.stop()
             if task:
                 task.cancel()
             uav_task.cancel()
@@ -375,6 +391,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     app = FastAPI(title='ATHENA Mobile Gateway', lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.store, app.state.book, app.state.upstream, app.state.signer = store, book, upstream, signer
     app.state.hub, app.state.positions, app.state.mcast, app.state.uav = hub, positions, mcast, uav
+    app.state.cot = cot
     app.add_middleware(GZipMiddleware, minimum_size=512)
 
     @app.middleware('http')
@@ -522,6 +539,20 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         except ConfigError as e:
             raise HTTPException(400, str(e)) from e
 
+    # ── ATAK CoT 연동 (보기는 누구나, 바꾸기는 관리자만) ──
+    @app.get('/api/cot')
+    async def cot_status(user: dict = Depends(current_user)):
+        return cot.status()
+
+    @app.put('/api/cot')
+    async def cot_configure(body: dict, user: dict = Depends(current_user)):
+        if user['role'] != 'admin':
+            raise HTTPException(403, 'ATAK 연동 설정은 관리자만 바꿀 수 있습니다')
+        try:
+            return await cot.configure(body)
+        except ConfigError as e:
+            raise HTTPException(400, str(e)) from e
+
     # ── ATHENA 서버 설정 (관리자 대시보드) — 저장하면 재시작 없이 바로 적용 ──
     def athena_settings_view() -> dict:
         saved = athena_config.load(settings.data_dir)
@@ -651,7 +682,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         obj, changed = guard(store.put_object, user, obj_id, body.kind, body.data, body.scope)
         if changed:
             hub.notify()
-            mcast.object_changed(obj)
+            object_changed(obj)
         return obj
 
     @app.put('/api/objects/{obj_id}/relay')
@@ -659,7 +690,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         obj, changed = guard(store.relay_object, user, obj_id, body.kind, body.data, body.scope, body.author_id)
         if changed:
             hub.notify()
-            mcast.object_changed(obj)
+            object_changed(obj)
         return obj
 
     @app.delete('/api/objects/{obj_id}')
@@ -668,7 +699,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         if obj is None:
             return {'success': True, 'id': obj_id}  # 이미 없으면 성공 (재전송)
         hub.notify()
-        mcast.object_changed(obj)
+        object_changed(obj)
         return {'success': True, 'id': obj_id}
 
     @app.post('/api/objects/{obj_id}/ack')

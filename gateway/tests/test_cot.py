@@ -266,3 +266,33 @@ def test_loopback_roundtrip(tmp_path):
         c.stop()
     asyncio.run(run())
     assert 'atak-ANDROID-zz' in book.view(None) and c.tx >= 1
+
+
+# ── 게이트웨이 연결 · /api/cot ──
+from test_app import auth_header, env  # noqa: E402,F401  (픽스처 재사용)
+
+
+def test_api_admin_only_and_validation(env):  # noqa: F811
+    flag = auth_header(env, 'flag')
+    assert env.get('/api/cot', headers=flag).json()['config']['group'] == '239.2.3.1'
+    assert env.put('/api/cot', headers=flag, json={'enabled': False}).status_code == 403
+    env.store.set_role('flag', 'admin')
+    admin = auth_header(env, 'flag')
+    assert env.put('/api/cot', headers=admin, json={'group': '10.0.0.1'}).status_code == 400
+    res = env.put('/api/cot', headers=admin, json={'enabled': False, 'port': 6970, 'send_athena': True})
+    assert res.status_code == 200 and res.json()['config']['port'] == 6970 and not res.json()['running']
+    assert env.get('/api/cot', headers=admin).json()['config']['send_athena'] is True
+
+
+def test_object_changes_reach_cot(env):  # noqa: F811
+    sent = []
+    cot = env.app.state.cot
+    cot._send = sent.append
+    k2 = auth_header(env, 'k2')
+    body = {'kind': 'contact', 'scope': 'all', 'data': {'geom': {'type': 'Point', 'coordinates': [126.0, 37.4]}, 'affiliation': 'enemy'}}
+    assert env.put('/api/objects/c-1', headers=k2, json=body).status_code == 200
+    assert env.delete('/api/objects/c-1', headers=k2).status_code == 200
+    assert [ET.fromstring(b).get('type') for b in sent] == ['a-h-G', 't-x-d-d']
+    sent.clear()
+    assert env.post('/api/me/pos', headers=k2, json={'lat': 37.4, 'lon': 126.0}).status_code == 200
+    assert _uids(sent) == [f'athena-{cot.node}-pos-' + env.store.list_users()[[u['username'] for u in env.store.list_users()].index('k2')]['id']]
