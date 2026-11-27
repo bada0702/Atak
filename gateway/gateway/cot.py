@@ -1,0 +1,114 @@
+"""ATAK 연동 (CoT, 망 안 멀티캐스트).
+
+현장 ATAK 단말과 위치·표적을 주고받는다. ATAK 의 기본 SA 그룹(239.2.3.1:6969, UDP)에 CoT XML(TAK protocol v0)을 보내고 받는다.
+- 보내기: 팀원 위치, 공유 범위 '전체'인 접촉 보고·마커, (설정 시) ATHENA 표적. 지우거나 '내 계통만'으로 바꾸면 삭제(t-x-d-d)를 보낸다.
+- 받기: ATAK 단말의 위치와 그 단말이 찍은 표적·지점을 읽기 전용 표적('atak-<uid>')으로 표적 목록에 넣는다. 저장하지 않는다.
+- CoT 는 평문이다. 망(무전기) 자체 암호화가 있는 곳에서만 켠다.
+설계: docs/superpowers/specs/2026-11-28-cot-atak-design.md
+"""
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+
+from .multicast import MARKER_KO, TYPE_BY_SYMBOL
+
+STALE_POS_S = 120
+STALE_OBJ_S = 600
+STALE_TARGET_S = 120
+UNKNOWN = '9999999'  # CoT 관례: 고도·오차를 모름
+
+# 표적 종류 → CoT 차원 글자
+DIMENSION = {'aircraft': 'A', 'ship': 'S', 'submarine': 'U', 'space': 'P'}
+# 우리 피아 값 → CoT 피아 글자 (ATHENA 의 danger 도 적)
+AFFILIATION = {'friendly': 'f', 'enemy': 'h', 'danger': 'h', 'neutral': 'n'}
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.') + f'{int(ts * 1000) % 1000:03d}Z'
+
+
+def uid_for_object(node: str, obj_id: str) -> str:
+    return f'athena-{node}-{obj_id}'
+
+
+def _cot_type(affiliation: str | None, symbol: str | None, unit: bool) -> str:
+    """피아·부호 → CoT type. 지상이면서 부대 부호면(또는 팀원 위치면) G-U-C."""
+    aff = AFFILIATION.get(str(affiliation or ''), 'u')
+    dim = DIMENSION.get(TYPE_BY_SYMBOL.get(str(symbol or ''), 'land'), 'G')
+    return f'a-{aff}-{dim}' + ('-U-C' if dim == 'G' and unit else '')
+
+
+def _event(uid: str, cot_type: str, how: str, now: float, stale_s: float,
+           lat: float, lon: float, ce=None, callsign: str | None = None) -> tuple[ET.Element, ET.Element]:
+    ev = ET.Element('event', {'version': '2.0', 'uid': uid, 'type': cot_type, 'how': how,
+                              'time': _iso(now), 'start': _iso(now), 'stale': _iso(now + stale_s)})
+    ET.SubElement(ev, 'point', {'lat': str(lat), 'lon': str(lon), 'hae': UNKNOWN,
+                                'ce': str(round(ce)) if isinstance(ce, (int, float)) else UNKNOWN, 'le': UNKNOWN})
+    detail = ET.SubElement(ev, 'detail')
+    if callsign:
+        ET.SubElement(detail, 'contact', {'callsign': callsign})
+    return ev, detail
+
+
+def _bytes(ev: ET.Element) -> bytes:
+    return ET.tostring(ev, encoding='utf-8', xml_declaration=True)
+
+
+def position_event(pos: dict, node: str, now: float) -> bytes:
+    """팀원 위치(Positions 항목) → ATAK 아군 SA."""
+    ev, detail = _event(f"athena-{node}-pos-{pos['user_id']}", _cot_type('friendly', pos.get('symbol'), True), 'm-g',
+                        now, STALE_POS_S, pos['lat'], pos['lon'], pos.get('accuracy'),
+                        pos.get('callsign') or pos.get('display_name'))
+    ET.SubElement(detail, '__group', {'name': 'Cyan', 'role': 'Team Member'})
+    track = {}
+    if isinstance(pos.get('heading'), (int, float)):
+        track['course'] = str(round(pos['heading']))
+    if isinstance(pos.get('speed'), (int, float)):
+        track['speed'] = str(float(pos['speed']))  # CoT 속력은 m/s
+    if track:
+        ET.SubElement(detail, 'track', track)
+    return _bytes(ev)
+
+
+def object_event(obj: dict, node: str, now: float) -> bytes | None:
+    """접촉 보고·마커 → CoT 표적. 위치가 점이 아니면 None. 마커는 피아가 없어 미상 지상 지점."""
+    d = obj.get('data') or {}
+    geom = d.get('geom') or {}
+    if geom.get('type') != 'Point':
+        return None
+    lon, lat = geom['coordinates'][:2]
+    if obj.get('kind') == 'marker':
+        cot_type = 'a-u-G'
+        name = str(d.get('label') or MARKER_KO.get(str(d.get('icon')), '마커'))
+    else:
+        cot_type = _cot_type(d.get('affiliation'), d.get('symbol'), bool(d.get('symbol')))
+        name = str(d.get('label') or '접촉 보고')
+    ev, _ = _event(uid_for_object(node, obj['id']), cot_type, 'h-g-i-g-o', now, STALE_OBJ_S, lat, lon, None, name[:40])
+    return _bytes(ev)
+
+
+def target_event(t: dict, node: str, now: float) -> bytes | None:
+    """ATHENA 표적(slim 형식) → CoT 표적."""
+    try:
+        lat, lon = float(t['latitude']), float(t['longitude'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    dim_type = DIMENSION.get(str(t.get('type') or ''), 'G')
+    cot_type = f"a-{AFFILIATION.get(str(t.get('status') or ''), 'u')}-{dim_type}"
+    ev, detail = _event(f"athena-{node}-t-{t['id']}", cot_type, 'm-g', now, STALE_TARGET_S, lat, lon, None,
+                        str(t.get('name') or t['id'])[:40])
+    track = {}
+    if isinstance(t.get('heading'), (int, float)):
+        track['course'] = str(round(t['heading']))
+    if isinstance(t.get('speed'), (int, float)):
+        track['speed'] = str(round(t['speed'] / 1.94384, 2))  # 표적 속력은 노트 → m/s
+    if track:
+        ET.SubElement(detail, 'track', track)
+    return _bytes(ev)
+
+
+def delete_event(uid: str, now: float) -> bytes:
+    """ATAK 에서 uid 표적을 지우게 한다."""
+    ev, detail = _event(f'{uid}-del', 't-x-d-d', 'h-g-i-g-o', now, 20, 0.0, 0.0)
+    ET.SubElement(detail, 'link', {'uid': uid, 'relation': 'none', 'type': 'none'})
+    ET.SubElement(detail, '__forcedelete')
+    return _bytes(ev)
