@@ -39,6 +39,8 @@ MOBILE_PREFIX = 'mobile-'
 MAX_PACKET = 60_000
 KN_PER_MS = 1.94384
 REFRESH_S = 10.0  # 모바일 표적·위치 주기 재전송 간격(초)
+# 전체 재전송 패킷 사이 간격(초). Wi-Fi 는 멀티캐스트를 재전송하지 않아 몰아 보내면 AP 큐에서 많이 빠진다
+SEND_GAP_S = 0.05
 PEER_TTL_S = 60.0  # 다른 모바일 게이트웨이 표적: 이만큼 재전송이 없으면 내린다(초)
 # 다른 ATHENA 표적: ATHENA 는 바뀔 때만 보내므로 SYNC_REQUEST_S 마다 전체 재전송을 요청해 새로 고치고,
 # ATHENA_TTL_S 동안 소식이 없으면(그 ATHENA 가 꺼졌으면) 내린다
@@ -179,6 +181,7 @@ class Multicast:
         self.last_rx_from: str | None = None
         self.refresh_s = REFRESH_S
         self._refresh_task: asyncio.Task | None = None
+        self._pace_task: asyncio.Task | None = None
         self.iface_in_use: str | None = None  # 실제로 그룹에 참가한 인터페이스 (자동이면 고른 주소)
         self.warning: str | None = None       # 설정한 인터페이스가 이 PC 주소가 아니어서 자동으로 바꿨을 때
         self._last_sync_req = 0.0
@@ -248,6 +251,9 @@ class Multicast:
         if self._refresh_task:
             self._refresh_task.cancel()
             self._refresh_task = None
+        if self._pace_task:
+            self._pace_task.cancel()
+            self._pace_task = None
         if self.transport:
             self.transport.close()
             self.transport = None
@@ -384,12 +390,31 @@ class Multicast:
             self._upsert(position_target(pos))
 
     def sync_all(self) -> None:
+        msgs = []
         if self.config['send_contacts']:
             for obj in self.contacts():
-                self._upsert(contact_target(obj))
+                if t := contact_target(obj):
+                    msgs.append({'action': 'upsert', 'target': t, 'from_ares': False})
             # 삭제도 한 번만 보내면 그때 꺼져 있던 ATHENA 에 표적이 남는다
             for obj_id in self.removed():
-                self._delete(MOBILE_PREFIX + obj_id)
+                tid = MOBILE_PREFIX + obj_id
+                msgs.append({'action': 'delete', 'id': tid, 'target_id': tid})
         if self.config['send_positions']:
             for pos in self.positions():
-                self._upsert(position_target(pos))
+                msgs.append({'action': 'upsert', 'target': position_target(pos), 'from_ares': False})
+        if self._pace_task:
+            self._pace_task.cancel()  # 새 전체 목록이 이전 것을 대신한다
+            self._pace_task = None
+        if not msgs:
+            return
+        self._send(msgs[0])
+        try:
+            self._pace_task = asyncio.get_running_loop().create_task(self._send_paced(msgs[1:]))
+        except RuntimeError:  # 이벤트 루프 밖(테스트 등)이면 나머지도 바로 보낸다
+            for msg in msgs[1:]:
+                self._send(msg)
+
+    async def _send_paced(self, msgs: list[dict]) -> None:
+        for msg in msgs:
+            await asyncio.sleep(SEND_GAP_S)
+            self._send(msg)

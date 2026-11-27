@@ -177,6 +177,28 @@ def test_sync_resends_deletes(tmp_path):
     assert [(x['action'], x['id']) for x in sent] == [('delete', 'mobile-c9'), ('delete', 'mobile-m7')]
 
 
+def test_sync_all_paces_packets(tmp_path):
+    """Wi-Fi 멀티캐스트 손실을 줄이려고 전체 재전송을 한꺼번에 보내지 않고 간격을 두어 보낸다."""
+    import time
+    from gateway import multicast
+    times = []
+    contacts = [{'id': f'c{i}', 'kind': 'contact', 'scope': 'all', 'updated_at': 't',
+                 'data': {'geom': {'type': 'Point', 'coordinates': [126.0, 37.0]}}} for i in range(3)]
+
+    async def run():
+        m = Multicast(tmp_path / 'm.json', Upstream('ws://127.0.0.1:1/ws', False, TargetBook()),
+                      contacts=lambda: contacts, positions=list)
+        m.config['send_contacts'] = True
+        m._send = lambda msg: times.append(time.monotonic())
+        m.sync_all()
+        assert len(times) == 1  # 첫 패킷은 바로
+        await asyncio.sleep(multicast.SEND_GAP_S * 3 + 0.1)
+
+    asyncio.run(run())
+    assert len(times) == 3
+    assert all(b - a >= multicast.SEND_GAP_S * 0.8 for a, b in zip(times, times[1:]))
+
+
 def test_store_removed_mobile_targets(tmp_path):
     from gateway.auth import hash_password
     from gateway.store import Store
