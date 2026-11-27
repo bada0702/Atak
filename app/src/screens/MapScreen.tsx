@@ -240,7 +240,12 @@ export default function MapScreen(p: Props) {
                     <button type="button" className={`contact ${alertRow ? 'hot' : ''}`} style={{ ['--st' as string]: st.color }}
                       onClick={() => p.onSelect(t.id)}>
                       <TypeGlyph t={t} />
-                      <span className="c-name">{isOwnShip(t) ? '자함' : t.source_type === 'contact' ? `${t.tn || 'TN 대기'} ${t.name}` : targetLabel(t)} <em>{st.ko}{t.source_type === 'contact' ? ' · 접촉 보고' : ''}</em></span>
+                      {/* 표적부호만으로는 어떤 표적인지 알 수 없어 TN과 이름을 함께 보인다 (좁으면 두 줄) */}
+                      <span className="c-name">
+                        <b>{isOwnShip(t) ? '자함' : t.source_type === 'contact' ? `${t.tn || 'TN 대기'} ${t.name}`
+                          : t.tn && t.name && t.name !== t.tn ? `${t.tn} ${t.name}` : targetLabel(t)}</b>
+                        <em>{st.ko}{t.source_type === 'contact' ? ' · 접촉 보고' : ''}</em>
+                      </span>
                       {distNm != null && (
                         <span className="c-dist mono" title={`${p.reference?.label || '내 위치'}로부터 ${distNm.toFixed(2)}NM`}>
                           {distNm < 10 ? distNm.toFixed(1) : Math.round(distNm)}<small>NM</small>

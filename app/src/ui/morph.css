@@ -662,3 +662,23 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
   .app:not(.aside-collapsed) .map-controls:not(.folded) button { width: 34px !important; height: 34px !important; }
   .app:not(.aside-collapsed) .map-controls:not(.folded) .mc-fold { grid-column: 1 / -1; width: 100% !important; height: 20px !important; }
 }
+
+/* 상황 요약 표적 행: TN + 이름을 두 줄까지 감싸 보이고, 상태는 그 아래 작은 글씨로 */
+.contact { height: auto; min-height: 40px; padding-top: 4px; padding-bottom: 4px; gap: 6px; }
+.c-name { display: flex; flex-direction: column; gap: 1px; white-space: normal; }
+.c-name b { font-size: 11px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.c-name em { font-size: 9.5px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 가로 화면: 상황 요약을 화면 오른쪽 끝에 붙인다 (안전 영역 여백만큼 왼쪽으로 밀려 나오지 않게) */
+@media (orientation: landscape) {
+  .aside { right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .app:not(.aside-collapsed) .map-hud { right: calc(var(--aside) + var(--gap)); }
+  .app:not(.aside-collapsed) { --hud-r: calc(var(--aside) + var(--gap)); }
+}
+
+/* 세로 화면: 상황 요약을 펼쳤을 때 날씨 띠·OWN 카드가 패널과 위쪽 손잡이(26px)를 가리지 않게 그 위로 올린다 */
+@media (orientation: portrait) {
+  .app:not(.aside-collapsed) .map-hud { bottom: calc(45% + var(--gap) + var(--safe-b) + 30px); }
+  .app:not(.aside-collapsed) { --hud-b: calc(45% + var(--gap) + var(--safe-b) + 54px); }
+}
