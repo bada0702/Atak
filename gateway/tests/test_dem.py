@@ -88,6 +88,7 @@ def test_api_serves_and_caches_dem_tile(tmp_path):
         res = c.get('/tiles/dem/0/0/0', headers=h)
         assert res.status_code == 200 and res.headers['content-type'] == 'image/png' and res.content[:4] == b'\x89PNG'
         assert (tmp_path / 'tiles' / 'dem2' / '0' / '0' / '0.png').exists()
+        assert c.get('/tiles/dem/0/0/0?v=2', headers=h).status_code == 200  # 단말은 자료 판을 주소에 붙인다
         assert c.get('/tiles/dem/12/0/0', headers=h).status_code == 200  # GLO-30 30m ≈ 단계 12
         assert c.get('/tiles/dem/13/0/0', headers=h).status_code == 404  # 자료보다 자세한 단계
         assert c.get('/tiles/dem/1/5/0', headers=h).status_code == 404
