@@ -498,7 +498,7 @@
 .app { --hud-r: calc(var(--aside) + var(--gap) * 2 + var(--safe-r)); --hud-b: calc(var(--gap) + var(--safe-b)); }
 .app.aside-collapsed { --hud-r: calc(var(--gap) + var(--safe-r) + 50px); }
 @media (orientation: portrait) {
-  .app { --hud-r: calc(var(--gap) + var(--safe-r)); --hud-b: calc(32% + var(--gap) + 24px); }
+  .app { --hud-r: calc(var(--gap) + var(--safe-r)); --hud-b: calc(45% + var(--gap) + 24px); }
   /* 세로 화면 손잡이는 아래 패널 위쪽 가운데라 오른쪽을 비울 필요가 없다 — 지도 조작 버튼을 끝에 붙인다 */
   .app.aside-collapsed { --hud-r: calc(var(--gap) + var(--safe-r)); --hud-b: calc(var(--gap) + var(--safe-b) + 30px); }
 }

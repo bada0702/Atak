@@ -638,3 +638,27 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
 .sync .panel > .actions { justify-content: flex-end; margin-top: 10px; }
 .sync .panel > .actions .btn { flex: 0 0 auto; min-width: 130px; padding-left: 18px; padding-right: 18px; }
 @media (max-width: 760px) { .sync .page-body { grid-template-columns: 1fr; } }
+
+/* ── 지도 조작 기둥: 접기 단추 · 높이가 낮은 화면(가로 휴대폰)에서는 두 줄 ── */
+.map-controls .mc-fold { height: 22px !important; color: var(--faint); }
+.map-controls .mc-fold svg { width: 16px !important; height: 16px !important; }
+.map-controls.folded .mc-fold { height: 34px !important; color: var(--dim); }
+@media (max-height: 560px) {
+  .app .map-controls:not(.folded) { display: grid; grid-template-columns: repeat(2, 34px); gap: 2px !important; }
+  .app .map-controls:not(.folded) button { width: 34px !important; height: 34px !important; }
+  .app .map-controls:not(.folded) .mc-fold { grid-column: 1 / -1; width: 100% !important; height: 20px !important; }
+}
+
+/* 상단 상태 막대: 왼쪽 항법 다이얼 쪽으로 조금 더 붙인다 */
+.map-hud .statusbar { left: -14px; right: 20px; }
+
+/* 가로 휴대폰(높이 낮음): 상황 요약 패널을 좁혀 지도를 더 보이게 */
+@media (orientation: landscape) and (max-height: 560px) {
+  :root { --aside: 176px; }
+}
+/* 세로 화면에서 상황 요약을 펼치면 지도 칸이 낮아지므로 조작 기둥을 두 줄로 */
+@media (orientation: portrait) {
+  .app:not(.aside-collapsed) .map-controls:not(.folded) { display: grid; grid-template-columns: repeat(2, 34px); gap: 2px !important; }
+  .app:not(.aside-collapsed) .map-controls:not(.folded) button { width: 34px !important; height: 34px !important; }
+  .app:not(.aside-collapsed) .map-controls:not(.folded) .mc-fold { grid-column: 1 / -1; width: 100% !important; height: 20px !important; }
+}
