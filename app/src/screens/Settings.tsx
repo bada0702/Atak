@@ -160,7 +160,7 @@ export default function Settings({ onClose, mapBounds }: { onClose?: () => void;
       </>}
 
       {/* ATHENA 연동: 본체 연결·연결 상태·멀티캐스트·AI 를 한 곳에 (본체 연결·상태·AI 는 관리자만) */}
-      {tab === 'link' && (role === 'admin' ? <ServerPanel multicast={<MulticastPanel />} /> : <MulticastPanel />)}
+      {tab === 'link' && (role === 'admin' ? <ServerPanel multicast={<><MulticastPanel /><CotPanel /></>} /> : <><MulticastPanel /><CotPanel /></>)}
 
       {tab === 'post' && (
       <section className="lg panel">
@@ -314,6 +314,105 @@ function MulticastPanel() {
         <div className="actions">
           {st?.config.enabled && <button type="button" className="btn" disabled={busy} onClick={() => apply(false)}>연결 해제</button>}
           <button type="button" className="btn btn-primary" disabled={busy || !form} onClick={() => apply(true)}>{st?.config.enabled ? '다시 연결' : '연결'}</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+interface CotConfig {
+  enabled: boolean; group: string; port: number; iface: string; ttl: number;
+  send_positions: boolean; send_contacts: boolean; send_athena: boolean; receive: boolean;
+}
+interface CotStatus {
+  config: CotConfig; running: boolean; error: string | null; warning: string | null;
+  rx: number; tx: number; dropped: number; atak_targets: number; last_rx_age_s: number | null;
+  iface_in_use?: string | null; local_ips?: string[];
+}
+const COT_FLAGS: { k: 'send_positions' | 'send_contacts' | 'send_athena' | 'receive'; label: string }[] = [
+  { k: 'send_positions', label: '팀원 위치 보내기' }, { k: 'send_contacts', label: '접촉 보고·마커 보내기' },
+  { k: 'send_athena', label: 'ATHENA 표적 보내기' }, { k: 'receive', label: 'ATAK 에서 받기' },
+];
+
+/**
+ * ATAK 연동 (CoT, 망 안 멀티캐스트). 게이트웨이가 ATAK 기본 SA 그룹으로 위치·표적을 주고받는다.
+ * 게이트웨이 전체 설정이라 관리자만 바꾸고, 다른 사용자는 상태만 본다.
+ */
+function CotPanel() {
+  const tac = useTac();
+  const admin = tac.session.user.role === 'admin';
+  const [rev, setRev] = useState(0);
+  const { data: st } = useGateway<CotStatus>(`/api/cot?r=${rev}`, tac.token, tac.link.profile, 5000);
+  const [form, setForm] = useState<CotConfig | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (st && !form) setForm(st.config); }, [st, form]);
+  const f = form || st?.config;
+
+  const apply = async (enabled: boolean) => {
+    if (!form) return;
+    setBusy(true);
+    try {
+      const res = await api<CotStatus>(tac.token, '/api/cot', { method: 'PUT', body: JSON.stringify({ ...form, port: Number(form.port), ttl: Number(form.ttl), enabled }) });
+      setForm(res.config);
+      setRev(r => r + 1);
+      tac.toast(!enabled ? 'ATAK 연동 끔' : res.running ? `ATAK 연동 · ${res.config.group}:${res.config.port}` : res.error || '연결 실패', !enabled || res.running ? 'ok' : 'bad');
+    } catch (e) {
+      tac.toast(e instanceof ApiError ? e.message : String(e), 'bad');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const state = !st ? '확인 중' : st.running ? '연결됨' : st.error ? '오류' : '꺼짐';
+  return (
+    <section className="lg panel">
+      <Eyebrow right={<span className={`badge ${st?.running ? 'live' : st?.error ? 'order' : 'off'}`}>{state}</span>}>COT · ATAK 연동</Eyebrow>
+      <div className="scroll">
+        {f && (
+          <>
+            <div className="fld-grid">
+              <Field label="멀티캐스트 주소" hint="ATAK 기본 239.2.3.1">
+                <input className="fld-input mono" value={f.group} disabled={!admin} inputMode="decimal" placeholder="239.2.3.1"
+                  onChange={e => setForm({ ...f, group: e.target.value })} />
+              </Field>
+              <Field label="포트" hint="ATAK 기본 6969">
+                <input className="fld-input mono" value={String(f.port)} disabled={!admin} inputMode="numeric"
+                  onChange={e => setForm({ ...f, port: e.target.value.replace(/\D/g, '') as unknown as number })} />
+              </Field>
+              <Field label="인터페이스 IP" hint={`비우면 자동${st?.running ? ` (사용 중: ${st.iface_in_use || '기본'})` : ''}. ATAK 단말과 같은 망의 이 PC 주소`}>
+                <input className="fld-input mono" value={f.iface} disabled={!admin} inputMode="decimal" placeholder="자동"
+                  onChange={e => setForm({ ...f, iface: e.target.value })} />
+              </Field>
+              <Field label="TTL" hint="1 = 같은 망 안에서만">
+                <input className="fld-input mono" value={String(f.ttl)} disabled={!admin} inputMode="numeric"
+                  onChange={e => setForm({ ...f, ttl: e.target.value.replace(/\D/g, '') as unknown as number })} />
+              </Field>
+            </div>
+            <Field label="주고받을 것" hint="접촉 보고·마커는 공유 범위가 '전체' 인 것만 보냅니다. 받은 ATAK 표적은 저장하지 않고 지도에만 보입니다">
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {COT_FLAGS.map(({ k, label }) => (
+                  <button key={k} type="button" className={`btn btn-sm ${f[k] ? 'btn-on' : ''}`} disabled={!admin} aria-pressed={f[k]}
+                    onClick={() => setForm({ ...f, [k]: !f[k] })}>{label}</button>
+                ))}
+              </div>
+            </Field>
+          </>
+        )}
+        {st && (
+          <p className="small muted mono">
+            ATAK 표적 {st.atak_targets}개 · 수신 {st.rx}건{st.last_rx_age_s != null ? ` · 마지막 ${Math.round(st.last_rx_age_s)}초 전` : ''} · 송신 {st.tx}건{st.dropped ? ` · 버림 ${st.dropped}` : ''}
+          </p>
+        )}
+        {st?.error && <p className="small" style={{ color: 'var(--warn)' }}>{st.error}</p>}
+        {st?.warning && <p className="small" style={{ color: 'var(--warn)' }}>{st.warning}</p>}
+        <p className="small" style={{ color: 'var(--warn)' }}>CoT 는 암호화되지 않습니다. 망(무전기) 자체 암호화가 있는 곳에서만 켜세요.</p>
+        <p className="small muted">ATAK 단말이 이 PC 와 같은 망에 있어야 합니다. ATAK 에서 안 보이면 단말의 TAK 프로토콜을 버전 0(XML)으로 고정하세요. 이 PC 방화벽에서 UDP {f?.port ?? 6969} 수신을 허용하세요.</p>
+        {!admin && <p className="small muted">ATAK 연동 설정은 관리자만 바꿀 수 있습니다.</p>}
+      </div>
+      {admin && (
+        <div className="actions">
+          {st?.config.enabled && <button type="button" className="btn" disabled={busy} onClick={() => apply(false)}>끄기</button>}
+          <button type="button" className="btn btn-primary" disabled={busy || !form} onClick={() => apply(true)}>{st?.config.enabled ? '다시 연결' : '켜기'}</button>
         </div>
       )}
     </section>
