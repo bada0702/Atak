@@ -5,7 +5,7 @@
  *    없으면 본 곳 자동 캐시(최대 TILE_LIMIT 장, 오래된 것부터 지움)를 찾는다
  *  - API·WebSocket: 저장하지 않는다 (표적 정보는 항상 최신이어야 한다)
  */
-const VERSION = 'v14';
+const VERSION = 'v15'; // v15: 고도 타일 30m(주소 ?v=2) — 예전 GEBCO 고도 타일이 든 본 곳 캐시를 비운다
 const APP_CACHE = `athena-app-${VERSION}`;
 const TILE_CACHE = `athena-tiles-${VERSION}`;
 const TILE_LIMIT = 4000;

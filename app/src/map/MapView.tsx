@@ -8,7 +8,9 @@ import { staleness } from '../core/tactical';
 import { bearingDeg, circle, destination, distanceNm, pad3, type Fix } from '../geo';
 import { contactMotion, statusOf, type Ao, type Position, type SharedObject, type Target, type UavSortie } from '../types';
 import { areaKind, LINE_KINDS, lineKind, markerSvg, staleSvg, unitSvg } from './marks';
-import { buildStyle, LAYERS_3D, OSM_LAYER_IDS } from './style';
+import { contourSource } from './contours';
+import { mgrsGrid } from './mgrsGrid';
+import { buildStyle, CONTOUR_LAYERS, GRID_LAYERS, gridPaint, LABEL_LAYER_IDS, labelPaint, LAYERS_3D, OSM_LAYER_IDS, TOPO_LAYER_IDS } from './style';
 import { circlePolygon, fmtArea, fmtLength, isCircle, lineLength, metersBetween, midpointAlong, polygonArea, ringCenter } from './measure';
 import { iconKey, isLob, TARGET_ICON_PX } from './ntds';
 import { ensureImages, labelKey, RING_KEY, textKey, type ExtraImage } from './symbols';
@@ -35,7 +37,7 @@ export interface MapHandle {
 const PING_MS = 6000; // styles.css .map-ping 애니메이션(1.8s × 3회)이 끝난 뒤 지운다
 
 export interface MapViewState { zoom: number; bearing: number; lat: number }
-export type BaseLayer = 'vector' | 'osm' | 'sat';
+export type BaseLayer = 'vector' | 'osm' | 'sat' | 'topo';
 export type LngLat = [number, number];
 export type ScreenPt = { x: number; y: number };
 
@@ -46,6 +48,10 @@ interface Props {
   ao: Ao | null;
   selectedId: string | null;
   base: BaseLayer;
+  /** MGRS 격자선 (모든 바탕) */
+  grid: boolean;
+  /** 등고선 (지형도 바탕에서는 늘 보임, 다른 바탕에서는 이 값으로) */
+  contours: boolean;
   /** 3D: 기울여 보기 + 지형 고저·음영 + 건물 입체 */
   view3d: boolean;
   /** 지도 위를 덮는 패널(다이얼·상황 요약) 만큼 비워 두고 가운데를 맞춘다 */
@@ -414,9 +420,11 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
 
   useEffect(() => {
     const ao = latest.current.ao;
+    const contours = contourSource(location.origin, () => latest.current.token);
+    contours.setup();
     const map = new MLMap({
       container: container.current!,
-      style: buildStyle(location.origin),
+      style: buildStyle(location.origin, contours.tilesUrl),
       center: ao ? [ao.lon, ao.lat] : [125.95, 37.45],
       zoom: ao ? 11 : 10.5,
       maxPitch: 0,
@@ -772,7 +780,45 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     for (const id of OSM_LAYER_IDS) {
       if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', props.base === 'osm' ? 'visible' : 'none');
     }
+    const topo = props.base === 'topo';
+    for (const id of TOPO_LAYER_IDS) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', topo ? 'visible' : 'none');
+    }
+    for (const id of LABEL_LAYER_IDS) {
+      const lp = labelPaint(id, topo);
+      map.setPaintProperty(id, 'text-color', lp.color);
+      map.setPaintProperty(id, 'text-halo-color', lp.halo);
+    }
+    const gp = gridPaint(topo || props.base === 'osm');
+    map.setPaintProperty('mgrs-line', 'line-color', gp.line);
+    map.setPaintProperty('mgrs-label', 'text-color', gp.text);
+    map.setPaintProperty('mgrs-label', 'text-halo-color', gp.halo);
+    // 야간(적색) 화면에서 밝은 지형도를 더 어둡게 하려고 바탕을 클래스로 알린다 (glass.css)
+    map.getContainer().classList.toggle('base-topo', topo);
   }, [ready, props.base]);
+
+  // 등고선: 지형도에서는 늘, 다른 바탕에서는 켰을 때만
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    const show = props.base === 'topo' || props.contours;
+    for (const id of CONTOUR_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
+  }, [ready, props.base, props.contours]);
+
+  // MGRS 격자: 켜져 있으면 화면이 멈출 때마다 보이는 범위의 선을 다시 계산한다
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    for (const id of GRID_LAYERS) map.setLayoutProperty(id, 'visibility', props.grid ? 'visible' : 'none');
+    if (!props.grid) return;
+    const update = () => {
+      const b = map.getBounds();
+      (map.getSource('mgrs-grid') as GeoJSONSource).setData(mgrsGrid([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], Math.floor(map.getZoom())));
+    };
+    update();
+    map.on('moveend', update);
+    return () => { map.off('moveend', update); };
+  }, [ready, props.grid]);
 
   // 3D 전환: 켜면 기울이고 지형·음영·건물을, 끄면 평면으로 되돌린 뒤 기울이기를 다시 막는다
   useEffect(() => {

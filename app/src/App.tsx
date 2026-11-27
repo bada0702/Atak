@@ -200,7 +200,9 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const [follow, setFollow] = useState<Follow>(null);
   const [base, setBase] = useState<BaseLayer>('vector');
   const [view3d, setView3d] = usePref<boolean>('athena_map_3d', false);
-  const cycleBase = () => setBase(b => (b === 'vector' ? 'osm' : b === 'osm' ? 'sat' : 'vector'));
+  const cycleBase = () => setBase(b => (b === 'vector' ? 'osm' : b === 'osm' ? 'sat' : b === 'sat' ? 'topo' : 'vector'));
+  const [grid, setGrid] = usePref<boolean>('athena_mobile_grid', false);
+  const [contours, setContours] = usePref<boolean>('athena_mobile_contours', false);
   const [view, setView] = useState<MapViewState>({ zoom: 11, bearing: 0, lat: 37.45 });
   const [measuring, setMeasuring] = useState(false);
   const [measure, setMeasure] = useState<LngLat[]>([]);
@@ -730,7 +732,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       <TacBridge onPut={fn => { tacPut.current = fn; }} />
       <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''} ${EMBED_ADMIN ? 'embed-admin' : ''}`}>
         <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} ao={tacticalAo} selectedId={selectedId}
-          base={base} view3d={view3d} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
+          base={base} grid={grid} contours={contours} view3d={view3d} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
           guideLine={navRoute ? null : guideLine} route={mapRoute} trail={screen === 'track' ? history : trailPts} positions={teamPositions} objects={mapObjects} now={now}
           draft={mode?.type === 'draw' ? { kind: mode.kind, pts: mode.pts } : mode?.type === 'uav' ? { kind: 'line', pts: mode.pts } : null} picking={picking}
           uavs={uavs}
@@ -813,21 +815,32 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
                 aria-pressed={view3d} aria-label="3D 지도" title={view3d ? '3D 끄기 (평면 지도)' : '3D 지도: 지형·건물 입체, 두 손가락으로 기울이기'}>
                 <span>{view3d ? '3D' : '2D'}</span>
               </button>
+              <button type="button" className={`mc-3d ${grid ? 'on' : ''}`} onClick={() => setGrid(!grid)}
+                aria-pressed={grid} aria-label="MGRS 격자" title={grid ? '격자 끄기' : 'MGRS 격자: 확대 시 1km, 축소 시 10km'}>
+                <span>격자</span>
+              </button>
+              <button type="button" className={`mc-3d ${contours || base === 'topo' ? 'on' : ''}`} onClick={() => setContours(!contours)}
+                disabled={base === 'topo'} aria-pressed={contours || base === 'topo'} aria-label="등고선"
+                title={base === 'topo' ? '지형도에서는 등고선이 늘 보입니다' : contours ? '등고선 끄기' : '등고선: 계곡선 100m · 주곡선 20m (단계 11부터)'}>
+                <span>등고</span>
+              </button>
               <button
                 type="button"
                 className={`mc-base-btn ${base !== 'vector' ? 'on' : ''}`}
                 onClick={cycleBase}
                 aria-label="지도 레이어 전환"
-                title={`지도 레이어: ${base === 'vector' ? '전술지도' : base === 'osm' ? 'OSM (오픈스트리트맵)' : '위성지도'} (클릭 시 순환)`}
+                title={`지도 레이어: ${base === 'vector' ? '전술지도' : base === 'osm' ? 'OSM (오픈스트리트맵)' : base === 'sat' ? '위성지도' : '지형도 (1:50,000 양식)'} (클릭 시 순환)`}
               >
                 {base === 'vector' ? (
                   <svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z" /><path d="M3 13l9 5 9-5" /></svg>
                 ) : base === 'osm' ? (
                   <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14.5 14.5 0 0 1 0 18M12 3a14.5 14.5 0 0 0 0 18" /></svg>
+                ) : base === 'topo' ? (
+                  <svg viewBox="0 0 24 24"><path d="M3 18c3-1 4-5 7-5s4 3 7 2 3-3 4-3" /><path d="M5 13c2-1 3-4 6-4s3 2 5 1" /><path d="M8 8c1-1 2-3 4-3s2 1 3 1" /></svg>
                 ) : (
                   <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" /><path d="M2 12h20" /></svg>
                 )}
-                <span className="mc-base-label">{base === 'vector' ? '전술' : base === 'osm' ? 'OSM' : '위성'}</span>
+                <span className="mc-base-label">{base === 'vector' ? '전술' : base === 'osm' ? 'OSM' : base === 'sat' ? '위성' : '지형'}</span>
               </button>
               <button type="button" className={follow?.kind === 'me' ? 'on' : ''} onClick={locateMe} aria-label="내 위치">
                 <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></svg>

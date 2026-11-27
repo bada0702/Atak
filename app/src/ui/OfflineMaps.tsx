@@ -4,6 +4,7 @@ import {
   removeArea, storageInfo, subscribe, type BBox, type Layer,
 } from '../core/offlineMap';
 import { useTac } from '../core/tactical';
+import { demNeedsRefresh } from '../map/demTiles';
 import { Eyebrow } from './common';
 import { Field, Seg } from './Sheet';
 
@@ -131,6 +132,7 @@ export default function OfflineMaps({ mapBounds }: { mapBounds(): BBox | null })
                 <span className="small muted">
                   확대 {a.maxZoom} · {a.layers.includes('sat') ? '지도+위성' : '지도'}{a.layers.includes('dem') ? '+지형' : ''} · {a.tiles.toLocaleString()}장 · {fmtBytes(a.bytes)} · {a.at.slice(0, 10)}
                   {a.failed > 0 && <span className="warn"> · 빠진 {a.failed}장</span>}
+                  {demNeedsRefresh(a) && <span className="warn"> · 지형(30m) 다시 받기 필요 — 등고선이 안 나올 수 있음</span>}
                 </span>
               </div>
               <button type="button" className="btn btn-sm" disabled={!!job} onClick={() => remove(a.id, a.name)}>삭제</button>

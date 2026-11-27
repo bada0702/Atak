@@ -53,6 +53,8 @@
   --solid: rgba(10, 0, 0, 0.9);
 }
 .theme-night .map-root canvas { filter: grayscale(1) brightness(0.5) sepia(1) hue-rotate(-50deg) saturate(3.5); }
+/* 지형도는 밝은 바탕이라 야간에 더 어둡게 (눈부심·빛 노출 방지) */
+.theme-night .map-root.base-topo canvas { filter: invert(1) grayscale(1) brightness(0.45) sepia(1) hue-rotate(-50deg) saturate(3.5); }
 .theme-night .map-grid { opacity: 0.25; }
 .theme-day .map-root canvas { filter: contrast(1.12) brightness(1.08); }
 

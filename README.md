@@ -66,8 +66,19 @@ cd app && npm run dev                                          # http://localhos
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | AI 참모가 묻는 Ollama 주소. 빈 값이면 AI 없이 상황 요약만 |
 | `MOBILE_AI_MODEL` | `OLLAMA_MODEL` 또는 `exaone3.5:2.4b` | AI 참모 모델. 자료가 밖으로 나가는 `*-cloud` 모델은 쓰지 마세요 |
 | `MOBILE_AI_TIMEOUT_S` | `90` | AI 답을 기다리는 최대 시간 |
-| `MOBILE_DEM_DIR` | `<ATHENA v4>/map/bathymetry` | 3D 지형 고도 격자(GEBCO `depth_i16.bin/.json`) 폴더 |
+| `MOBILE_DEM_DIR` | `<ATHENA v4>/map/bathymetry` | 고도 격자 폴더. GEBCO `depth_i16.bin/.json`(약 460m) + `glo30/`(Copernicus 30m, 있으면 우선 — 등고선·3D) |
 | `MOBILE_TRAIL_DAYS` | `30` | 이동궤적을 게이트웨이 DB(`trail` 테이블)에 남겨 두는 기간(일) |
+
+### 지형도 고도 자료 준비 (등고선)
+지형도 바탕의 등고선은 30m 고도 자료(Copernicus GLO-30)가 있어야 제대로 나옵니다. 없으면 GEBCO(약 460m)로 그려져 거의 평평합니다.
+원본 다운로드에 **인터넷이 필요**하므로 폐쇄망 반입 전에 인터넷 PC 에서 한 번 실행합니다.
+```bash
+pip install -r gateway/tools/requirements-dem.txt      # rasterio (이 도구에서만 씀)
+python gateway/tools/build_dem.py --download --src <원본 보관 폴더> --out <MOBILE_DEM_DIR>   # 기본 범위 북위 33~43°, 동경 124~131°
+```
+- 결과는 `<MOBILE_DEM_DIR>/glo30/` (육지 칸 하나 약 15MB 압축). 바다 칸은 원본이 없어 건너뜁니다.
+- 원본 GeoTIFF(칸 하나 약 20~45MB)는 지우지 말고 보관하세요 (ATAK 용 DTED 변환에 다시 씁니다).
+- 고도 타일은 처음 요청될 때 만들어져 `gateway/data/tiles/dem2/` 에 쌓입니다 (단계 12 타일 하나 약 0.5초).
 
 ### 단말 분실 시
 ```bash
