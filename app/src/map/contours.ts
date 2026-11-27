@@ -1,5 +1,6 @@
 import mlcontour from 'maplibre-contour';
 import { addProtocol } from 'maplibre-gl';
+import { CONTOUR_MIN_ZOOM, DEM_MAX_ZOOM, demUrlTemplate } from './demTiles';
 
 /**
  * 등고선: 게이트웨이 고도 타일(/tiles/dem, Terrarium)에서 단말이 등고선 벡터 타일을 만든다 (maplibre-contour).
@@ -10,14 +11,9 @@ import { addProtocol } from 'maplibre-gl';
  *   요청은 서비스 워커를 거치므로 오프라인으로 받아 둔 고도 타일도 그대로 쓴다.
  */
 
-/** 고도 타일 최대 단계 (gateway/gateway/dem.py MAX_ZOOM 과 같게) */
-export const DEM_MAX_ZOOM = 12;
-/** 등고선을 그리기 시작하는 단계 */
-export const CONTOUR_MIN_ZOOM = 11;
-
 export function contourSource(origin: string, token: () => string): { setup(): void; tilesUrl: string } {
   const demSource = new mlcontour.DemSource({
-    url: `${origin}/tiles/dem/{z}/{x}/{y}`,
+    url: demUrlTemplate(origin),
     encoding: 'terrarium',
     maxzoom: DEM_MAX_ZOOM,
     worker: false,

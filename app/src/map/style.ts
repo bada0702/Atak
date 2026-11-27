@@ -1,5 +1,5 @@
 import type { DataDrivenPropertyValueSpecification, StyleSpecification } from 'maplibre-gl';
-import { CONTOUR_MIN_ZOOM, DEM_MAX_ZOOM } from './contours';
+import { CONTOUR_MIN_ZOOM, DEM_MAX_ZOOM, demUrlTemplate } from './demTiles';
 import { MAP_FONT, MAP_FONT_FACES } from './fonts';
 
 /**
@@ -24,11 +24,11 @@ export function buildStyle(origin: string, contourTiles?: string): StyleSpecific
       },
       // 3D 지형: 게이트웨이가 ATHENA GEBCO 고도 격자(약 460m)로 만든 Terrarium 타일. 지형용·음영용 소스를 나눈다 (MapLibre 권장)
       dem: {
-        type: 'raster-dem', tiles: [`${origin}/tiles/dem/{z}/{x}/{y}`], tileSize: 256, encoding: 'terrarium',
-        minzoom: 0, maxzoom: DEM_MAX_ZOOM, bounds: DEM_BOUNDS, attribution: 'GEBCO 2026',
+        type: 'raster-dem', tiles: [demUrlTemplate(origin)], tileSize: 256, encoding: 'terrarium',
+        minzoom: 0, maxzoom: DEM_MAX_ZOOM, bounds: DEM_BOUNDS, attribution: 'Copernicus GLO-30 · GEBCO 2026',
       },
       'dem-hs': {
-        type: 'raster-dem', tiles: [`${origin}/tiles/dem/{z}/{x}/{y}`], tileSize: 256, encoding: 'terrarium',
+        type: 'raster-dem', tiles: [demUrlTemplate(origin)], tileSize: 256, encoding: 'terrarium',
         minzoom: 0, maxzoom: DEM_MAX_ZOOM, bounds: DEM_BOUNDS,
       },
       // 등고선: contours.ts 가 고도 타일로 만든 벡터 타일 (지도 화면에서만 — 관리자 상황판은 넘기지 않는다)

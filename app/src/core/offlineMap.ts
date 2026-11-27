@@ -8,7 +8,7 @@
  * - 받은 지역 목록은 localStorage 에 둔다. 지역을 지우면 다른 지역과 겹치지 않는 타일만 지운다.
  * - 받는 일은 화면과 따로 이 모듈이 맡는다 (설정 화면을 닫아도 앱이 열려 있으면 계속 받는다).
  */
-import { DEM_MAX_ZOOM } from '../map/contours';
+import { DEM_MAX_ZOOM, DEM_VERSION, demTileUrl } from '../map/demTiles';
 
 export const OFFLINE_CACHE = 'athena-offline';
 const AREAS_KEY = 'athena_offline_areas';
@@ -37,6 +37,8 @@ export interface OfflineArea {
   bytes: number;
   failed: number;
   at: string;
+  /** 받을 때의 고도 자료 판 (map/demTiles.ts DEM_VERSION). 없으면 30m 이전 */
+  demV?: number;
 }
 
 // ── 타일 계산 ──
@@ -58,7 +60,9 @@ function ranges(bbox: BBox, layer: Layer, maxZoom: number) {
   if (!box) return [];
   const [zmin, zmax] = layer === 'sat' ? SAT_ZOOM : layer === 'dem' ? DEM_ZOOM : VECTOR_ZOOM;
   const out: { z: number; x0: number; x1: number; y0: number; y1: number }[] = [];
-  for (let z = zmin; z <= Math.min(maxZoom, zmax); z++) {
+  // 고도는 받는 확대 단계와 상관없이 늘 끝 단계까지: 등고선은 이웃 고도 타일이 하나라도 없으면 그 칸 전체를 못 그린다
+  const top = layer === 'dem' ? zmax : Math.min(maxZoom, zmax);
+  for (let z = zmin; z <= top; z++) {
     out.push({
       z, x0: clampXY(lon2x(box[0], z), z), x1: clampXY(lon2x(box[2], z), z),
       y0: clampXY(lat2y(box[3], z), z), y1: clampXY(lat2y(box[1], z), z),
@@ -83,7 +87,7 @@ function* tileUrls(area: Pick<OfflineArea, 'bbox' | 'maxZoom' | 'layers'>) {
   for (const layer of area.layers) {
     for (const r of ranges(area.bbox, layer, area.maxZoom)) {
       for (let x = r.x0; x <= r.x1; x++) {
-        for (let y = r.y0; y <= r.y1; y++) yield { layer, z: r.z, x, y, url: `${location.origin}/tiles/${layer}/${r.z}/${x}/${y}` };
+        for (let y = r.y0; y <= r.y1; y++) yield { layer, z: r.z, x, y, url: layer === 'dem' ? demTileUrl(location.origin, r.z, x, y) : `${location.origin}/tiles/${layer}/${r.z}/${x}/${y}` };
       }
     }
   }
@@ -153,7 +157,7 @@ export async function download(token: string, spec: { name: string; bbox: BBox; 
   try { await navigator.storage?.persist?.(); } catch { /* 무시 */ }
   const area: OfflineArea = {
     id: `a${Date.now().toString(36)}`, name: spec.name.trim() || '오프라인 지역', bbox: spec.bbox, maxZoom: spec.maxZoom,
-    layers: spec.layers, tiles: 0, bytes: 0, failed: 0, at: new Date().toISOString(),
+    layers: spec.layers, tiles: 0, bytes: 0, failed: 0, at: new Date().toISOString(), demV: DEM_VERSION,
   };
   const j: Job = { area, total: est.tiles, done: 0, skipped: 0, failed: 0, bytes: 0, cancelled: false };
   job = j;
