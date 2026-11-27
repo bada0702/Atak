@@ -76,3 +76,63 @@ def test_target_event():
     assert ev.get('uid') == 'athena-n1-t-t1' and ev.get('type') == 'a-h-S'
     assert ev.find('detail/track').get('speed') == '10.0' and ev.find('detail/track').get('course') == '270'
     assert target_event({'id': 'x'}, 'n1', NOW) is None
+
+
+# ── 받기 (ATAK → 아테나) ──
+def _xml(cot_type='a-f-G-U-C', uid='ANDROID-abc', lat=37.5, lon=127.0, stale=90, detail='', iso=None):
+    from gateway.cot import _iso
+    st = iso if iso is not None else _iso(NOW + stale)
+    return (f'<?xml version="1.0" encoding="UTF-8"?><event version="2.0" uid="{uid}" type="{cot_type}" how="m-g" '
+            f'time="{_iso(NOW)}" start="{_iso(NOW)}" stale="{st}"><point lat="{lat}" lon="{lon}" hae="10" ce="5" le="9999999"/>'
+            f'<detail>{detail}</detail></event>').encode()
+
+
+def test_parse_atak_sa():
+    from gateway.cot import parse_event
+    r = parse_event(_xml(detail='<contact callsign="BRAVO"/><track course="45" speed="5"/><takv platform="ATAK-CIV"/>'), NOW)
+    t = r['target']
+    assert r['op'] == 'upsert' and t['id'] == 'atak-ANDROID-abc' and t['name'] == 'BRAVO'
+    assert t['status'] == 'friendly' and t['type'] == 'land' and t['source_type'] == 'atak'
+    assert t['heading'] == 45 and t['speed'] == 9.7 and t['latitude'] == 37.5
+    assert abs(r['ttl'] - 90) <= 1
+
+
+def test_parse_hostile_and_spot():
+    from gateway.cot import parse_event
+    t = parse_event(_xml('a-h-A-M-F', detail='<contact callsign="적기"/>'), NOW)['target']
+    assert t['status'] == 'enemy' and t['type'] == 'aircraft'
+    t = parse_event(_xml('a-n-S'), NOW)['target']
+    assert t['status'] == 'neutral' and t['type'] == 'ship'
+    t = parse_event(_xml('a-u-G'), NOW)['target']
+    assert t['status'] == 'unidentified' and t['type'] == 'land' and t['name'] == 'DROID-abc'[-8:]
+    t = parse_event(_xml('b-m-p-s-m', uid='spot-12345678'), NOW)['target']
+    assert t['status'] == 'unidentified' and t['type'] == 'land' and t['name'] == '12345678'
+
+
+def test_parse_delete():
+    from gateway.cot import parse_event
+    r = parse_event(_xml('t-x-d-d', uid='del-1', detail='<link uid="ANDROID-abc" relation="none"/>'), NOW)
+    assert r == {'op': 'delete', 'id': 'atak-ANDROID-abc'}
+
+
+def test_parse_rejects():
+    from gateway.cot import MAX_EVENT_BYTES, parse_event
+    bomb = b'<?xml version="1.0"?><!DOCTYPE e [<!ENTITY a "aaaa">]><event uid="x" type="a-h-G"><point lat="1" lon="1"/></event>'
+    assert parse_event(bomb, NOW) is None
+    assert parse_event(b'<!entity x>' + _xml(), NOW) is None
+    assert parse_event(_xml(detail='<remarks>' + 'a' * MAX_EVENT_BYTES + '</remarks>'), NOW) is None
+    assert parse_event(b'<event uid="x"', NOW) is None
+    assert parse_event(b'<other uid="x" type="a-h-G"><point lat="1" lon="1"/></other>', NOW) is None
+    assert parse_event(_xml('t-x-c-t'), NOW) is None
+    assert parse_event(_xml('b-t-f'), NOW) is None
+    assert parse_event(_xml(lat=95), NOW) is None
+    assert parse_event(_xml(lat='abc'), NOW) is None
+    assert parse_event(_xml(uid='athena-n9-c1'), NOW) is None
+    assert parse_event(b'\xff\xfe', NOW) is None
+
+
+def test_parse_ttl_clamped():
+    from gateway.cot import parse_event
+    assert parse_event(_xml(stale=-50), NOW)['ttl'] == 30
+    assert parse_event(_xml(stale=86400), NOW)['ttl'] == 3600
+    assert parse_event(_xml(iso='bad'), NOW)['ttl'] == 30

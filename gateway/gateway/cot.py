@@ -112,3 +112,79 @@ def delete_event(uid: str, now: float) -> bytes:
     ET.SubElement(detail, 'link', {'uid': uid, 'relation': 'none', 'type': 'none'})
     ET.SubElement(detail, '__forcedelete')
     return _bytes(ev)
+
+
+# ── 받기 (ATAK → 아테나) ──
+MAX_EVENT_BYTES = 65536
+TTL_MIN_S = 30.0
+TTL_MAX_S = 3600.0
+KN_PER_MS = 1.94384
+MAX_UID = 120
+# CoT 피아 글자 → 우리 피아 값 (a: 가정 아군, s: 의심, j: 조커, k: 페이커 — 적 쪽으로 본다)
+STATUS_OF = {'f': 'friendly', 'a': 'friendly', 'h': 'enemy', 's': 'enemy', 'j': 'enemy', 'k': 'enemy', 'n': 'neutral'}
+KIND_OF = {'A': 'aircraft', 'S': 'ship', 'U': 'submarine', 'P': 'space'}
+
+
+def _parse_time(value: str | None) -> float | None:
+    try:
+        return datetime.fromisoformat(str(value).replace('Z', '+00:00')).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _num(value) -> float | None:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and abs(v) != float('inf') else None
+
+
+def parse_event(data: bytes, now: float) -> dict | None:
+    """ATAK CoT XML → {'op': 'upsert', 'target', 'ttl'} 또는 {'op': 'delete', 'id'}. 받지 않을 것·이상한 것은 None.
+
+    표준 라이브러리 XML 파서는 엔티티 확장을 막지 못하므로, 파싱 전에 DOCTYPE·ENTITY 가 든 것과 큰 것을 버린다."""
+    if len(data) > MAX_EVENT_BYTES:
+        return None
+    low = data.lower()
+    if b'<!doctype' in low or b'<!entity' in low:
+        return None
+    try:
+        ev = ET.fromstring(data)
+    except (ET.ParseError, ValueError):
+        return None
+    if ev.tag != 'event':
+        return None
+    uid = str(ev.get('uid') or '')[:MAX_UID]
+    cot_type = str(ev.get('type') or '')
+    if not uid or uid.startswith('athena-'):
+        return None  # 아테나 게이트웨이가 보낸 것 (자기 것이거나, 다른 게이트웨이 것은 ATHENA 멀티캐스트로 이미 들어온다)
+    if cot_type == 't-x-d-d':
+        link = ev.find('detail/link')
+        target = str(link.get('uid') or '')[:MAX_UID] if link is not None else ''
+        return {'op': 'delete', 'id': f'atak-{target}'} if target and not target.startswith('athena-') else None
+    parts = cot_type.split('-')
+    if parts[0] == 'a' and len(parts) >= 3:
+        status, kind = STATUS_OF.get(parts[1], 'unidentified'), KIND_OF.get(parts[2], 'land')
+    elif cot_type.startswith('b-m-p-'):
+        status, kind = 'unidentified', 'land'
+    else:
+        return None  # 핑(t-x-c-t)·채팅(b-t-f) 등
+    pt = ev.find('point')
+    lat, lon = (_num(pt.get('lat')), _num(pt.get('lon'))) if pt is not None else (None, None)
+    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    contact = ev.find('detail/contact')
+    name = str(contact.get('callsign') or '') if contact is not None else ''
+    target = {'id': f'atak-{uid}', 'name': (name or uid[-8:])[:40], 'type': kind, 'status': status,
+              'latitude': lat, 'longitude': lon, 'source_type': 'atak', 'last_update': _iso(now)}
+    track = ev.find('detail/track')
+    if track is not None:
+        course, speed = _num(track.get('course')), _num(track.get('speed'))
+        if course is not None:
+            target['heading'] = round(course) % 360
+        if speed is not None and speed >= 0:
+            target['speed'] = round(speed * KN_PER_MS, 1)
+    stale = _parse_time(ev.get('stale'))
+    ttl = min(TTL_MAX_S, max(TTL_MIN_S, stale - now)) if stale is not None else TTL_MIN_S
+    return {'op': 'upsert', 'target': target, 'ttl': ttl}
