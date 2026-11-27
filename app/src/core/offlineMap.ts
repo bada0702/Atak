@@ -8,6 +8,8 @@
  * - 받은 지역 목록은 localStorage 에 둔다. 지역을 지우면 다른 지역과 겹치지 않는 타일만 지운다.
  * - 받는 일은 화면과 따로 이 모듈이 맡는다 (설정 화면을 닫아도 앱이 열려 있으면 계속 받는다).
  */
+import { DEM_MAX_ZOOM } from '../map/contours';
+
 export const OFFLINE_CACHE = 'athena-offline';
 const AREAS_KEY = 'athena_offline_areas';
 export const MAX_TILES = 40_000;
@@ -21,7 +23,7 @@ const SAT_ZOOM: [number, number] = [6, 14];
 const VECTOR_ZOOM: [number, number] = [0, 14];
 /** 3D 지형 고도 타일 (map/style.ts dem 소스와 같게) */
 const DEM_BOUNDS: BBox = [119.5, 31.0, 133.5, 41.8];
-const DEM_ZOOM: [number, number] = [0, 11];
+const DEM_ZOOM: [number, number] = [0, DEM_MAX_ZOOM];
 /** 예상 용량(바이트/장): 게이트웨이 타일 캐시의 실제 평균 (벡터는 압축을 푼 pbf). 받고 나면 실제 값으로 보여 준다 */
 const EST_BYTES: Record<Layer, number> = { vector: 36_000, sat: 14_000, dem: 30_000 };
 

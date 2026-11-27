@@ -1,11 +1,11 @@
-import type { StyleSpecification } from 'maplibre-gl';
+import type { DataDrivenPropertyValueSpecification, StyleSpecification } from 'maplibre-gl';
 import { CONTOUR_MIN_ZOOM, DEM_MAX_ZOOM } from './contours';
 import { MAP_FONT, MAP_FONT_FACES } from './fonts';
 
 /**
  * 어두운 해도풍 지도. ATHENA 의 오프라인 벡터 타일(asia.mbtiles, OpenMapTiles 스키마)과
  * 위성 타일(한반도)을 게이트웨이를 거쳐 받는다. 지명은 글꼴 서버 없이 앱에 든 한글 글꼴(fonts.ts)로 단말에서 그린다.
- * 바탕은 전술(어두움) · OSM(밝음, 같은 벡터 타일) · 위성 세 가지.
+ * 바탕은 전술(어두움) · OSM(밝음, 같은 벡터 타일) · 위성 · 지형도(1:50,000 양식) 네 가지.
  */
 export function buildStyle(origin: string, contourTiles?: string): StyleSpecification {
   return {
@@ -33,6 +33,8 @@ export function buildStyle(origin: string, contourTiles?: string): StyleSpecific
       },
       // 등고선: contours.ts 가 고도 타일로 만든 벡터 타일 (지도 화면에서만 — 관리자 상황판은 넘기지 않는다)
       ...(contourTiles ? { contours: { type: 'vector' as const, tiles: [contourTiles], minzoom: CONTOUR_MIN_ZOOM, maxzoom: 15 } } : {}),
+      // MGRS 격자: MapView 가 화면이 움직일 때 mgrsGrid.ts 로 채운다
+      'mgrs-grid': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     },
     layers: [
       { id: 'land', type: 'background', paint: { 'background-color': '#1b1d1e' } },
@@ -61,6 +63,7 @@ export function buildStyle(origin: string, contourTiles?: string): StyleSpecific
         paint: { 'line-color': '#555b60', 'line-width': 0.9, 'line-dasharray': [3, 2] },
       },
       ...OSM_STYLE_LAYERS,
+      ...TOPO_STYLE_LAYERS,
       ...(contourTiles ? CONTOUR_STYLE_LAYERS : []),
       // ── 3D 전용 (평소에는 숨김) ──
       {
@@ -76,6 +79,7 @@ export function buildStyle(origin: string, contourTiles?: string): StyleSpecific
           'fill-extrusion-opacity': 0.85,
         },
       },
+      ...GRID_STYLE_LAYERS,
       ...LABEL_LAYERS,
     ],
   };
@@ -154,6 +158,27 @@ export const CONTOUR_LAYERS = CONTOUR_STYLE_LAYERS.map(l => l.id);
 
 /** 지형 고도 타일 범위 (gateway/gateway/dem.py, depth_i16.json 과 같게) */
 export { DEM_MAX_ZOOM };
+
+/* ── MGRS 격자 (1km·10km 방안) ── 색은 바탕에 따라 MapView 가 바꾼다 (gridPaint) */
+const GRID_STYLE_LAYERS: StyleSpecification['layers'] = [
+  {
+    id: 'mgrs-line', type: 'line', source: 'mgrs-grid', filter: ['==', ['get', 'kind'], 'line'], layout: { visibility: 'none' },
+    paint: { 'line-color': 'rgba(230, 236, 233, 0.5)', 'line-width': ['case', ['get', 'major'], 1.2, 0.6] as never },
+  },
+  {
+    id: 'mgrs-label', type: 'symbol', source: 'mgrs-grid', filter: ['==', ['get', 'kind'], 'label'],
+    layout: { visibility: 'none', 'text-field': ['get', 'text'] as never, 'text-font': [MAP_FONT], 'text-size': 11, 'text-anchor': 'bottom-left', 'text-offset': [0.3, -0.2] },
+    paint: { 'text-color': '#e6ece9', ...HALO },
+  },
+];
+export const GRID_LAYERS = GRID_STYLE_LAYERS.map(l => l.id);
+/** 바탕별 격자 색: 밝은 지형도·OSM 은 흑색, 어두운 전술·위성은 밝은 색 */
+export function gridPaint(light: boolean) {
+  return light
+    ? { line: 'rgba(20, 20, 20, 0.7)', text: '#141414', halo: 'rgba(255, 255, 255, 0.85)' }
+    : { line: 'rgba(230, 236, 233, 0.5)', text: '#e6ece9', halo: 'rgba(8, 10, 9, 0.85)' };
+}
+
 const DEM_BOUNDS: [number, number, number, number] = [119.5, 31.0, 133.5, 41.8];
 /** 3D 에서만 보이는 층 */
 export const LAYERS_3D = ['hillshade', 'building-3d'];
@@ -212,3 +237,76 @@ const OSM_STYLE_LAYERS: StyleSpecification['layers'] = [
 
 /** OSM 바탕을 이루는 레이어 (켜고 끄기용) */
 export const OSM_LAYER_IDS = OSM_STYLE_LAYERS.map(l => l.id);
+
+/* ── 지형도 (1:50,000 지형도 관례 색) ──
+   같은 오프라인 벡터 타일(OpenMapTiles 스키마)을 지형도 색으로 칠한다. 바탕 흰색 계열, 산림 녹색, 수계 청색,
+   도로는 등급별 색(흑색 테두리 이중선), 소로 흑색 실선, 오솔길·임도 흑색 점선, 철도 흑백 사다리, 건물 흑색. */
+const TOPO_ROAD_MAJOR = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'];
+const TOPO_STYLE_LAYERS: StyleSpecification['layers'] = [
+  { id: 'topo-bg', type: 'background', layout: { visibility: 'none' }, paint: { 'background-color': '#f7f5ee' } },
+  {
+    id: 'topo-landcover', type: 'fill', source: 'omt', 'source-layer': 'landcover', layout: { visibility: 'none' },
+    paint: {
+      'fill-color': ['match', cls, ['wood', 'forest'], '#cfe3b4', ['grass', 'grassland', 'meadow', 'scrub', 'heath'], '#e4eed2',
+        ['farmland', 'farm'], '#f3f0dc', ['beach', 'sand'], '#f1e6c4', ['wetland', 'marsh', 'swamp'], '#d9ecef', none] as never,
+    },
+  },
+  {
+    id: 'topo-landuse', type: 'fill', source: 'omt', 'source-layer': 'landuse', minzoom: 10, layout: { visibility: 'none' },
+    paint: { 'fill-color': ['match', ['get', 'class'], ['residential', 'commercial', 'industrial'], '#ebe6dc', none] as never },
+  },
+  { id: 'topo-water', type: 'fill', source: 'omt', 'source-layer': 'water', layout: { visibility: 'none' }, paint: { 'fill-color': '#9cc9e6', 'fill-outline-color': '#4a8fc7' } },
+  {
+    id: 'topo-waterway', type: 'line', source: 'omt', 'source-layer': 'waterway', minzoom: 9, layout: { visibility: 'none' },
+    paint: { 'line-color': '#4a8fc7', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 0.5, 14, 1.6] as never },
+  },
+  {
+    id: 'topo-path', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 12, layout: { visibility: 'none' },
+    filter: ['match', ['get', 'class'], ['path', 'track'], true, false] as never,
+    paint: { 'line-color': '#1a1a1a', 'line-width': 0.9, 'line-dasharray': [3, 2] },
+  },
+  {
+    id: 'topo-minor', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 12, layout: { visibility: 'none', 'line-cap': 'round' },
+    filter: ['match', ['get', 'class'], ['minor', 'service'], true, false] as never,
+    paint: { 'line-color': '#1a1a1a', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.6, 15, 1.4] as never },
+  },
+  {
+    id: 'topo-road-casing', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 8, layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+    filter: ['match', ['get', 'class'], TOPO_ROAD_MAJOR, true, false] as never,
+    paint: { 'line-color': '#1a1a1a', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.4, 14, 5] as never },
+  },
+  {
+    id: 'topo-road', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 8, layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+    filter: ['match', ['get', 'class'], TOPO_ROAD_MAJOR, true, false] as never,
+    paint: {
+      'line-color': ['match', ['get', 'class'], ['motorway', 'trunk'], '#d4473b', 'primary', '#e8913a', '#f2cc4a'] as never,
+      'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.7, 14, 3.4] as never,
+    },
+  },
+  {
+    id: 'topo-rail', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 8, layout: { visibility: 'none' },
+    filter: ['==', ['get', 'class'], 'rail'],
+    paint: { 'line-color': '#1a1a1a', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.2, 14, 3] as never },
+  },
+  {
+    id: 'topo-rail-dash', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 8, layout: { visibility: 'none' },
+    filter: ['==', ['get', 'class'], 'rail'],
+    paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.6, 14, 1.6] as never, 'line-dasharray': [3, 3] },
+  },
+  { id: 'topo-building', type: 'fill', source: 'omt', 'source-layer': 'building', minzoom: 13, layout: { visibility: 'none' }, paint: { 'fill-color': '#3a3a3a', 'fill-opacity': 0.85 } },
+  {
+    id: 'topo-boundary', type: 'line', source: 'omt', 'source-layer': 'boundary', layout: { visibility: 'none' },
+    filter: ['all', ['<=', ['get', 'admin_level'], 4], ['!=', ['get', 'maritime'], 1]] as never,
+    paint: { 'line-color': '#5a5a5a', 'line-width': 1.1, 'line-dasharray': [4, 2, 1, 2] },
+  },
+];
+/** 지형도 바탕을 이루는 레이어 (켜고 끄기용) */
+export const TOPO_LAYER_IDS = TOPO_STYLE_LAYERS.map(l => l.id);
+
+/** 지명 색: 지형도에서는 흑색 글자 + 흰 테두리 (종이 지도처럼), 그 밖의 바탕은 원래 색 */
+export function labelPaint(id: string, topo: boolean): { color: DataDrivenPropertyValueSpecification<string>; halo: string } {
+  const layer = LABEL_LAYERS.find(l => l.id === id) as { paint?: Record<string, unknown> } | undefined;
+  if (!topo) return { color: layer?.paint?.['text-color'] as DataDrivenPropertyValueSpecification<string>, halo: HALO['text-halo-color'] };
+  return { color: id === 'label-water' ? '#2f6fa8' : id === 'label-peak' ? '#6b3e1f' : '#141414', halo: 'rgba(255, 255, 255, 0.9)' };
+}
+export const LABEL_LAYER_IDS = LABEL_LAYERS.map(l => l.id);
