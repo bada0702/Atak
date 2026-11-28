@@ -189,6 +189,8 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const [theme, setTheme] = usePref<Theme>('athena_mobile_theme', 'dusk');
   const [navMode, setNavMode] = usePref<NavMode>('athena_nav_mode', 'walk');
   const [mySymbol, setMySymbol] = usePref('athena_mobile_symbol', 'per');
+  // 지도 조작 기둥 펼침 (접으면 단추 하나만 남아 지도를 덜 가린다)
+  const [ctlOpen, setCtlOpen] = usePref<boolean>('athena_map_ctl_open', true);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   const ctl: Ctl = { setProfile, logout: onLogout, resync, syncing, updateSession: patch => onSession({ ...session, ...patch }), sharing, setSharing, theme, setTheme, mySymbol, setMySymbol };
 
@@ -794,7 +796,12 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
         {screen === 'map' && (
           <>
-            <div className="map-controls lg" role="toolbar" aria-label="지도 조작">
+            <div className={`map-controls lg ${ctlOpen ? '' : 'folded'}`} role="toolbar" aria-label="지도 조작">
+              <button type="button" className="mc-fold" onClick={() => setCtlOpen(!ctlOpen)} aria-expanded={ctlOpen}
+                aria-label={ctlOpen ? '지도 조작 접기' : '지도 조작 펼치기'} title={ctlOpen ? '접기' : '지도 조작 펼치기'}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">{ctlOpen ? <path d="M7 10l5 5 5-5" /> : <path d="M7 14l5-5 5 5" />}</svg>
+              </button>
+              {ctlOpen && <>
               <button type="button" className="mc-compass" onClick={() => map.current?.resetNorth()} aria-label="북쪽 위로">
                 <svg className="needle" viewBox="0 0 24 24" style={{ transform: `rotate(${-view.bearing}deg)` }} aria-hidden="true">
                   <path className="tip" d="M12 2l4 10h-8z" /><path className="tail" d="M12 22l-4-10h8z" />
@@ -845,6 +852,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
               <button type="button" className={follow?.kind === 'me' ? 'on' : ''} onClick={locateMe} aria-label="내 위치">
                 <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></svg>
               </button>
+              </>}
             </div>
           </>
         )}

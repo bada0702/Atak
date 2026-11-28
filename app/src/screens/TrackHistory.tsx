@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../core/api';
 import { useTac } from '../core/tactical';
+import StatusBar from '../ui/StatusBar';
 import { clock, dayKey, fmtDur, fmtKm, groupTrail, hourKey, trailStats, type TrailPt } from '../core/trail';
 
 /**
@@ -97,6 +98,9 @@ export default function TrackHistory({ localMe, onShow, onClose }: {
   const maxKm = Math.max(0.001, ...groups.map(g => g.stats.km));
 
   return (
+    <>
+    {/* 상단 상태 막대: 경로추적 화면에서도 상황도와 같은 자리에 둔다 */}
+    <div className="screen map-screen track-screen"><div className="map-hud"><StatusBar className="sb-map" /></div></div>
     <div className="guide-bar nav-panel lg track-panel">
       <div className="nav-head">
         <b className="nav-title">경로추적 · 내 이동궤적</b>
@@ -173,5 +177,6 @@ export default function TrackHistory({ localMe, onShow, onClose }: {
         </ul>
       )}
     </div>
+    </>
   );
 }

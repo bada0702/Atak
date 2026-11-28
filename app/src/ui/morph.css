@@ -638,3 +638,72 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
 .sync .panel > .actions { justify-content: flex-end; margin-top: 10px; }
 .sync .panel > .actions .btn { flex: 0 0 auto; min-width: 130px; padding-left: 18px; padding-right: 18px; }
 @media (max-width: 760px) { .sync .page-body { grid-template-columns: 1fr; } }
+
+/* ── 지도 조작 기둥: 접기 단추 · 높이가 낮은 화면(가로 휴대폰)에서는 두 줄 ── */
+.map-controls .mc-fold { height: 22px !important; color: var(--faint); }
+.map-controls .mc-fold svg { width: 16px !important; height: 16px !important; }
+.map-controls.folded .mc-fold { height: 34px !important; color: var(--dim); }
+@media (max-height: 560px) {
+  .app .map-controls:not(.folded) { display: grid; grid-template-columns: repeat(2, 34px); gap: 2px !important; }
+  .app .map-controls:not(.folded) button { width: 34px !important; height: 34px !important; }
+  .app .map-controls:not(.folded) .mc-fold { grid-column: 1 / -1; width: 100% !important; height: 20px !important; }
+}
+
+/* 상단 상태 막대: 왼쪽 항법 다이얼 쪽으로 조금 더 붙인다 */
+.map-hud .statusbar { left: -14px; right: 20px; }
+
+/* 가로 휴대폰(높이 낮음): 상황 요약 패널 폭 — TN·이름이 밀리지 않을 만큼 */
+@media (orientation: landscape) and (max-height: 560px) {
+  :root { --aside: 264px; }
+}
+/* 가로 태블릿·PC: 기본 폭(210~260px)보다 조금 넓게 */
+@media (orientation: landscape) and (min-height: 561px) {
+  :root { --aside: clamp(280px, 26vw, 330px); }
+}
+/* 세로 화면에서 상황 요약을 펼치면 지도 칸이 낮아지므로 조작 기둥을 두 줄로 */
+@media (orientation: portrait) {
+  .app:not(.aside-collapsed) .map-controls:not(.folded) { display: grid; grid-template-columns: repeat(2, 34px); gap: 2px !important; }
+  .app:not(.aside-collapsed) .map-controls:not(.folded) button { width: 34px !important; height: 34px !important; }
+  .app:not(.aside-collapsed) .map-controls:not(.folded) .mc-fold { grid-column: 1 / -1; width: 100% !important; height: 20px !important; }
+}
+
+/* 상황 요약 표적 행: TN + 이름을 두 줄까지 감싸 보이고, 상태는 그 아래 작은 글씨로 */
+.contact { height: auto; min-height: 40px; padding-top: 4px; padding-bottom: 4px; gap: 6px; }
+.c-name { display: flex; flex-direction: column; gap: 1px; white-space: normal; }
+.c-name b { font-size: 11px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.c-name em { font-size: 9.5px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 가로 화면: 상황 요약을 화면 오른쪽 끝에 붙인다 (안전 영역 여백만큼 왼쪽으로 밀려 나오지 않게) */
+@media (orientation: landscape) {
+  .aside { right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .app:not(.aside-collapsed) .map-hud { right: calc(var(--aside) + var(--gap)); }
+  .app:not(.aside-collapsed) { --hud-r: calc(var(--aside) + var(--gap)); }
+}
+
+/* 세로 화면: 상황 요약을 펼쳤을 때 날씨 띠·OWN 카드가 패널과 위쪽 손잡이(26px)를 가리지 않게 그 위로 올린다 */
+@media (orientation: portrait) {
+  .app:not(.aside-collapsed) .map-hud { bottom: calc(45% + var(--gap) + var(--safe-b) + 30px); }
+  .app:not(.aside-collapsed) { --hud-b: calc(45% + var(--gap) + var(--safe-b) + 54px); }
+}
+
+/* 가로 화면: 아래 띠(SOS · 날씨 · OWN)를 오른쪽으로 조금 옮기고 화면 바닥에 붙인다 */
+@media (orientation: landscape) {
+  .dial-extra { left: 30px; bottom: 2px; }
+  .app .map-hud .wx-pill { left: 38px; bottom: calc(2px - var(--gap) - var(--safe-b)); }
+  .app .map-hud .own-card { right: -6px; bottom: calc(2px - var(--gap) - var(--safe-b)); }
+}
+
+/* 세로 화면: 상단 상태 막대를 왼쪽으로 더 (상황도와 다른 화면 모두) */
+@media (orientation: portrait) {
+  /* 막대는 relative 라 right 가 먹지 않는다 — 왼쪽으로 옮긴 만큼 폭을 늘린다 */
+  .map-hud .statusbar { left: -40px; width: calc(100% + 40px); }
+  /* 좁은 세로 화면: 좌표는 OWN 카드에도 있으니 숨기고, 시각은 작게 — 내용이 둥근 바탕 밖으로 넘치지 않게 */
+  .map-hud .statusbar .sb-coord-btn, .page > .statusbar .sb-coord-btn { display: none; }
+  .map-hud .statusbar .sb-clock, .page > .statusbar .sb-clock { font-size: 11px; letter-spacing: 0; padding: 0 2px; }
+  .page > .statusbar { margin-left: -40px; }
+  .page > .statusbar .sb-date { display: none; }
+}
+
+/* 경로추적 화면: 상황 요약이 없으므로 상태 막대를 오른쪽 끝까지 */
+.app .track-screen .map-hud { right: calc(var(--gap) + var(--safe-r)); }

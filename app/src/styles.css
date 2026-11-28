@@ -872,10 +872,10 @@ button:disabled { cursor: default; }
 /* ---------- 세로 화면: 상황 요약은 아래, 다른 화면은 위아래로 쌓는다 ---------- */
 @media (orientation: portrait) {
   :root { --aside: auto; }
-  .map-hud { right: calc(var(--gap) + var(--safe-r)); bottom: calc(32% + var(--gap)); }
+  .map-hud { right: calc(var(--gap) + var(--safe-r)); bottom: calc(45% + var(--gap)); }
   .app.aside-collapsed .map-hud { bottom: calc(var(--gap) + var(--safe-b)); }
   .wx-pill { max-width: calc(100% - 190px); font-size: 9px; gap: 6px; padding: 0 6px; }
-  .aside { left: var(--dial); width: auto; top: auto; height: 32%; padding: 6px 8px; gap: 4px; }
+  .aside { left: var(--dial); width: auto; top: auto; height: 45%; padding: 6px 8px; gap: 4px; }
   .aside.collapsed {
     transform: translateY(calc(100% + var(--gap) + var(--safe-b) + 6px));
   }
