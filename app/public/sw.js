@@ -98,7 +98,8 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   if (url.origin === self.location.origin) {
     // 관리자 대시보드는 온라인 전용 — 단말 앱 캐시('/')에 섞이면 안 된다
-    if (url.pathname.startsWith('/api/') || url.pathname === '/ws' || url.pathname.startsWith('/admin')) return;
+    // APK 다운로드는 '화면 이동' 요청이라 page() 가 받으면 앱 화면('/') 캐시를 APK 로 덮는다 — 거치지 않게
+    if (url.pathname.startsWith('/api/') || url.pathname === '/ws' || url.pathname.startsWith('/admin') || url.pathname.endsWith('.apk')) return;
     if (url.pathname.startsWith('/tiles/')) event.respondWith(tile(request));
     else if (request.mode === 'navigate') event.respondWith(page(request));
     else if (url.pathname.startsWith('/assets/') || SHELL.includes(url.pathname)) event.respondWith(asset(request));
