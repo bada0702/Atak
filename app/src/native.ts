@@ -65,3 +65,16 @@ export async function postNative(path: string, token: string, body: object = {})
 export async function postPosNative(token: string, body: object): Promise<number> {
   return (await postNative('/api/me/pos', token, body)).status;
 }
+
+/** 게이트웨이 주소 (MainActivity 의 GatewayAddress 플러그인). 앱이 아니면 null */
+const GatewayAddress = registerPlugin<{ get(): Promise<{ url: string | null }>; change(): Promise<void> }>('GatewayAddress');
+
+export async function gatewayAddress(): Promise<string | null> {
+  if (!isNative) return null;
+  try { return (await GatewayAddress.get()).url; } catch { return null; }
+}
+
+/** 주소 입력 창을 띄운다. 저장되면 앱 화면이 새 주소로 다시 열린다 (새 주소에서 다시 로그인). */
+export async function changeGatewayAddress(): Promise<void> {
+  if (isNative) await GatewayAddress.change();
+}

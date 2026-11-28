@@ -17,7 +17,7 @@ stop.bat         # ATHENA Mobile 게이트웨이 종료
   - `admin` : 관리자 / 기함 지휘통제
   - `haesong`, `k2`, `k3` : 지휘자
   - 역할 변경: `python -m gateway.admin set-role --username admin --role admin` (대원 member · 지휘자 leader · 관리자 admin)
-- 스마트폰 접속: `https://<PC_IP>:5101/` (GPS 연동을 위해 ATHENA 개발용 인증서 자동 적용)
+- 스마트폰 접속: `https://<PC_IP>:5101/` (GPS 연동을 위해 HTTPS. `start.sh` 가 게이트웨이 전용 CA 로 인증서를 자동 발급)
 - ATHENA v4 연동: `https://127.0.0.1:5001` (ATHENA v4 본체가 켜지면 자동으로 실시간 실제 데이터 수신)
 
 ### 수동 단계별 실행
@@ -92,6 +92,18 @@ python gateway/tools/build_dem.py --download --src <원본 보관 폴더> --out 
 python -m gateway.admin revoke --username k2    # 발급된 토큰 모두 무효, 접속 중이면 30초 안에 끊김
 python -m gateway.admin disable --username k2   # 계정 정지
 ```
+
+## Android 앱 (APK)
+- 빌드: `ATHENA_KEYSTORE_PASS=<서명키 비밀번호> ./build_apk.sh` → `app/dist/athena-mobile.apk` (폰에서 `https://<게이트웨이>:5101/athena-mobile.apk` 로 받음)
+  - 먼저 `./start.sh` 를 한 번 실행해 게이트웨이 전용 CA(`gateway/data/certs/ca.pem`)를 만들어야 한다. APK 에는 이 CA 만 들어간다.
+  - `GATEWAY_URL=https://…:5101` 을 주면 앱 첫 실행 때 주소 칸의 기본값이 된다 (선택).
+  - 서명 키(`~/.athena/athena-release.jks`)와 비밀번호는 따로 백업한다. 잃어버리면 설치된 앱을 업데이트할 수 없다.
+- 게이트웨이 주소: 앱을 처음 켤 때 입력한다. 접속이 안 되면 [다시 시도] / [주소 변경] 창이 뜨고, **설정 → 화면·통신 → 게이트웨이 주소** 에서도 바꿀 수 있다. 주소를 바꾸면 다시 로그인한다.
+- 게이트웨이 IP 가 바뀌면 `./start.sh` 로 다시 켜기만 하면 된다 (켤 때마다 지금 IP 로 인증서를 새로 발급). APK 는 다시 빌드하지 않는다.
+- 주의
+  - 앱은 게이트웨이 PC 자신의 IP 로 접속해야 한다. 공유기 포트포워딩·공인 IP 처럼 인증서에 없는 주소로 접속하면 화면은 열리지만 화면이 꺼진 동안의 위치 보고가 실패한다.
+  - CA 개인키(`gateway/data/certs/ca-key.pem`)가 새면 앱의 HTTPS 를 가로챌 수 있다. 게이트웨이 PC 의 권한 관리를 철저히 한다.
+  - PC 브라우저의 인증서 경고를 없애려면 `ca.pem` 을 브라우저(또는 OS)의 신뢰할 수 있는 루트 인증서로 설치한다.
 
 ## 조작
 - **지도 길게 누르기**(마우스는 오른쪽 클릭): 원형 메뉴 — 마커 · 접촉 보고 · 요청 · 유도 · 측정 · 구역 · 선 · 좌표 공유. 손을 떼지 않고 방향으로 밀었다 떼면 바로 실행.
