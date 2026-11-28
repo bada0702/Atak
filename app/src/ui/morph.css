@@ -710,3 +710,10 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
 
 /* 링크로 만든 단추(설정의 APK 다운받기): 밑줄·링크 색 없이 단추 모양 그대로 */
 a.btn { text-decoration: none; color: var(--text); }
+
+/* 세로 화면 교신: 페이지 전체가 아니라 교신 내용 칸만 스크롤 — 교신망 목록은 위에 고정, 새 교신(마지막 줄)이 보이게 */
+@media (orientation: portrait) {
+  .comms .page-body { overflow: hidden; grid-template-rows: auto minmax(0, 1fr); grid-auto-rows: auto; }
+  .comms .nets-panel { max-height: 30vh; overflow: hidden; }
+  .comms .log-panel { overflow: hidden; min-height: 0; }
+}
