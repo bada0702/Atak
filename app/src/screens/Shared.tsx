@@ -581,7 +581,21 @@ export function Comms({ onClose }: { onClose?: () => void } = {}) {
   const unread = (id: string) => Object.values(tac.objects).filter(o => o.kind === 'msg' && o.data.channel === id && o.author_id !== me.id
     && Date.now() - Date.parse(o.created_at) < 10 * 60_000).length;
   const scroller = useRef<HTMLDivElement>(null);
-  useEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [msgs.length, sel]);
+  // 맨 아래(마지막 교신)를 보고 있으면, 음성 재생기·사진처럼 늦게 그려져 내용이 길어져도 맨 아래에 붙어 있는다.
+  // 위로 올려 지난 교신을 읽는 중이면 끌어내리지 않는다.
+  const stick = useRef(true);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    stick.current = true;
+    el.scrollTo({ top: el.scrollHeight });
+    const onScroll = () => { stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; };
+    const ro = new ResizeObserver(() => { if (stick.current) el.scrollTop = el.scrollHeight; });
+    ro.observe(el);
+    for (const c of Array.from(el.children)) ro.observe(c);
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => { ro.disconnect(); el.removeEventListener('scroll', onScroll); };
+  }, [msgs.length, sel]);
 
   const send = (extra: Partial<SharedObject['data']> = {}, file?: { blob: Blob; name: string }) => {
     const t = text.trim();
