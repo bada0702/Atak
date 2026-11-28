@@ -47,3 +47,32 @@ def test_key_permissions(tmp_path):
     assert issue(tmp_path, '192.0.2.10').returncode == 0
     for name in ('ca-key.pem', 'key.pem'):
         assert stat.S_IMODE((tmp_path / name).stat().st_mode) == 0o600
+
+
+def test_keeps_server_cert_when_ips_unchanged(tmp_path):
+    """IP 가 그대로면 인증서를 바꾸지 않는다 (브라우저가 '무시하고 진행'한 인증서가 재시작마다 바뀌면 통신 두절)"""
+    assert issue(tmp_path, '192.0.2.10', '10.0.0.5').returncode == 0
+    cert, key = (tmp_path / 'cert.pem').read_bytes(), (tmp_path / 'key.pem').read_bytes()
+    assert issue(tmp_path, '10.0.0.5', '192.0.2.10').returncode == 0
+    assert (tmp_path / 'cert.pem').read_bytes() == cert
+    assert (tmp_path / 'key.pem').read_bytes() == key
+
+
+def test_reissues_when_ip_added(tmp_path):
+    assert issue(tmp_path, '192.0.2.10').returncode == 0
+    cert = (tmp_path / 'cert.pem').read_bytes()
+    assert issue(tmp_path, '192.0.2.10', '192.0.2.30').returncode == 0
+    assert (tmp_path / 'cert.pem').read_bytes() != cert
+    assert '192.0.2.30' in san(tmp_path / 'cert.pem')
+
+
+def test_reissues_cert_not_from_ca(tmp_path):
+    """예전 자체 서명 인증서가 남아 있으면 CA 발급본으로 바꾼다 (앱이 접속하지 못하므로)"""
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=old',
+                    '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:192.0.2.10',
+                    '-keyout', str(tmp_path / 'key.pem'), '-out', str(tmp_path / 'cert.pem')],
+                   capture_output=True, check=True)
+    assert issue(tmp_path, '192.0.2.10').returncode == 0
+    v = subprocess.run(['openssl', 'verify', '-CAfile', str(tmp_path / 'ca.pem'), str(tmp_path / 'cert.pem')],
+                       capture_output=True, text=True)
+    assert 'OK' in v.stdout

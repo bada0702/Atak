@@ -1,10 +1,10 @@
 #!/bin/sh
-# 목적  : 게이트웨이 전용 CA 를 (없을 때만) 만들고, 그 CA 로 지금 IP 용 서버 인증서를 새로 발급한다.
+# 목적  : 게이트웨이 전용 CA 를 (없을 때만) 만들고, 그 CA 로 지금 IP 용 서버 인증서를 발급한다 (IP 가 그대로면 유지).
 #         앱(APK)에는 CA 만 들어가므로, 게이트웨이 IP 가 바뀌어도 다시 켜기만 하면 앱이 그대로 접속한다.
 # 사용법: sh issue_cert.sh <인증서 폴더> [IP ...]
 #         IP 를 주지 않으면 hostname -I 의 IPv4 를 모두 넣는다 (localhost·127.0.0.1 은 항상 포함).
 # 권한  : 일반 사용자. 폴더에 쓰기 권한이 필요하다. 개인키는 600 으로 만든다.
-# 결과  : ca.pem · ca-key.pem (처음 한 번) · cert.pem · key.pem (매번)
+# 결과  : ca.pem · ca-key.pem (처음 한 번) · cert.pem · key.pem (IP 가 바뀌거나 만료 임박 때)
 
 DIR=$1
 if [ -z "$DIR" ]; then
@@ -53,7 +53,29 @@ EOF
     chmod 644 "$DIR/ca.pem"
 fi
 
-# 서버 인증서: 켤 때마다 지금 IP 로 다시 발급
+# 서버 인증서: 지금 것이 쓸 만하면 그대로 둔다.
+# 브라우저는 자체 서명 경고를 '무시하고 진행'한 인증서만 기억하므로, 재시작마다 바꾸면 휴대폰이 통신 두절된다.
+# 다시 발급하는 경우: 없음 · CA 서명 아님 · 30일 안에 만료 · 지금 IP 중 하나라도 SAN 에 없음
+keep=0
+if [ -f "$DIR/cert.pem" ] && [ -f "$DIR/key.pem" ] \
+    && openssl verify -CAfile "$DIR/ca.pem" "$DIR/cert.pem" >/dev/null 2>&1 \
+    && openssl x509 -in "$DIR/cert.pem" -noout -checkend 2592000 >/dev/null 2>&1; then
+    HAVE=$(openssl x509 -in "$DIR/cert.pem" -noout -ext subjectAltName 2>/dev/null | tr -d ' \n'),
+    keep=1
+    for A in $(echo "$SAN" | tr ',' ' '); do
+        A=${A#IP:}
+        A=${A#DNS:}
+        case "$HAVE" in
+            *"IPAddress:$A,"*|*"DNS:$A,"*) ;;
+            *) keep=0 ;;
+        esac
+    done
+fi
+if [ "$keep" = 1 ]; then
+    echo "인증서 유지: $DIR ($SAN)"
+    exit 0
+fi
+
 cat > "$TMP/srv.cnf" <<EOF
 basicConstraints = CA:FALSE
 keyUsage = critical,digitalSignature,keyEncipherment
