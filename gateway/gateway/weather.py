@@ -74,12 +74,14 @@ def build_env(forecast: dict, marine: dict | None) -> dict:
     hourly = forecast.get('hourly') or {}
     mhourly = (marine or {}).get('hourly') or {}
     waves = dict(zip(mhourly.get('time') or [], mhourly.get('wave_height') or []))
-    winds, viss = hourly.get('wind_speed_10m') or [], hourly.get('visibility') or []
+    winds, viss, temps = hourly.get('wind_speed_10m') or [], hourly.get('visibility') or [], hourly.get('temperature_2m') or []
     fc = []
     for i, t in enumerate(hourly.get('time') or []):
         w = winds[i] if i < len(winds) else None
         v = viss[i] if i < len(viss) else None
-        fc.append({'time': _iso(t), 'hs': _r(waves.get(t), 2), 'wind_ms': _r(w), 'visibility_km': _r(v / 1000) if v is not None else None})
+        tc = temps[i] if i < len(temps) else None
+        fc.append({'time': _iso(t), 'hs': _r(waves.get(t), 2), 'wind_ms': _r(w), 'visibility_km': _r(v / 1000) if v is not None else None,
+                   'air_temp': _r(tc)})
 
     return {
         'live': True, 'observed': _iso(cur.get('time')),
@@ -109,7 +111,7 @@ class Weather:
                 http.get(FORECAST_URL, timeout=TIMEOUT_S, params={
                     **common, 'wind_speed_unit': 'ms',
                     'current': 'temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,visibility',
-                    'hourly': 'wind_speed_10m,visibility'}),
+                    'hourly': 'wind_speed_10m,visibility,temperature_2m'}),
                 http.get(MARINE_URL, timeout=TIMEOUT_S, params={
                     **common, 'current': 'wave_height,wave_period,sea_surface_temperature', 'hourly': 'wave_height'}),
                 return_exceptions=True)
