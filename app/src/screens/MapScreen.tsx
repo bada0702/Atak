@@ -56,7 +56,7 @@ interface Props {
 }
 
 const STATUS_RANK: Record<string, number> = { enemy: 0, danger: 1, unidentified: 2, neutral: 3, friendly: 4 };
-const SOURCE_KO: Record<string, string> = { simulator: '시뮬레이터', manual: '수동 입력', udp: '센서·연동' };
+const SOURCE_KO: Record<string, string> = { simulator: '시뮬레이터', manual: '수동 입력', udp: '센서·연동', atak: 'ATAK 단말' };
 const SOURCE_HINT = (s?: string) => (s === 'simulator' ? ' · 훈련 데이터' : '');
 
 /** 지도 축척 1:N (96dpi 화면 기준) */

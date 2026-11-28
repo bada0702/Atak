@@ -151,6 +151,52 @@ def position_target(pos: dict) -> dict:
     return {k: v for k, v in t.items() if v not in (None, '')}
 
 
+def open_group_socket(cfg: dict) -> tuple[socket.socket, str | None, str | None]:
+    """그룹에 참가한 소켓. (소켓, 실제 참가한 인터페이스 주소 또는 None(0.0.0.0), 경고 문구 또는 None).
+    인터페이스를 비우면(자동) 0.0.0.0 → 이 PC 의 IPv4 주소들 순서로 되는 것을 쓴다
+    (윈도우는 기본 멀티캐스트 경로가 없으면 0.0.0.0 참가가 WinError 10065 로 실패한다).
+    ATHENA 멀티캐스트와 ATAK CoT 가 함께 쓴다."""
+    local = local_ipv4()
+    iface_cfg = cfg['iface']
+    warning = None
+    if iface_cfg and iface_cfg not in local:
+        # 같은 설정을 여러 PC(리눅스 서버·다른 ATHENA PC)에서 함께 쓰는 경우: 다른 PC 주소면 이 PC 에서는 자동으로
+        warning = f"인터페이스 {iface_cfg} 는 이 PC 주소가 아니라 자동으로 연결합니다 (이 PC: {', '.join(local) or '찾지 못함'})"
+        iface_cfg = ''
+    tries = [iface_cfg] if iface_cfg else ['0.0.0.0', *local]
+    last: OSError | None = None
+    for iface_ip in tries:
+        try:
+            return _join(cfg, iface_ip), (None if iface_ip == '0.0.0.0' else iface_ip), warning
+        except OSError as e:
+            last = e
+    raise last or OSError('수신할 인터페이스가 없습니다')
+
+
+def _join(cfg: dict, iface_ip: str) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    try:
+        # 같은 PC 에서 ATHENA 가 같은 포트로 받고 있어도 함께 받을 수 있게
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, 'SO_REUSEPORT'):
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            except OSError:
+                pass
+        sock.bind(('', cfg['port']))
+        iface = socket.inet_aton(iface_ip)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, struct.pack('4s4s', socket.inet_aton(cfg['group']), iface))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, cfg['ttl'])
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)  # 같은 PC 의 ATHENA 도 받게
+        if iface_ip != '0.0.0.0':
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, iface)
+        sock.setblocking(False)
+        return sock
+    except OSError:
+        sock.close()
+        raise
+
+
 class _Protocol(asyncio.DatagramProtocol):
     def __init__(self, owner: 'Multicast'):
         self.owner = owner
@@ -259,50 +305,10 @@ class Multicast:
             self.transport = None
 
     def _open_socket(self) -> socket.socket:
-        """그룹에 참가한 소켓. 인터페이스를 비우면(자동) 0.0.0.0 → 이 PC 의 IPv4 주소들 순서로 되는 것을 쓴다
-        (윈도우는 기본 멀티캐스트 경로가 없으면 0.0.0.0 참가가 WinError 10065 로 실패한다)."""
-        cfg = self.config
-        local = local_ipv4()
-        iface_cfg = cfg['iface']
-        if iface_cfg and iface_cfg not in local:
-            # 같은 설정을 여러 PC(리눅스 서버·다른 ATHENA PC)에서 함께 쓰는 경우: 다른 PC 주소면 이 PC 에서는 자동으로
-            self.warning = f"인터페이스 {iface_cfg} 는 이 PC 주소가 아니라 자동으로 연결합니다 (이 PC: {', '.join(local) or '찾지 못함'})"
+        sock, self.iface_in_use, self.warning = open_group_socket(self.config)
+        if self.warning:
             log.warning('멀티캐스트 %s', self.warning)
-            iface_cfg = ''
-        tries = [iface_cfg] if iface_cfg else ['0.0.0.0', *local]
-        last: OSError | None = None
-        for iface_ip in tries:
-            try:
-                sock = self._join(iface_ip)
-                self.iface_in_use = None if iface_ip == '0.0.0.0' else iface_ip
-                return sock
-            except OSError as e:
-                last = e
-        raise last or OSError('수신할 인터페이스가 없습니다')
-
-    def _join(self, iface_ip: str) -> socket.socket:
-        cfg = self.config
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        try:
-            # 같은 PC 에서 ATHENA 가 같은 포트로 받고 있어도 함께 받을 수 있게
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            if hasattr(socket, 'SO_REUSEPORT'):
-                try:
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-                except OSError:
-                    pass
-            sock.bind(('', cfg['port']))
-            iface = socket.inet_aton(iface_ip)
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, struct.pack('4s4s', socket.inet_aton(cfg['group']), iface))
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, cfg['ttl'])
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)  # 같은 PC 의 ATHENA 도 받게
-            if iface_ip != '0.0.0.0':
-                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, iface)
-            sock.setblocking(False)
-            return sock
-        except OSError:
-            sock.close()
-            raise
+        return sock
 
     # ── 받기 ──
     def received(self, data: bytes, addr) -> None:

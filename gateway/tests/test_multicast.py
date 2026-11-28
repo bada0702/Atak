@@ -262,12 +262,12 @@ def test_iface_auto_falls_back_to_local_address(tmp_path, monkeypatch):
     m = Multicast(tmp_path / 'm.json', Upstream('ws://127.0.0.1:1/ws', False, TargetBook()), contacts=list, positions=list)
     tried = []
 
-    def fake_join(ip):
+    def fake_join(_cfg, ip):
         tried.append(ip)
         if ip != '192.168.0.101':
             raise OSError(10065, '연결할 수 없는 호스트')
         return 'sock'
-    m._join = fake_join
+    monkeypatch.setattr(mc, '_join', fake_join)
     assert m._open_socket() == 'sock'
     assert tried == ['0.0.0.0', '10.0.0.7', '192.168.0.101'] and m.iface_in_use == '192.168.0.101'
     assert m.status()['local_ips'] == ['10.0.0.7', '192.168.0.101']
@@ -281,12 +281,12 @@ def test_iface_of_another_pc_falls_back_to_auto(tmp_path, monkeypatch):
     m.config['iface'] = '192.168.0.159'
     tried = []
 
-    def fake_join(ip):
+    def fake_join(_cfg, ip):
         tried.append(ip)
         if ip == '0.0.0.0':
             raise OSError(10065, '연결할 수 없는 호스트')
         return 'sock'
-    m._join = fake_join
+    monkeypatch.setattr(mc, '_join', fake_join)
     assert m._open_socket() == 'sock'
     assert tried == ['0.0.0.0', '192.168.0.101'] and m.iface_in_use == '192.168.0.101'
     assert '192.168.0.159 는 이 PC 주소가 아니라 자동으로 연결합니다 (이 PC: 192.168.0.101)' in m.status()['warning']
@@ -329,3 +329,20 @@ def test_periodic_sync_request(tmp_path):
     m._send = sent.append
     m.request_sync()
     assert sent[-1]['action'] == 'sync_request' and m._last_sync_req > 0
+
+
+def test_open_group_socket_on_loopback():
+    from gateway.multicast import open_group_socket
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.bind(('', 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    sock, _iface, _warning = open_group_socket({'group': '239.0.0.9', 'port': port, 'iface': '', 'ttl': 1})
+    try:
+        sock.setblocking(True)
+        sock.settimeout(2)
+        sock.sendto(b'ping', ('239.0.0.9', port))
+        data, _ = sock.recvfrom(64)
+        assert data == b'ping'
+    finally:
+        sock.close()
