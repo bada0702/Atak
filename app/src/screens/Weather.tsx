@@ -29,13 +29,15 @@ const ago = (iso: string | undefined, now: number) => {
   return Number.isFinite(m) ? (m < 1 ? '방금' : m < 60 ? `${m}분 전` : `${Math.floor(m / 60)}시간 전`) : '';
 };
 
-type Metric = 'hs' | 'wind' | 'vis';
-const METRIC: Record<Metric, { label: string; unit: string; color: string; warn?: number }> = {
+type Metric = 'hs' | 'wind' | 'vis' | 'temp';
+/** signed: 영하처럼 음수가 있어 0 이 아니라 최저~최고 범위로 그린다 */
+const METRIC: Record<Metric, { label: string; unit: string; color: string; warn?: number; signed?: boolean }> = {
   hs: { label: '파고', unit: 'm', color: 'var(--accent)', warn: WAVE_WARN },
   wind: { label: '풍속', unit: 'kt', color: '#c8b98a' },
   vis: { label: '시정', unit: 'km', color: '#9fb4c8' },
+  temp: { label: '기온', unit: '°C', color: '#f0a868', signed: true },
 };
-interface FcPoint { time: string; hs: number | null; wind: number | null; vis: number | null }
+interface FcPoint { time: string; hs: number | null; wind: number | null; vis: number | null; temp: number | null }
 
 /** 예보 그래프: 실제 너비로 그린다 (늘리지 않아 원·글자가 찌그러지지 않는다) */
 function ForecastChart({ points }: { points: FcPoint[] }) {
@@ -53,11 +55,16 @@ function ForecastChart({ points }: { points: FcPoint[] }) {
   const h = 150, padL = 30, padR = 30, topY = 22, botY = 112;
   const m = METRIC[metric];
   const vals = points.map(p => p[metric]);
-  const max = Math.max(m.warn ? m.warn * 1.25 : 0, ...vals.map(v => v ?? 0)) * 1.15 || 1;
+  const real = vals.filter((v): v is number => v != null);
+  const [lo, hi] = m.signed
+    ? [Math.min(...real, 0) - 1.5, Math.max(...real, 0) + 1.5] // 0°C 선이 보이게 0 을 범위에 넣는다
+    : [0, Math.max(m.warn ? m.warn * 1.25 : 0, ...real) * 1.15 || 1];
+  const yOf = (v: number) => botY - ((v - lo) / (hi - lo || 1)) * (botY - topY);
   const step = points.length > 1 ? (w - padL - padR) / (points.length - 1) : 0;
-  const xy = vals.map((v, i) => (v == null ? null : { x: padL + i * step, y: botY - (v / max) * (botY - topY), v }));
+  const xy = vals.map((v, i) => (v == null ? null : { x: padL + i * step, y: yOf(v), v }));
   const line = xy.filter(Boolean).map((p, i) => `${i ? 'L' : 'M'}${p!.x.toFixed(1)} ${p!.y.toFixed(1)}`).join(' ');
-  const warnY = m.warn ? botY - (m.warn / max) * (botY - topY) : null;
+  const warnY = m.warn ? yOf(m.warn) : null;
+  const zeroY = m.signed && lo < 0 ? yOf(0) : null;
 
   return (
     <section className="lg panel wx-trend-panel">
@@ -73,6 +80,12 @@ function ForecastChart({ points }: { points: FcPoint[] }) {
       <div className="trend-svg-container" ref={box}>
         <svg className="trend-svg" width={w} height={h} viewBox={`0 0 ${w} ${h}`}>
           <line x1={padL - 8} y1={botY} x2={w - padR + 8} y2={botY} stroke="rgba(255,255,255,0.14)" />
+          {zeroY != null && (
+            <g>
+              <line x1={padL} y1={zeroY} x2={w - padR} y2={zeroY} stroke="#9fb4c8" strokeOpacity="0.6" strokeDasharray="2 3" />
+              <text x={padL + 4} y={zeroY - 4} className="chart-warn" style={{ fill: '#9fb4c8' }}>0{m.unit}</text>
+            </g>
+          )}
           {warnY != null && (
             <g>
               <line x1={padL} y1={warnY} x2={w - padR} y2={warnY} stroke="#f87171" strokeOpacity="0.7" strokeDasharray="4 3" />
@@ -98,6 +111,7 @@ function ForecastChart({ points }: { points: FcPoint[] }) {
             <span className="hs-temp">{show(p.hs, 'm')}</span>
             <span className="hs-wind"><small>풍</small> {show(p.wind, 'kt')}</span>
             <span className="hs-wave"><small>시정</small> {show(p.vis, 'km')}</span>
+            <span className="hs-wave"><small>기온</small> {show(p.temp, '°C')}</span>
           </div>
         ))}
       </div>
@@ -127,6 +141,7 @@ export default function WeatherScreen({ onClose }: Props) {
       hs: num(f.hs),
       wind: f.wind_ms == null || f.wind_ms < 0 ? null : Math.round(f.wind_ms * KT),
       vis: num(f.visibility_km, 0),
+      temp: tmp(f.air_temp),
     }));
   }, [env?.forecast, now]);
 

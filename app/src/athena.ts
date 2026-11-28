@@ -47,7 +47,7 @@ export interface EnvValues {
   air_temp?: number | null;
   humidity?: number;
   sea_state?: number;
-  forecast?: { time: string; hs: number | null; wind_ms: number | null; visibility_km: number | null }[];
+  forecast?: { time: string; hs: number | null; wind_ms: number | null; visibility_km: number | null; air_temp?: number | null }[];
   impacts?: { level: string; text: string }[];
 }
 export interface Environment { observed: string; source: string; points: { id: string; name: string; kind: string; env: EnvValues }[] }
