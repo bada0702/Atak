@@ -2,52 +2,60 @@
 # 목적  : ATHENA Mobile Android 앱(APK)을 만든다. 앱은 게이트웨이 화면을 불러오고,
 #         화면이 꺼져도 백그라운드에서 내 위치를 계속 보고한다.
 # 사용법: ATHENA_KEYSTORE_PASS=<서명키 비밀번호> ./build_apk.sh
-#         GATEWAY_URL=https://<게이트웨이IP>:5101 ...   # 주소 지정 (기본: 이 PC 첫 IP)
+#         GATEWAY_URL=https://<게이트웨이IP>:5101 ...   # 앱 첫 실행 때 주소 칸의 기본값 (선택)
 #         ATHENA_KEYSTORE=<경로>                        # 서명 키 위치 (기본: ~/.athena/athena-release.jks)
 #         서명 키가 없으면 새로 만든다. 키를 잃어버리면 설치된 앱을 업데이트할 수 없으니 따로 백업한다.
 # 권한  : 일반 사용자. JDK 21 과 Android SDK(ANDROID_HOME, 기본 /opt/android-sdk)가 필요하다.
 # 참고  : 최초 빌드 때 Gradle 이 의존성을 내려받는다 (네트워크 필요).
-#         게이트웨이 주소·인증서는 APK 안에 들어간다. 주소나 인증서가 바뀌면 다시 빌드해야 한다.
+#         게이트웨이 주소는 앱에서 입력·변경한다. APK 에는 게이트웨이 전용 CA(gateway/data/certs/ca.pem)만 들어가고,
+#         게이트웨이가 켤 때마다 지금 IP 로 인증서를 발급하므로 IP 가 바뀌어도 다시 빌드하지 않는다.
 # 결과  : app/dist/athena-mobile.apk  → 폰에서 https://<게이트웨이>/athena-mobile.apk 로 받는다.
 
 PROJ=$(cd "$(dirname "$0")" && pwd) || exit 1
 APP="$PROJ/app"
-V4=${ATHENA_V4_DIR:-$PROJ/../athena_v4}
 export ANDROID_HOME=${ANDROID_HOME:-/opt/android-sdk}
 
-# 게이트웨이 주소 (start.sh 와 같은 포트 기본값)
-if [ -z "$GATEWAY_URL" ]; then
-    IP=$(hostname -I 2>/dev/null | awk '{print $1}')
-    GATEWAY_URL="https://$IP:${MOBILE_PORT:-5101}"
-fi
-export GATEWAY_URL
-
-# 게이트웨이 인증서 (start.sh 와 같은 순서로 찾는다)
-CERT=$MOBILE_TLS_CERT
-[ -z "$CERT" ] && [ -f "$V4/backend_new/certs/cert.pem" ] && CERT="$V4/backend_new/certs/cert.pem"
-[ -z "$CERT" ] && CERT="$PROJ/gateway/data/certs/cert.pem"
-if [ ! -f "$CERT" ]; then
-    echo "[오류] 게이트웨이 인증서가 없습니다: $CERT  (먼저 ./start.sh 로 게이트웨이를 HTTPS 로 띄우세요)"
+# 게이트웨이 전용 CA (start.sh 가 처음 켤 때 만든다)
+CA="$PROJ/gateway/data/certs/ca.pem"
+if [ ! -f "$CA" ]; then
+    echo "[오류] 게이트웨이 CA 가 없습니다: $CA  (먼저 ./start.sh 를 한 번 실행하세요)"
     exit 1
 fi
-
-echo "게이트웨이: $GATEWAY_URL"
-echo "인증서    : $CERT"
-
-# 인증서에 접속 주소가 없으면 앱의 네이티브 통신(화면 로드·백그라운드 전송)이 조용히 실패하므로 미리 막는다
-HOST=$(echo "$GATEWAY_URL" | sed -e 's#^[A-Za-z]*://##' -e 's#[:/].*$##')
-if [ -z "$HOST" ]; then
-    echo "[오류] GATEWAY_URL 에서 주소를 읽지 못했습니다: $GATEWAY_URL  (GATEWAY_URL 을 직접 지정하세요)"
-    exit 1
-fi
-case $HOST in
-    *[!0-9.]*) CHK=-checkhost ;;
-    *) CHK=-checkip ;;
+# 앱 리소스(strings)에 그대로 들어가므로 따옴표·역슬래시는 받지 않는다
+case $GATEWAY_URL in
+    *[\'\"\\]*) echo "[오류] GATEWAY_URL 에 따옴표나 역슬래시를 넣을 수 없습니다: $GATEWAY_URL"; exit 1 ;;
 esac
-if ! openssl x509 -in "$CERT" -noout $CHK "$HOST" 2>/dev/null | grep -q 'does match'; then
-    echo "[오류] 인증서에 $HOST 가 들어 있지 않습니다 (SAN). 이 주소로 인증서를 다시 만드세요."
-    exit 1
-fi
+echo "게이트웨이 CA : $CA"
+echo "기본 주소     : ${GATEWAY_URL:-(없음 — 앱 첫 실행 때 입력)}"
+
+RES="$APP/android/app/src/main/res"
+mkdir -p "$RES/raw" "$RES/xml" "$RES/values" || exit 1
+rm -f "$RES/raw/gateway_cert.pem"   # 이전 방식(서버 인증서 고정)의 잔재
+cp "$CA" "$RES/raw/gateway_ca.pem" || exit 1
+
+# 주소를 미리 알 수 없으므로 모든 주소에서 시스템 인증서 + 게이트웨이 CA 를 믿는다
+cat > "$RES/xml/network_security_config.xml" <<EOF || exit 1
+<?xml version="1.0" encoding="utf-8"?>
+<!-- build_apk.sh 가 생성한다 (커밋하지 않음) -->
+<network-security-config>
+    <base-config>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/gateway_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+EOF
+
+# 첫 실행 주소 칸의 기본값 (XML 특수문자 이스케이프)
+DEF=$(printf '%s' "$GATEWAY_URL" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
+cat > "$RES/values/gateway.xml" <<EOF || exit 1
+<?xml version="1.0" encoding="utf-8"?>
+<!-- build_apk.sh 가 생성한다 (내부망 주소가 들어가므로 커밋하지 않음) -->
+<resources>
+    <string name="default_gateway_url" translatable="false">$DEF</string>
+</resources>
+EOF
 
 # 서명 키 (저장소 밖. 없으면 새로 만든다)
 if [ -z "$ATHENA_KEYSTORE_PASS" ]; then
@@ -64,25 +72,6 @@ if [ ! -f "$ATHENA_KEYSTORE" ]; then
     chmod 600 "$ATHENA_KEYSTORE"
 fi
 
-RAW="$APP/android/app/src/main/res/raw"
-mkdir -p "$RAW" && cp "$CERT" "$RAW/gateway_cert.pem" || exit 1
-
-# 게이트웨이 인증서는 게이트웨이 주소에만 신뢰한다 (다른 호스트는 시스템 인증서만)
-XML="$APP/android/app/src/main/res/xml"
-mkdir -p "$XML" && cat > "$XML/network_security_config.xml" <<EOF || exit 1
-<?xml version="1.0" encoding="utf-8"?>
-<!-- build_apk.sh 가 생성한다 (게이트웨이 주소가 들어가므로 커밋하지 않음) -->
-<network-security-config>
-    <domain-config>
-        <domain includeSubdomains="false">$HOST</domain>
-        <trust-anchors>
-            <certificates src="system" />
-            <certificates src="@raw/gateway_cert" />
-        </trust-anchors>
-    </domain-config>
-</network-security-config>
-EOF
-
 cd "$APP" || exit 1
 # 게이트웨이가 dist 를 제공하므로 웹도 함께 다시 빌드한다 (앱 전용 코드 포함)
 npm run build || exit 1
@@ -95,4 +84,4 @@ cp android/app/build/outputs/apk/release/app-release.apk public/athena-mobile.ap
 cp public/athena-mobile.apk dist/athena-mobile.apk || exit 1
 echo
 echo "[완료] $APP/dist/athena-mobile.apk"
-echo "       폰에서 $GATEWAY_URL/athena-mobile.apk 를 열어 설치하세요."
+echo "       폰에서 https://<게이트웨이>:5101/athena-mobile.apk 를 열어 설치하고, 첫 실행 때 게이트웨이 주소를 입력하세요."
