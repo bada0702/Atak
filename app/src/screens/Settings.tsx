@@ -10,6 +10,7 @@ import type { BBox } from '../core/offlineMap';
 import { Page } from './Pages';
 import { refreshToken, tokenExpiry } from '../session';
 import ServerPanel from './ServerPanel';
+import { changeGatewayAddress, gatewayAddress, isNative } from '../native';
 
 /**
  * 설정: 탭으로 나눈다 — 계정(개인 정보·비밀번호·로그아웃) · 소속·보직 · 화면·통신 · 오프라인 지도 · ATHENA 연동(멀티캐스트).
@@ -207,6 +208,7 @@ export default function Settings({ onClose, mapBounds }: { onClose?: () => void;
               options={[{ v: 'lte', label: 'LTE · 1초' }, { v: 'sat', label: '위성 · 5초' }]} />
           </Field>
           <p className="small muted">위성은 표적 갱신을 5초씩 묶어 보내고, 원형 메뉴의 경로 미리 계산을 하지 않아 데이터를 아낍니다.</p>
+          {isNative && <GatewayField />}
         </div>
       </section>
       )}
@@ -452,5 +454,17 @@ function TokenPanel() {
         {busy ? '갱신 중…' : tac.link.online ? '토큰 갱신' : '통신 두절 · 갱신 불가'}
       </button>
     </section>
+  );
+}
+
+/** 앱에서만: 게이트웨이 주소 보기·바꾸기 (IP 가 바뀌어도 재설치 없이) */
+function GatewayField() {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => { void gatewayAddress().then(setUrl); }, []);
+  return (
+    <Field label="게이트웨이 주소" hint="주소를 바꾸면 새 주소에서 다시 로그인합니다.">
+      <span className="mono">{url ?? '—'}</span>{' '}
+      <button type="button" className="btn btn-sm" onClick={() => void changeGatewayAddress()}>변경</button>
+    </Field>
   );
 }
