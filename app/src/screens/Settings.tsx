@@ -208,7 +208,7 @@ export default function Settings({ onClose, mapBounds }: { onClose?: () => void;
               options={[{ v: 'lte', label: 'LTE · 1초' }, { v: 'sat', label: '위성 · 5초' }]} />
           </Field>
           <p className="small muted">위성은 표적 갱신을 5초씩 묶어 보내고, 원형 메뉴의 경로 미리 계산을 하지 않아 데이터를 아낍니다.</p>
-          {isNative && <GatewayField />}
+          {isNative ? <GatewayField /> : <ApkField />}
         </div>
       </section>
       )}
@@ -465,6 +465,21 @@ function GatewayField() {
     <Field label="게이트웨이 주소" hint="주소를 바꾸면 새 주소에서 다시 로그인합니다.">
       <span className="mono">{url ?? '—'}</span>{' '}
       <button type="button" className="btn btn-sm" onClick={() => void changeGatewayAddress()}>변경</button>
+    </Field>
+  );
+}
+
+/** 브라우저에서만: Android 앱(APK) 받기. 게이트웨이가 build_apk.sh 로 만든 파일을 내려준다 */
+function ApkField() {
+  const [has, setHas] = useState<boolean | null>(null);
+  useEffect(() => {
+    fetch('/athena-mobile.apk', { method: 'HEAD', cache: 'no-store' }).then(r => setHas(r.ok), () => setHas(false));
+  }, []);
+  return (
+    <Field label="Android 앱" hint={has === false ? '아직 빌드된 앱이 없습니다. 게이트웨이 PC 에서 build_apk.sh 로 만들어야 합니다.'
+      : `설치 후 처음 켤 때 게이트웨이 주소에 ${location.host} 를 입력하세요.`}>
+      {has ? <a className="btn btn-sm" href="/athena-mobile.apk" download="athena-mobile.apk">다운받기</a>
+        : <button type="button" className="btn btn-sm" disabled>다운받기</button>}
     </Field>
   );
 }

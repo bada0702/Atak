@@ -707,3 +707,6 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
 
 /* 경로추적 화면: 상황 요약이 없으므로 상태 막대를 오른쪽 끝까지 */
 .app .track-screen .map-hud { right: calc(var(--gap) + var(--safe-r)); }
+
+/* 링크로 만든 단추(설정의 APK 다운받기): 밑줄·링크 색 없이 단추 모양 그대로 */
+a.btn { text-decoration: none; color: var(--text); }
