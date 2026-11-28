@@ -652,9 +652,13 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
 /* 상단 상태 막대: 왼쪽 항법 다이얼 쪽으로 조금 더 붙인다 */
 .map-hud .statusbar { left: -14px; right: 20px; }
 
-/* 가로 휴대폰(높이 낮음): 상황 요약 패널을 좁혀 지도를 더 보이게 */
+/* 가로 휴대폰(높이 낮음): 상황 요약 패널 폭 — TN·이름이 밀리지 않을 만큼 */
 @media (orientation: landscape) and (max-height: 560px) {
-  :root { --aside: 176px; }
+  :root { --aside: 264px; }
+}
+/* 가로 태블릿·PC: 기본 폭(210~260px)보다 조금 넓게 */
+@media (orientation: landscape) and (min-height: 561px) {
+  :root { --aside: clamp(280px, 26vw, 330px); }
 }
 /* 세로 화면에서 상황 요약을 펼치면 지도 칸이 낮아지므로 조작 기둥을 두 줄로 */
 @media (orientation: portrait) {
@@ -682,3 +686,24 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
   .app:not(.aside-collapsed) .map-hud { bottom: calc(45% + var(--gap) + var(--safe-b) + 30px); }
   .app:not(.aside-collapsed) { --hud-b: calc(45% + var(--gap) + var(--safe-b) + 54px); }
 }
+
+/* 가로 화면: 아래 띠(SOS · 날씨 · OWN)를 오른쪽으로 조금 옮기고 화면 바닥에 붙인다 */
+@media (orientation: landscape) {
+  .dial-extra { left: 30px; bottom: 2px; }
+  .app .map-hud .wx-pill { left: 38px; bottom: calc(2px - var(--gap) - var(--safe-b)); }
+  .app .map-hud .own-card { right: -6px; bottom: calc(2px - var(--gap) - var(--safe-b)); }
+}
+
+/* 세로 화면: 상단 상태 막대를 왼쪽으로 더 (상황도와 다른 화면 모두) */
+@media (orientation: portrait) {
+  /* 막대는 relative 라 right 가 먹지 않는다 — 왼쪽으로 옮긴 만큼 폭을 늘린다 */
+  .map-hud .statusbar { left: -40px; width: calc(100% + 40px); }
+  /* 좁은 세로 화면: 좌표는 OWN 카드에도 있으니 숨기고, 시각은 작게 — 내용이 둥근 바탕 밖으로 넘치지 않게 */
+  .map-hud .statusbar .sb-coord-btn, .page > .statusbar .sb-coord-btn { display: none; }
+  .map-hud .statusbar .sb-clock, .page > .statusbar .sb-clock { font-size: 11px; letter-spacing: 0; padding: 0 2px; }
+  .page > .statusbar { margin-left: -40px; }
+  .page > .statusbar .sb-date { display: none; }
+}
+
+/* 경로추적 화면: 상황 요약이 없으므로 상태 막대를 오른쪽 끝까지 */
+.app .track-screen .map-hud { right: calc(var(--gap) + var(--safe-r)); }

@@ -44,7 +44,9 @@ export default function StatusBar({
   const d = new Date(now);
   const p2 = (v: number) => String(v).padStart(2, '0');
   // 2026/11/14 18:10:11
-  const clock = `${d.getFullYear()}/${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+  // 날짜는 따로 감싸 좁은 화면에서 숨길 수 있게 한다
+  const date = `${d.getFullYear()}/${p2(d.getMonth() + 1)}/${p2(d.getDate())} `;
+  const clock = `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
   const alert = link.alertLevel ? ALERT[link.alertLevel] : null;
   const tone = !link.online ? 'bad' : link.athena === false ? 'warn' : 'ok';
   const pending = outbox.pending.length;
@@ -83,7 +85,7 @@ export default function StatusBar({
         <button type="button" className="sb-coord-btn mono" onClick={() => setCoordFmt(f => (f === 'mgrs' ? 'dms' : f === 'dms' ? 'dm' : 'mgrs'))}
           title="좌표 형식 바꾸기 (MGRS · 도분초 · 도분)">{coord}</button>
       )}
-      <span className="sb-clock mono">{clock}</span>
+      <span className="sb-clock mono"><span className="sb-date">{date}</span>{clock}</span>
       {pending > 0 && (
         <button type="button" className="outbox-chip" onClick={() => setOpen(true)} title="보내지 못한 보고">
           보낼 함 <b className="mono">{pending}</b>
