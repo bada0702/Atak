@@ -75,41 +75,20 @@ else
 fi
 
 # 4. 모바일 게이트웨이 기동 (인증서가 있으면 HTTPS)
+# 인증서: 직접 지정(MOBILE_TLS_CERT/KEY) > 게이트웨이 전용 CA 로 지금 IP 용 발급.
+# 앱(APK)에는 CA 만 들어가므로 IP 가 바뀌어도 다시 켜기만 하면 된다 (ATHENA v4 인증서는 CA 서명이 아니라 쓰지 않는다).
+# gateway/data 는 .gitignore 대상이라 개인키가 커밋되지 않는다.
 SCHEME=http
 if [ -n "$MOBILE_TLS_CERT" ] && [ -n "$MOBILE_TLS_KEY" ]; then
     SCHEME=https
-elif [ -f "$V4/backend_new/certs/cert.pem" ] && [ -f "$V4/backend_new/certs/key.pem" ]; then
-    export MOBILE_TLS_CERT="$V4/backend_new/certs/cert.pem"
-    export MOBILE_TLS_KEY="$V4/backend_new/certs/key.pem"
-    SCHEME=https
 else
-    # 인증서가 없으면 자체 서명 인증서를 만든다 (휴대폰 GPS 는 HTTPS 에서만 동작).
-    # gateway/data 는 .gitignore 대상이라 개인키가 커밋되지 않는다.
     CERT_DIR="$GW/data/certs"
-    if [ ! -f "$CERT_DIR/cert.pem" ] || [ ! -f "$CERT_DIR/key.pem" ]; then
-        if command -v openssl >/dev/null 2>&1; then
-            SAN="DNS:localhost,IP:127.0.0.1"
-            for A in $(hostname -I 2>/dev/null); do
-                case "$A" in *:*) ;; *) SAN="$SAN,IP:$A" ;; esac
-            done
-            mkdir -p "$CERT_DIR"
-            if openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
-                -keyout "$CERT_DIR/key.pem" -out "$CERT_DIR/cert.pem" \
-                -subj "/CN=ATHENA Mobile" -addext "subjectAltName=$SAN" >/dev/null 2>&1; then
-                chmod 600 "$CERT_DIR/key.pem"
-                echo "[준비] 자체 서명 인증서 생성: $CERT_DIR ($SAN)"
-            else
-                rm -f "$CERT_DIR/cert.pem" "$CERT_DIR/key.pem"
-                echo "[경고] 자체 서명 인증서 생성 실패 -> HTTP 로 기동합니다."
-            fi
-        else
-            echo "[경고] openssl 이 없어 인증서를 만들 수 없습니다 -> HTTP 로 기동합니다."
-        fi
-    fi
-    if [ -f "$CERT_DIR/cert.pem" ] && [ -f "$CERT_DIR/key.pem" ]; then
+    if sh "$GW/tools/issue_cert.sh" "$CERT_DIR" >/dev/null; then
         export MOBILE_TLS_CERT="$CERT_DIR/cert.pem"
         export MOBILE_TLS_KEY="$CERT_DIR/key.pem"
         SCHEME=https
+    else
+        echo "[경고] 인증서 발급 실패 -> HTTP 로 기동합니다."
     fi
 fi
 
