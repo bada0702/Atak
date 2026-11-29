@@ -1,4 +1,5 @@
 import type { DataDrivenPropertyValueSpecification, StyleSpecification } from 'maplibre-gl';
+import { BLD_BOUNDS, BLD_ZOOM, bldUrlTemplate } from './buildings';
 import { CONTOUR_MIN_ZOOM, DEM_MAX_ZOOM, demUrlTemplate } from './demTiles';
 import { MAP_FONT, MAP_FONT_FACES } from './fonts';
 
@@ -33,6 +34,11 @@ export function buildStyle(origin: string, contourTiles?: string): StyleSpecific
       },
       // 등고선: contours.ts 가 고도 타일로 만든 벡터 타일 (지도 화면에서만 — 관리자 상황판은 넘기지 않는다)
       ...(contourTiles ? { contours: { type: 'vector' as const, tiles: [contourTiles], minzoom: CONTOUR_MIN_ZOOM, maxzoom: 15 } } : {}),
+      // 3D 건물: 국가 건물 자료(단계 14 만). 게이트웨이에 자료가 없으면 204 라 비어 있고, MapView 가 OSM 건물을 쓴다
+      bld: {
+        type: 'vector', tiles: [bldUrlTemplate(origin)], minzoom: BLD_ZOOM, maxzoom: BLD_ZOOM, bounds: BLD_BOUNDS,
+        attribution: '국토교통부 GIS건물통합정보',
+      },
       // MGRS 격자: MapView 가 화면이 움직일 때 mgrsGrid.ts 로 채운다
       'mgrs-grid': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     },
@@ -76,6 +82,14 @@ export function buildStyle(origin: string, contourTiles?: string): StyleSpecific
           'fill-extrusion-color': '#7d868c',
           'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6],
           'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+          'fill-extrusion-opacity': 0.85,
+        },
+      },
+      {
+        id: 'building-kr-3d', type: 'fill-extrusion', source: 'bld', 'source-layer': 'building', minzoom: BLD_ZOOM, layout: { visibility: 'none' },
+        paint: {
+          'fill-extrusion-color': '#7d868c',
+          'fill-extrusion-height': ['get', 'h'],
           'fill-extrusion-opacity': 0.85,
         },
       },
@@ -180,8 +194,8 @@ export function gridPaint(light: boolean) {
 }
 
 const DEM_BOUNDS: [number, number, number, number] = [119.5, 31.0, 133.5, 41.8];
-/** 3D 에서만 보이는 층 */
-export const LAYERS_3D = ['hillshade', 'building-3d'];
+/** 3D 에서만 보이는 층 (건물 층은 buildings.ts buildingVisibility 로 따로 켠다) */
+export const LAYERS_3D = ['hillshade'];
 
 /* ── OSM (밝은 지도) ──
    ATHENA v4 와 같은 방식: 인터넷 타일이 아니라 같은 오프라인 벡터 타일(asia.mbtiles)을 OSM 색으로 그린다.
