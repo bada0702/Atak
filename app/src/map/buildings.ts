@@ -21,3 +21,17 @@ export function buildingVisibility(view3d: boolean, national: boolean): { 'build
     'building-kr-3d': view3d && national ? 'visible' : 'none',
   };
 }
+
+/** 오프라인 받기용 건물 타일 범위 { z, x0, x1, y0, y1 }: 단계 14 하나, 받는 단계가 14 미만이거나 자료 범위 밖이면 없음 */
+export function bldRanges(bbox: [number, number, number, number], maxZoom: number): { z: number; x0: number; x1: number; y0: number; y1: number }[] {
+  const w = Math.max(bbox[0], BLD_BOUNDS[0]), s = Math.max(bbox[1], BLD_BOUNDS[1]);
+  const e = Math.min(bbox[2], BLD_BOUNDS[2]), n = Math.min(bbox[3], BLD_BOUNDS[3]);
+  if (maxZoom < BLD_ZOOM || w >= e || s >= n) return [];
+  const z = BLD_ZOOM, N = 2 ** z;
+  const tx = (lon: number) => Math.floor(((lon + 180) / 360) * N);
+  const ty = (lat: number) => {
+    const r = (lat * Math.PI) / 180;
+    return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * N);
+  };
+  return [{ z, x0: tx(w), x1: tx(e), y0: ty(n), y1: ty(s) }];
+}

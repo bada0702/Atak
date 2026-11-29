@@ -8,6 +8,7 @@
  * - 받은 지역 목록은 localStorage 에 둔다. 지역을 지우면 다른 지역과 겹치지 않는 타일만 지운다.
  * - 받는 일은 화면과 따로 이 모듈이 맡는다 (설정 화면을 닫아도 앱이 열려 있으면 계속 받는다).
  */
+import { bldRanges } from '../map/buildings';
 import { DEM_MAX_ZOOM, DEM_VERSION, demTileUrl } from '../map/demTiles';
 
 export const OFFLINE_CACHE = 'athena-offline';
@@ -15,7 +16,7 @@ const AREAS_KEY = 'athena_offline_areas';
 export const MAX_TILES = 40_000;
 const CONCURRENCY = 6;
 
-export type Layer = 'vector' | 'sat' | 'dem';
+export type Layer = 'vector' | 'sat' | 'dem' | 'bld';
 export type BBox = [number, number, number, number]; // 서, 남, 동, 북
 /** 위성 타일이 있는 범위·확대 단계 (map/style.ts 의 sat 소스와 같게) */
 const SAT_BOUNDS: BBox = [124, 33, 132, 39];
@@ -25,7 +26,7 @@ const VECTOR_ZOOM: [number, number] = [0, 14];
 const DEM_BOUNDS: BBox = [119.5, 31.0, 133.5, 41.8];
 const DEM_ZOOM: [number, number] = [0, DEM_MAX_ZOOM];
 /** 예상 용량(바이트/장): 게이트웨이 타일 캐시의 실제 평균 (벡터는 압축을 푼 pbf). 받고 나면 실제 값으로 보여 준다 */
-const EST_BYTES: Record<Layer, number> = { vector: 36_000, sat: 14_000, dem: 30_000 };
+const EST_BYTES: Record<Layer, number> = { vector: 36_000, sat: 14_000, dem: 30_000, bld: 40_000 }; // bld 는 추정 (실제 자료로 고칠 것)
 
 export interface OfflineArea {
   id: string;
@@ -56,6 +57,7 @@ function intersect(a: BBox, b: BBox): BBox | null {
 
 /** 층·확대 단계별 타일 범위 { z, x0, x1, y0, y1 } */
 function ranges(bbox: BBox, layer: Layer, maxZoom: number) {
+  if (layer === 'bld') return bldRanges(bbox, maxZoom);
   const box = layer === 'sat' ? intersect(bbox, SAT_BOUNDS) : layer === 'dem' ? intersect(bbox, DEM_BOUNDS) : bbox;
   if (!box) return [];
   const [zmin, zmax] = layer === 'sat' ? SAT_ZOOM : layer === 'dem' ? DEM_ZOOM : VECTOR_ZOOM;
