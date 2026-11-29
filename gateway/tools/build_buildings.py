@@ -20,6 +20,7 @@ import gzip
 import json
 import logging
 import math
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -92,7 +93,10 @@ def encode_tile(z: int, x: int, y: int, features: list[tuple[list[list[tuple[flo
     feats = []
     for rings, h in features:
         m = [[_merc(lon, lat) for lon, lat in ring] for ring in rings]
-        poly = Polygon(m[0], m[1:])
+        try:
+            poly = Polygon(m[0], m[1:])
+        except ValueError:  # 점이 모자란 고리 — 그 건물만 버린다
+            continue
         if not poly.is_valid:
             poly = poly.buffer(0)
         if poly.is_empty:
@@ -104,12 +108,17 @@ def encode_tile(z: int, x: int, y: int, features: list[tuple[list[list[tuple[flo
     return gzip.compress(data)
 
 
-def _polygons(geo: dict) -> list[list[list[tuple[float, float]]]]:
-    if geo['type'] == 'Polygon':
-        return [geo['coordinates']]
-    if geo['type'] == 'MultiPolygon':
-        return list(geo['coordinates'])
-    return []
+def _polygons(shape) -> list[list[list[tuple[float, float]]]]:
+    """도형의 폴리곤들. 빈 도형·점이 4개 미만인 바깥 고리는 버리고, 그런 구멍은 뺀다 (레코드 하나로 전체가 멈추지 않게)."""
+    if shape.shapeType == 0 or not shape.points:  # NULL 도형
+        return []
+    geo = shape.__geo_interface__
+    polys = [geo['coordinates']] if geo['type'] == 'Polygon' else list(geo['coordinates']) if geo['type'] == 'MultiPolygon' else []
+    out = []
+    for rings in polys:
+        if rings and len(rings[0]) >= 4:
+            out.append([rings[0]] + [r for r in rings[1:] if len(r) >= 4])
+    return out
 
 
 def stage_file(db: sqlite3.Connection, shp: Path, src_crs: str, encoding: str) -> int:
@@ -118,14 +127,22 @@ def stage_file(db: sqlite3.Connection, shp: Path, src_crs: str, encoding: str) -
     from pyproj import Transformer
 
     tr = Transformer.from_crs(src_crs, 'EPSG:4326', always_xy=True)
-    n = 0
+    n = skipped = fallback = records = 0
     with shapefile.Reader(str(shp), encoding=encoding) as r:
         names = [f[0] for f in r.fields[1:]]
         find_fields(names)
         rows = []
         for sr in r.iterShapeRecords():
-            h = building_height(sr.record.as_dict())
-            for rings in _polygons(sr.shape.__geo_interface__):
+            rec = sr.record.as_dict()
+            h = building_height(rec)
+            polys = _polygons(sr.shape)
+            if not polys:
+                skipped += 1
+                continue
+            records += 1
+            if all(_num(rec.get(f)) <= 0 for f in HEIGHT_FIELDS + FLOOR_FIELDS):
+                fallback += 1
+            for rings in polys:
                 ll = [[tuple(round(c, 7) for c in tr.transform(px, py)) for px, py in ring] for ring in rings]
                 xs = [p[0] for p in ll[0]]
                 ys = [p[1] for p in ll[0]]
@@ -140,13 +157,18 @@ def stage_file(db: sqlite3.Connection, shp: Path, src_crs: str, encoding: str) -
                 rows.clear()
         db.executemany('INSERT INTO stage VALUES (?,?,?,?)', rows)
     db.commit()
+    if skipped:
+        log.info('%s: 도형이 비었거나 깨진 레코드 %d 개 건너뜀', shp.name, skipped)
+    # 필드는 있는데 값이 비어 있으면 모두 6m 가 된다 — 필드 이름이 원본과 다를 때 알아차리게 한다
+    if records and fallback / records > 0.5:
+        log.warning('%s: 건물 %d 동 중 %d 동이 높이·층수 값이 없어 6m 로 세워집니다 (필드 이름 %s / %s 확인)',
+                    shp.name, records, fallback, HEIGHT_FIELDS, FLOOR_FIELDS)
     return n
 
 
 def write_mbtiles(stage: sqlite3.Connection, out: Path) -> int:
     """임시 표를 타일별로 묶어 mbtiles(TMS y)로 쓴다."""
-    if out.exists():
-        out.unlink()
+    out.unlink(missing_ok=True)
     db = sqlite3.connect(out)
     db.executescript(
         'CREATE TABLE metadata (name TEXT, value TEXT);'
@@ -157,28 +179,30 @@ def write_mbtiles(stage: sqlite3.Connection, out: Path) -> int:
         'bounds': ','.join(str(v) for v in BOUNDS), 'attribution': '국토교통부 GIS건물통합정보',
         'json': json.dumps({'vector_layers': [{'id': 'building', 'fields': {'h': 'Number'}}]}),
     }
-    db.executemany('INSERT INTO metadata VALUES (?,?)', meta.items())
-    count = 0
-    cur_key, feats = None, []
+    try:
+        db.executemany('INSERT INTO metadata VALUES (?,?)', meta.items())
+        count = 0
+        cur_key, feats = None, []
 
-    def flush():
-        nonlocal count
-        if cur_key and feats:
-            x, y = cur_key
-            db.execute('INSERT INTO tiles VALUES (?,?,?,?)', (ZOOM, x, 2 ** ZOOM - 1 - y, encode_tile(ZOOM, x, y, feats)))
-            count += 1
+        def flush():
+            nonlocal count
+            if cur_key and feats:
+                x, y = cur_key
+                db.execute('INSERT INTO tiles VALUES (?,?,?,?)', (ZOOM, x, 2 ** ZOOM - 1 - y, encode_tile(ZOOM, x, y, feats)))
+                count += 1
 
-    for x, y, h, geom in stage.execute('SELECT x, y, h, geom FROM stage ORDER BY x, y'):
-        if (x, y) != cur_key:
-            flush()
-            cur_key, feats = (x, y), []
-            if count and count % 1000 == 0:
-                log.info('타일 %d 장', count)
-                db.commit()
-        feats.append((json.loads(geom), h))
-    flush()
-    db.commit()
-    db.close()
+        for x, y, h, geom in stage.execute('SELECT x, y, h, geom FROM stage ORDER BY x, y'):
+            if (x, y) != cur_key:
+                flush()
+                cur_key, feats = (x, y), []
+                if count and count % 1000 == 0:
+                    log.info('타일 %d 장', count)
+                    db.commit()
+            feats.append((json.loads(geom), h))
+        flush()
+        db.commit()
+    finally:
+        db.close()
     return count
 
 
@@ -197,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     a.out.parent.mkdir(parents=True, exist_ok=True)
     stage_path = a.out.with_suffix('.stage.sqlite')
+    # 운영 중인 파일은 다 만든 뒤에야 바꾼다 (실패하면 옛 파일이 그대로 남고, 반쯤 만든 파일이 보이지 않는다)
+    tmp_out = a.out.with_name(a.out.name + '.tmp')
     stage_path.unlink(missing_ok=True)
     stage = sqlite3.connect(stage_path)
     stage.execute('CREATE TABLE stage (x INTEGER, y INTEGER, h INTEGER, geom TEXT)')
@@ -204,10 +230,12 @@ def main(argv: list[str] | None = None) -> int:
         for shp in files:
             log.info('%s: 건물 %d 동', shp.name, stage_file(stage, shp, a.src_crs, a.encoding))
         stage.execute('CREATE INDEX stage_xy ON stage (x, y)')
-        n = write_mbtiles(stage, a.out)
+        n = write_mbtiles(stage, tmp_out)
+        os.replace(tmp_out, a.out)
     finally:
         stage.close()
         stage_path.unlink(missing_ok=True)
+        tmp_out.unlink(missing_ok=True)
     log.info('완료: 타일 %d 장, %.1f MB → %s', n, a.out.stat().st_size / 1e6, a.out)
     return 0
 

@@ -75,3 +75,65 @@ def test_main_builds_mbtiles(tmp_path):
     assert hs == [6, 15]
     assert dict(db.execute('SELECT name, value FROM metadata'))['maxzoom'] == '14'
     assert not (tmp_path / 'buildings.stage.sqlite').exists()
+
+
+def _shp(src, records):
+    """records: [(고리 목록 또는 None(빈 도형), 층수)] → 가상 SHP."""
+    shapefile = pytest.importorskip('shapefile')
+    src.mkdir(exist_ok=True)
+    with shapefile.Writer(str(src / 'test'), shapeType=shapefile.POLYGON, encoding='cp949') as w:
+        w.field('GRND_FLR', 'N')
+        for rings, fl in records:
+            if rings is None:
+                w.null()
+            else:
+                w.poly(rings)
+            w.record(fl)
+
+
+GOOD = [(127.0, 37.5), (127.0, 37.5001), (127.0001, 37.5001), (127.0001, 37.5), (127.0, 37.5)]
+
+
+def test_encode_skips_ring_with_too_few_points():
+    pytest.importorskip('mapbox_vector_tile')
+    bad = [(127.0, 37.5), (127.0001, 37.5)]  # 점 2개: shapely Polygon 이 ValueError 를 낸다
+    data = encode_tile(14, 13971, 6348, [([bad], 9), ([GOOD], 30)])
+    import mapbox_vector_tile as mvt
+    assert [f['properties']['h'] for f in mvt.decode(gzip.decompress(data))['building']['features']] == [30]
+
+
+def test_bad_records_are_skipped_not_fatal(tmp_path):
+    pytest.importorskip('pyproj')
+    import sqlite3
+
+    from tools.build_buildings import main
+    bad = [(127.0002, 37.5), (127.0003, 37.5), (127.0002, 37.5)]
+    _shp(tmp_path / 'src', [(None, 3), ([bad], 3), ([GOOD], 5)])
+    out = tmp_path / 'buildings.mbtiles'
+    assert main(['--src', str(tmp_path / 'src'), '--out', str(out), '--src-crs', 'EPSG:4326']) == 0
+    assert sqlite3.connect(out).execute('SELECT COUNT(*) FROM tiles').fetchone()[0] == 1
+
+
+def test_failed_build_keeps_existing_file(tmp_path, monkeypatch):
+    pytest.importorskip('pyproj')
+    import tools.build_buildings as bb
+    _shp(tmp_path / 'src', [([GOOD], 5)])
+    out = tmp_path / 'buildings.mbtiles'
+    out.write_bytes(b'old')
+
+    def boom(*a, **k):
+        raise RuntimeError('디스크 가득 참')
+    monkeypatch.setattr(bb, 'encode_tile', boom)  # 타일 쓰기 단계에서 실패
+    with pytest.raises(RuntimeError):
+        bb.main(['--src', str(tmp_path / 'src'), '--out', str(out), '--src-crs', 'EPSG:4326'])
+    assert out.read_bytes() == b'old'
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['buildings.mbtiles', 'src']
+
+
+def test_warns_when_most_heights_fall_back_to_default(tmp_path, caplog):
+    pytest.importorskip('pyproj')
+    from tools.build_buildings import main
+    _shp(tmp_path / 'src', [([GOOD], 0), ([GOOD], None)])
+    with caplog.at_level('WARNING'):
+        assert main(['--src', str(tmp_path / 'src'), '--out', str(tmp_path / 'b.mbtiles'), '--src-crs', 'EPSG:4326']) == 0
+    assert any('6m' in r.message for r in caplog.records if r.levelname == 'WARNING')
