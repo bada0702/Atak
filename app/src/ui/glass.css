@@ -2344,6 +2344,8 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 /* 패널 하나인 탭은 화면 가득 늘리지 않는다 (읽기 쉬운 폭) · 계정 탭은 두 패널을 나란히 */
 .settings:not(.settings-account) .page-body { grid-template-columns: minmax(0, 640px); }
 .settings.settings-account .page-body { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); max-width: 1000px; }
+/* 가로 화면(높이 낮음)에서 패널이 줄로 넘어가면 행 높이가 쪼개져 내용이 잘린다 → 패널은 내용 높이 그대로, 화면 전체를 스크롤 */
+.settings.settings-account .page-body { overflow-y: auto; grid-auto-rows: minmax(min-content, auto); align-content: start; }
 .settings .page-body > .panel { min-height: 0; }
 
 /* ── 경로 안내 패널: 오른쪽 (지도 가운데를 가리지 않게) ──
