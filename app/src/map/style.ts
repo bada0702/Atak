@@ -144,11 +144,11 @@ const CONTOUR_STYLE_LAYERS: StyleSpecification['layers'] = [
     paint: { 'line-color': CONTOUR_COLOR, 'line-width': 1.2, 'line-opacity': 0.9 },
   },
   {
-    id: 'contour-label', type: 'symbol', source: 'contours', 'source-layer': 'contours', minzoom: 12,
+    id: 'contour-label', type: 'symbol', source: 'contours', 'source-layer': 'contours', minzoom: CONTOUR_MIN_ZOOM,
     filter: ['>=', ['get', 'level'], 1],
     layout: {
       visibility: 'none', 'symbol-placement': 'line', 'text-field': ['concat', ['to-string', ['get', 'ele']], 'm'] as never,
-      'text-font': [MAP_FONT], 'text-size': 10, 'symbol-spacing': 280,
+      'text-font': [MAP_FONT], 'text-size': 12, 'symbol-spacing': 280,
     },
     paint: { 'text-color': CONTOUR_COLOR, 'text-halo-color': 'rgba(247, 245, 238, 0.9)', 'text-halo-width': 1.2 },
   },
