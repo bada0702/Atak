@@ -6,3 +6,4 @@ __pycache__/
 .pytest_cache/
 .venv
 app/public/athena-mobile.apk
+.env
