@@ -455,24 +455,7 @@ export function ObjectDetail({ id, onClose, onEdit, onGuide, onFocus, onTask }: 
     <Sheet eyebrow={`${o.callsign || o.author_name} · ${hhmm(o.created_at)}${o.data.relay ? ` · ${o.data.relay.name} 중계` : ''}${o.pending ? ' · 전송 대기' : ''}`}
       title={<span className="obj-title">{o.kind === 'contact' && <SymbolGlyph symbol={String(d.symbol)} status={String(d.affiliation)} echelon={d.echelon} size={28} />}{title}</span>}
       tone={o.kind === 'sos' || (o.kind === 'request' && d.type === 'medevac') ? 'danger' : undefined}
-      onClose={onClose}
-      footer={
-        <div style={{ display: 'flex', gap: '8px', width: '100%', justifyContent: 'space-between', alignItems: 'center' }}>
-          {tac.canEdit(o) && o.kind !== 'msg' ? (
-            <button
-              type="button"
-              className="btn btn-danger-action"
-              style={{ minHeight: '36px', padding: '0 16px', fontWeight: 700 }}
-              onClick={handleDelete}
-            >
-              🗑️ 표적 삭제
-            </button>
-          ) : <span />}
-          <button type="button" className="btn btn-primary" style={{ minHeight: '36px', padding: '0 20px' }} onClick={onClose}>
-            닫기
-          </button>
-        </div>
-      }>
+      onClose={onClose}>
       <div className="where mono">
         {c ? `MGRS ${mgrs(c[1], c[0], 5)}` : ''}{dist != null ? ` · ${dist < 1 ? `${Math.round(dist * 1852)}m` : `${dist.toFixed(1)}NM`}` : ''}
         {o.scope === 'unit' && <span className="chip">계통 한정</span>}

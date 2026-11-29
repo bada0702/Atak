@@ -426,24 +426,6 @@ button:disabled { cursor: default; }
   color: #fff;
   border-color: var(--line-strong);
 }
-.btn-aside-delete {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
-  background: rgba(239, 68, 68, 0.15);
-  border: 0.5px solid rgba(239, 68, 68, 0.4);
-  color: #fca5a5;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.btn-aside-delete:hover {
-  background: rgba(239, 68, 68, 0.35);
-  color: #fff;
-  border-color: #ef4444;
-}
 .tp-head-badges {
   display: flex;
   align-items: center;
