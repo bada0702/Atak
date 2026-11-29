@@ -44,6 +44,9 @@ public class MainActivity extends BridgeActivity {
         }
         super.onCreate(savedInstanceState);
 
+        // 팀원 SOS 를 받으면 화면을 누르지 않아도 경보음이 울려야 한다 (WebView 기본값은 터치 없이는 재생 차단)
+        bridge.getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+
         // 게이트웨이는 전용 CA 가 발급한 인증서를 쓴다. WebView 는 network_security_config 를 따르지 않으므로 여기서 확인한다.
         // 주소(호스트) 일치는 보지 않는다 — 주소는 사용자가 정하고, 인증서가 우리 CA 서명인지가 신뢰의 근거다.
         ca = loadCa();

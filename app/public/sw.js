@@ -5,13 +5,13 @@
  *    없으면 본 곳 자동 캐시(최대 TILE_LIMIT 장, 오래된 것부터 지움)를 찾는다
  *  - API·WebSocket: 저장하지 않는다 (표적 정보는 항상 최신이어야 한다)
  */
-const VERSION = 'v15'; // v15: 고도 타일 30m(주소 ?v=2) — 예전 GEBCO 고도 타일이 든 본 곳 캐시를 비운다
+const VERSION = 'v16'; // v16: SOS 경보음 미리 저장. v15: 고도 타일 30m(주소 ?v=2) — 예전 GEBCO 고도 타일이 든 본 곳 캐시를 비운다
 const APP_CACHE = `athena-app-${VERSION}`;
 const TILE_CACHE = `athena-tiles-${VERSION}`;
 const TILE_LIMIT = 4000;
 // 미리 받은 지역 (app/src/core/offlineMap.ts). 버전과 상관없이 유지하고 개수 제한으로 지우지 않는다
 const OFFLINE_CACHE = 'athena-offline';
-const SHELL = ['/', '/manifest.webmanifest', '/icon.svg'];
+const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/sounds/soundreality-sos-signal-137144.mp3'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(APP_CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

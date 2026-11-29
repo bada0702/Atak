@@ -4,6 +4,7 @@ import type { LngLat } from '../map/MapView';
 import type { SharedObject } from '../types';
 import { HoldButton } from '../ui/Sheet';
 import { geomCenter } from './sheets';
+import { sosAlarmOn, useSosAlarm } from './sosAlarm';
 
 /**
  * 비상 발신. 2초를 눌러야 발신된다 (오작동 방지). 원형 메뉴 아래에 고정되어 어느 화면에서나 보인다
@@ -36,6 +37,7 @@ export function SosBanner({ onFocus, onGuide }: { onFocus(id: string): void; onG
   const tac = useTac();
   const me = tac.session.user.id;
   const list = Object.values(tac.objects).filter(activeSos).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  useSosAlarm(sosAlarmOn(list, me));
   if (!list.length) return null;
   const fix = tac.geo.fix;
   const mine = list.filter(o => o.author_id === me);
