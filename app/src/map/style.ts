@@ -44,7 +44,7 @@ export function buildStyle(origin: string, contourTiles?: string): StyleSpecific
       { id: 'waterway', type: 'line', source: 'omt', 'source-layer': 'waterway', minzoom: 8, paint: { 'line-color': '#121516', 'line-width': 1 } },
       {
         id: 'sat', type: 'raster', source: 'sat', layout: { visibility: 'none' },
-        paint: { 'raster-opacity': 0.92, 'raster-saturation': -0.75, 'raster-brightness-max': 0.62 },
+        paint: { 'raster-opacity': 0.92, 'raster-saturation': -0.2 },
       },
       {
         id: 'roads', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 9,
