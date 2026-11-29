@@ -106,7 +106,28 @@ export function buildStyle(origin: string, contourTiles?: string): StyleSpecific
    한글 이름(name:ko)이 있으면 그것, 없으면 현지 이름. 어두운 테두리를 둘러 전술·OSM·위성 어디서나 읽히게 한다. */
 const NAME = ['coalesce', ['get', 'name:ko'], ['get', 'name']] as never;
 const HALO = { 'text-halo-color': 'rgba(8, 10, 9, 0.85)', 'text-halo-width': 1.4, 'text-halo-blur': 0.4 };
+// 뒤에 있는 층이 겹칠 때 먼저 자리를 잡는다: 건물번호 < 도로명 < 상호·시설 < 지명
 const LABEL_LAYERS: StyleSpecification['layers'] = [
+  {
+    id: 'label-housenumber', type: 'symbol', source: 'omt', 'source-layer': 'housenumber', minzoom: 17,
+    layout: { 'text-field': ['get', 'housenumber'] as never, 'text-font': [MAP_FONT], 'text-size': 10 },
+    paint: { 'text-color': '#8a948f', ...HALO },
+  },
+  {
+    id: 'label-road', type: 'symbol', source: 'omt', 'source-layer': 'transportation_name', minzoom: 14,
+    filter: ['has', 'name'],
+    layout: { 'text-field': NAME, 'text-font': [MAP_FONT], 'text-size': ['interpolate', ['linear'], ['zoom'], 14, 10, 17, 12] as never,
+      'symbol-placement': 'line', 'symbol-spacing': 300 },
+    paint: { 'text-color': '#c8cfcb', ...HALO },
+  },
+  {
+    // 상호·학교·관공서 등 시설 이름 — 위치를 말로 특정할 때 쓴다. 중요도(rank)가 높은 것부터 자리를 잡는다
+    id: 'label-poi', type: 'symbol', source: 'omt', 'source-layer': 'poi', minzoom: 15,
+    filter: ['has', 'name'],
+    layout: { 'text-field': NAME, 'text-font': [MAP_FONT], 'text-size': ['interpolate', ['linear'], ['zoom'], 15, 10.5, 18, 12.5] as never,
+      'text-max-width': 7, 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] as never },
+    paint: { 'text-color': '#e3d6b8', ...HALO },
+  },
   {
     id: 'label-water', type: 'symbol', source: 'omt', 'source-layer': 'water_name', minzoom: 4,
     layout: { 'text-field': NAME, 'text-font': [MAP_FONT], 'text-size': ['interpolate', ['linear'], ['zoom'], 4, 11, 10, 13] as never, 'text-letter-spacing': 0.15, 'text-max-width': 8,
