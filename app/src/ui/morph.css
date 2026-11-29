@@ -236,7 +236,7 @@ body { letter-spacing: -0.005em; }
     border-radius: 12px 12px 0 0;
   }
 }
-.btn-aside-close, .btn-aside-delete { border-radius: 50%; }
+.btn-aside-close { border-radius: 50%; }
 
 /* ── 버튼: 알약 ── */
 .btn, .btn-danger, .btn-danger-action, .btn-support-submit, .chat-send-btn, .ptt-action-btn, .btn-fullscreen-now, .btn-capture {
@@ -329,7 +329,7 @@ body { letter-spacing: -0.005em; }
 .btn, .contact, .task, .channel, .net-btn, .member, .req-card, .contact-card, .threat-chip, .incident-card,
 .map-controls button, .pill-btn, .wx-pill, .tp-tab-btn, .seg button, .segmented button, .page-tabs button, .wx-tab, .tmb-btn,
 .chips-pick button, .icon-grid button, .sym-cell, .type-chip, .preset-btn, .rad-btn, .rdt-btn, .support-tab, .hs-col,
-.media-thumb-card, .sheet-close, .modal-close, .btn-aside-close, .btn-aside-delete, .chat-send-btn, .ptt-action-btn,
+.media-thumb-card, .sheet-close, .modal-close, .btn-aside-close, .chat-send-btn, .ptt-action-btn,
 .statusbar .gps-chip, .statusbar .share-chip, .statusbar .sb-coord-btn, .statusbar .outbox-chip, .statusbar .link-chip,
 .statusbar .sb-close-btn, .mission-pill, .week-row, .wx-container .mq-item, .own-card {
   transition:
@@ -382,7 +382,7 @@ body { letter-spacing: -0.005em; }
   transform: scale(0.97); box-shadow: none; filter: none; transition-duration: 0.06s;
 }
 .map-controls button:active, .pill-btn:active, .sheet-close:active, .modal-close:active, .btn-aside-close:active,
-.btn-aside-delete:active, .statusbar .sb-close-btn:active { transform: scale(0.9); transition-duration: 0.06s; }
+.statusbar .sb-close-btn:active { transform: scale(0.9); transition-duration: 0.06s; }
 .dial-item:active svg { transform: scale(0.9); }
 .aside-edge-toggle:active, .sitrep-pill:active { filter: brightness(1.25); }
 

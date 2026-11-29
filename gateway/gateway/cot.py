@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import multicast
-from .multicast import MARKER_KO, TYPE_BY_SYMBOL, ConfigError, local_ipv4, open_group_socket
+from .multicast import MARKER_KO, TYPE_BY_SYMBOL, local_ipv4, open_group_socket
 
 log = logging.getLogger('gateway.cot')
 

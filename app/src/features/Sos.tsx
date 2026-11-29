@@ -1,5 +1,5 @@
 import { activeSos, useTac } from '../core/tactical';
-import { bearingDeg, distanceNm, mgrs, pad3 } from '../geo';
+import { bearingDeg, distanceNm, fmtNmKm, mgrs, pad3, rangeText } from '../geo';
 import type { LngLat } from '../map/MapView';
 import type { SharedObject } from '../types';
 import { HoldButton } from '../ui/Sheet';
@@ -47,8 +47,7 @@ export function SosBanner({ onFocus, onGuide }: { onFocus(id: string): void; onG
     if (!c) return '';
     const pos = `MGRS ${mgrs(c[1], c[0])}`;
     if (!fix) return pos;
-    const d = distanceNm(fix.lat, fix.lon, c[1], c[0]);
-    return `${pos} · ${pad3(bearingDeg(fix.lat, fix.lon, c[1], c[0]))}° ${d < 1 ? `${Math.round(d * 1852)}m` : `${d.toFixed(1)}NM`}`;
+    return `${pos} · ${rangeText(c[1], c[0], fix)}`;
   };
   return (
     <>
@@ -98,7 +97,7 @@ export function GuideBar({ label, to, from, speedKn, onClose }: {
       <div className="gb-dial" style={{ ['--brg' as string]: `${brg}deg` }} aria-hidden><i /></div>
       <div className="gb-main">
         <b>{label}</b>
-        <span className="mono">{pad3(brg)}° · {d < 1 ? `${Math.round(d * 1852)}m` : `${d.toFixed(2)}NM (${(d * 1.852).toFixed(1)}km)`}{eta != null ? ` · 약 ${eta < 1 ? '1분 이내' : eta >= 60 ? `${Math.floor(eta / 60)}시간 ${eta % 60}분` : `${eta}분`}` : ''}</span>
+        <span className="mono">{pad3(brg)}° · {fmtNmKm(d)}{eta != null ? ` · 약 ${eta < 1 ? '1분 이내' : eta >= 60 ? `${Math.floor(eta / 60)}시간 ${eta % 60}분` : `${eta}분`}` : ''}</span>
         <span className="muted small">{from.label} 기준{eta == null ? ' · 정지 중이라 도착 시간 없음' : ''}</span>
       </div>
       <button type="button" className="btn" onClick={onClose}>해제</button>

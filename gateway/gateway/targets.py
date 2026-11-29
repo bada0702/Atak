@@ -3,8 +3,9 @@
 ATHENA 는 변경이 있으면 약 1초마다 전체 표적 목록을 보낸다. 위성·LTE 단말에는
 필요한 필드만, 반올림해서, 바뀐 필드만 보낸다.
 """
-import math
 from datetime import datetime, timezone
+
+from .geo import distance_nm
 
 # 단말에 보내는 필드 (표적 식별, 기동, 제원, 무장, NLL 및 전술 조치 상세 포함)
 FIELDS = ('id', 'tn', 'name', 'type', 'status', 'latitude', 'longitude', 'altitude',
@@ -14,7 +15,6 @@ FIELDS = ('id', 'tn', 'name', 'type', 'status', 'latitude', 'longitude', 'altitu
 # 위경도 5자리 ≈ 1 m. 그보다 작은 흔들림은 변경으로 보지 않는다.
 ROUNDING = {'latitude': 5, 'longitude': 5, 'altitude': 0, 'speed': 1, 'heading': 0,
             'threat_score': 0, 'nll_dist_km': 1}
-NM_M = 1852.0
 
 
 def slim(target) -> dict | None:
@@ -45,13 +45,6 @@ def slim(target) -> dict | None:
             value = str(value)
         out[key] = value
     return out
-
-
-def distance_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp, dl = p2 - p1, math.radians(lon2 - lon1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * 6371000.0 * math.asin(min(1.0, math.sqrt(a))) / NM_M
 
 
 def in_ao(target: dict, ao: dict | None) -> bool:

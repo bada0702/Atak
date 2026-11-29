@@ -11,7 +11,7 @@ import { fmtM, type RouteResponse } from './route/engine';
 import { circlePolygon, fmtArea, fmtLength, lineLength, metersBetween, polygonArea } from './map/measure';
 import { relocateDraft } from './features/TargetStatus';
 import { IncomingPopups } from './features/Incoming';
-import { geomCenter, hhmm, madeTargetName, ObjectDetail, ObjectSheet, RequestSheet, type Draft, type DraftKind } from './features/sheets';
+import { geomCenter, hhmm, isTargetReport, madeTargetName, ObjectDetail, ObjectSheet, RequestSheet, type Draft, type DraftKind } from './features/sheets';
 import { age, bearingDeg, distanceNm, mgrs, pad3, useGeolocation } from './geo';
 import { MARKERS, markerSvg } from './map/marks';
 import MapView, { type BaseLayer, type LngLat, type MapHandle, type MapViewState, type ScreenPt } from './map/MapView';
@@ -26,7 +26,6 @@ import Settings from './screens/Settings';
 import Sync from './screens/Sync';
 import TrackHistory from './screens/TrackHistory';
 import { AlertOverlay } from './features/Alert';
-import { distKm } from './features/missions';
 import { TaskSheet } from './features/TaskSheet';
 import { UavHud } from './features/UavHud';
 import { api } from './core/api';
@@ -509,9 +508,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   }, { kind: 'point', at: pt, label: `지점 ${mgrs(pt[1], pt[0], 4)}` }, pt);
 
   const targetMenu = (t: Target, at: ScreenPt) => {
-    const linkedObj = objects[t.id] || Object.values(objects).find(o =>
-      (o.data?.target_id === t.id || (o.kind === 'contact' && o.data?.geom?.type === 'Point' && distKm(o.data.geom.coordinates[1], o.data.geom.coordinates[0], t.latitude, t.longitude) <= 0.8))
-    );
+    const linkedObj = objects[t.id] || Object.values(objects).find(o => isTargetReport(o, t));
     openWithRoute({
       x: at.x, y: at.y, armed: false, title: targetLabel(t), subtitle: `${statusOf(t).ko} ${TYPE_KO[t.type || ''] || ''} · ${Math.round(t.speed ?? 0)}kn`,
       items: [

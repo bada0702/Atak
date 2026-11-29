@@ -2,7 +2,8 @@ import pytest
 
 from gateway.auth import hash_password
 from gateway.store import Store
-from gateway.uav import SENSOR_M, UavError, UavSim, offset
+from gateway.geo import offset
+from gateway.uav import SENSOR_M, UavError, UavSim
 
 ROUTE = [[126.0, 37.5], [126.02, 37.5]]  # 동쪽으로 약 1.77km
 MID = (126.01, 37.5)                      # 경로 중간 (출발 약 880m)

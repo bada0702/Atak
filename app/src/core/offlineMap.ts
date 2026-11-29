@@ -9,7 +9,8 @@
  * - 받는 일은 화면과 따로 이 모듈이 맡는다 (설정 화면을 닫아도 앱이 열려 있으면 계속 받는다).
  */
 import { bldRanges } from '../map/buildings';
-import { DEM_MAX_ZOOM, DEM_VERSION, demTileUrl } from '../map/demTiles';
+import { DEM_BOUNDS, DEM_MAX_ZOOM, DEM_VERSION, demTileUrl } from '../map/demTiles';
+import { SAT_BOUNDS } from '../map/style';
 
 export const OFFLINE_CACHE = 'athena-offline';
 const AREAS_KEY = 'athena_offline_areas';
@@ -18,12 +19,10 @@ const CONCURRENCY = 6;
 
 export type Layer = 'vector' | 'sat' | 'dem' | 'bld';
 export type BBox = [number, number, number, number]; // 서, 남, 동, 북
-/** 위성 타일이 있는 범위·확대 단계 (map/style.ts 의 sat 소스와 같게) */
-const SAT_BOUNDS: BBox = [124, 33, 132, 39];
+/** 위성 타일 확대 단계 (map/style.ts 의 sat 소스와 같게) */
 const SAT_ZOOM: [number, number] = [6, 14];
 const VECTOR_ZOOM: [number, number] = [0, 14];
-/** 3D 지형 고도 타일 (map/style.ts dem 소스와 같게) */
-const DEM_BOUNDS: BBox = [119.5, 31.0, 133.5, 41.8];
+/** 3D 지형 고도 타일 확대 단계 */
 const DEM_ZOOM: [number, number] = [0, DEM_MAX_ZOOM];
 /** 예상 용량(바이트/장): 게이트웨이 타일 캐시의 실제 평균 (벡터는 압축을 푼 pbf). 받고 나면 실제 값으로 보여 준다 */
 const EST_BYTES: Record<Layer, number> = { vector: 36_000, sat: 14_000, dem: 30_000, bld: 40_000 }; // bld 는 추정 (실제 자료로 고칠 것)

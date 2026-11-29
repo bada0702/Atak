@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { bearingDeg, distanceNm, pad3 } from '../geo';
+import { bearingDeg, distanceNm, fmtNmKm, pad3 } from '../geo';
 import { fmtM, type LngLat, type Mode, type Turn } from '../route/engine';
 import { cumulative, progress, type RouteState } from '../route/useRoute';
 
@@ -104,7 +104,7 @@ export default function NavPanel({ label, to, from, speedKn, mode, onMode, route
       {mode === 'line' && (
         <div className="nav-line">
           <div className="gb-dial" style={{ ['--brg' as string]: `${brg}deg` }} aria-hidden><i /></div>
-          <span className="mono">{pad3(brg)}° · {dNm < 1 ? `${Math.round(dNm * 1852)}m` : `${dNm.toFixed(2)}NM (${(dNm * 1.852).toFixed(1)}km)`}
+          <span className="mono">{pad3(brg)}° · {fmtNmKm(dNm)}
             {lineEta != null ? ` · 약 ${fmtT(lineEta)}` : ''}</span>
           <span className="muted small">{from.label} 기준 직선{lineEta == null ? ' · 정지 중' : ''}</span>
         </div>

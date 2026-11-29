@@ -12,6 +12,8 @@ export const DEM_MAX_ZOOM = 12;
 export const CONTOUR_MIN_ZOOM = 11;
 /** 고도 자료 판: 1 = GEBCO(약 460m), 2 = GLO-30(약 30m) 우선 */
 export const DEM_VERSION = 2;
+/** 고도 타일이 있는 범위 [서, 남, 동, 북] */
+export const DEM_BOUNDS: [number, number, number, number] = [119.5, 31.0, 133.5, 41.8];
 
 export const demUrlTemplate = (origin: string) => `${origin}/tiles/dem/{z}/{x}/{y}?v=${DEM_VERSION}`;
 export const demTileUrl = (origin: string, z: number, x: number, y: number) => `${origin}/tiles/dem/${z}/${x}/${y}?v=${DEM_VERSION}`;

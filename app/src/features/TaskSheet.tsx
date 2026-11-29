@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useTac } from '../core/tactical';
+import { distKm } from '../geo';
 import { isOwnShip, statusOf, targetLabel, TYPE_KO, type SharedObject } from '../types';
-import { distKm } from './missions';
 import { madeTargetName } from './sheets';
 import { Field, Seg, Sheet } from '../ui/Sheet';
 

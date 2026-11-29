@@ -2,7 +2,7 @@ import { Fragment, useMemo, useRef, useState } from 'react';
 import { fileUrlWithToken, useFileUrl } from '../core/api';
 import { optimizeImageFile } from '../core/media';
 import { useTac } from '../core/tactical';
-import { distanceNm, mgrs } from '../geo';
+import { bearingDeg, distanceNm, distKm, fmtNm, mgrs, pad3 } from '../geo';
 import { ECHELONS, LAND_IDS } from '../map/land';
 import { AREA_KINDS, LINE_KINDS, MARKERS, areaKind, lineKind, markerSvg } from '../map/marks';
 import type { LngLat } from '../map/MapView';
@@ -10,7 +10,6 @@ import { svgUri, symbolDef } from '../map/ntds';
 import { DIRECTIONS, isOwnShip, MOVING_ACTIVITY, SPEED_UNIT_KO, STATUS, statusOf, targetLabel, TYPE_KO, type Geom, type SharedObject, type Target } from '../types';
 import { Field, Seg, Sheet } from '../ui/Sheet';
 import { AffiliationSeg, EchelonSelect, SymbolGlyph, SymbolPicker } from './SymbolPicker';
-import { distKm, bearingDeg } from './missions';
 
 export type DraftKind = 'marker' | 'contact' | 'line' | 'area';
 export interface Draft { kind: DraftKind; geom: Geom; id?: string; data?: SharedObject['data']; scope?: 'all' | 'unit' }
@@ -30,6 +29,13 @@ function where(g: Geom) {
  * 단말이 지도에 만든 표적(접촉 보고·마커)의 이름: 피아 + 부호(보병·전차·대전차 …) + 규모, 마커는 종류.
  * 직접 붙인 이름(label)이 있으면 뒤에 붙인다. TN 은 서버가 매기며(M0001…) 앞에 따로 보인다.
  */
+/** 표적에 걸린 공유 객체인가: target_id 로 이어졌거나, 표적 0.8km 안의 접촉 보고 */
+export function isTargetReport(o: SharedObject, t: Target): boolean {
+  if (o.data?.target_id === t.id) return true;
+  const g = o.data?.geom;
+  return o.kind === 'contact' && g?.type === 'Point' && distKm(g.coordinates[1], g.coordinates[0], t.latitude, t.longitude) <= 0.8;
+}
+
 export function madeTargetName(o: SharedObject): string {
   const d = o.data;
   const kind = o.kind === 'contact'
@@ -262,7 +268,7 @@ function TargetPick({ targets, selected, onPick, from, fromLabel }: {
   const dist = (t: Target) => {
     if (!from) return '';
     const km = distKm(from[1], from[0], t.latitude, t.longitude);
-    const brg = String(Math.round(bearingDeg(from[1], from[0], t.latitude, t.longitude)) % 360).padStart(3, '0');
+    const brg = pad3(bearingDeg(from[1], from[0], t.latitude, t.longitude));
     return `${km < 1 ? `${Math.round(km * 1000)}m` : `${km.toFixed(km < 10 ? 1 : 0)}km`} ${brg}°`;
   };
   return (
@@ -320,7 +326,7 @@ export function RequestSheet({ at, target, initial = 'isr', mission, onClose }: 
   const [fields, setFields] = useState<Record<string, string>>({ l2: tac.session.user.callsign || '' });
   const [note, setNote] = useState('');
 
-  const range = loc && myRef ? `${distKm(myRef[1], myRef[0], loc[1], loc[0]).toFixed(1)}km · ${bearingDeg(myRef[1], myRef[0], loc[1], loc[0])}°` : '';
+  const range = loc && myRef ? `${distKm(myRef[1], myRef[0], loc[1], loc[0]).toFixed(1)}km · ${Math.round(bearingDeg(myRef[1], myRef[0], loc[1], loc[0]))}°` : '';
 
   const submit = () => {
     if (!loc) return;
@@ -455,26 +461,9 @@ export function ObjectDetail({ id, onClose, onEdit, onGuide, onFocus, onTask }: 
     <Sheet eyebrow={`${o.callsign || o.author_name} · ${hhmm(o.created_at)}${o.data.relay ? ` · ${o.data.relay.name} 중계` : ''}${o.pending ? ' · 전송 대기' : ''}`}
       title={<span className="obj-title">{o.kind === 'contact' && <SymbolGlyph symbol={String(d.symbol)} status={String(d.affiliation)} echelon={d.echelon} size={28} />}{title}</span>}
       tone={o.kind === 'sos' || (o.kind === 'request' && d.type === 'medevac') ? 'danger' : undefined}
-      onClose={onClose}
-      footer={
-        <div style={{ display: 'flex', gap: '8px', width: '100%', justifyContent: 'space-between', alignItems: 'center' }}>
-          {tac.canEdit(o) && o.kind !== 'msg' ? (
-            <button
-              type="button"
-              className="btn btn-danger-action"
-              style={{ minHeight: '36px', padding: '0 16px', fontWeight: 700 }}
-              onClick={handleDelete}
-            >
-              🗑️ 표적 삭제
-            </button>
-          ) : <span />}
-          <button type="button" className="btn btn-primary" style={{ minHeight: '36px', padding: '0 20px' }} onClick={onClose}>
-            닫기
-          </button>
-        </div>
-      }>
+      onClose={onClose}>
       <div className="where mono">
-        {c ? `MGRS ${mgrs(c[1], c[0], 5)}` : ''}{dist != null ? ` · ${dist < 1 ? `${Math.round(dist * 1852)}m` : `${dist.toFixed(1)}NM`}` : ''}
+        {c ? `MGRS ${mgrs(c[1], c[0], 5)}` : ''}{dist != null ? ` · ${fmtNm(dist)}` : ''}
         {o.scope === 'unit' && <span className="chip">계통 한정</span>}
       </div>
       {(o.kind === 'contact' || o.kind === 'marker') && (

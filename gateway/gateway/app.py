@@ -29,7 +29,8 @@ from .direct import DirectProvider
 from .store import ECHELON_KO, ROLES, Forbidden, Store, StoreError, public_unit, public_user
 from .cot import Cot
 from .multicast import ConfigError, Multicast
-from .targets import NM_M, TargetBook, apply, diff, distance_nm
+from .geo import NM_M, distance_nm
+from .targets import TargetBook, apply, diff
 from .upstream import Upstream
 from .uav import UavError, UavSim
 from .apollo import ApolloLink
