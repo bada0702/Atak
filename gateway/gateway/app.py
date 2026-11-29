@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from . import admin_api, athena_config, auth, copilot
 from .weather import Weather
 from .config import Settings
+from .buildings import ZOOM as BLD_ZOOM, BuildingTiles
 from .dem import Dem, MAX_ZOOM as DEM_MAX_ZOOM
 from .direct import DirectProvider
 from .store import ECHELON_KO, ROLES, Forbidden, Store, StoreError, public_unit, public_user
@@ -339,6 +340,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     files_dir = settings.data_dir / 'files'
     files_dir.mkdir(parents=True, exist_ok=True)
     dem = Dem(settings.dem_dir)
+    bld = BuildingTiles(settings.buildings_file or settings.dem_dir / 'buildings.mbtiles')
 
     uav = UavSim(store, targets=lambda: list(book.view(None).values()))
     apollo = ApolloLink(settings.apollo_ws_url, book, store)
@@ -422,7 +424,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
 
     def session_info(user: dict) -> dict:
         return {'user': public_user(user), 'unit': public_unit(store.get_unit(user['unit_id'])),
-                'ao': store.effective_ao(user['unit_id'])}
+                'ao': store.effective_ao(user['unit_id']), 'buildings': bld.available}
 
     def guard(fn, *args):
         """저장소 오류를 HTTP 오류로."""
@@ -1172,6 +1174,17 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         data = await asyncio.to_thread(dem.tile_png, z, x, y)
         _write(path, data)
         return Response(data, media_type='image/png', headers=headers)
+
+    @app.get('/tiles/bld/{z}/{x}/{y}')
+    async def bld_tile(z: int, x: int, y: int, user: dict = Depends(current_user)):
+        """3D 건물 타일 (국가 건물 자료, 단계 14 만). 자료가 없거나 건물이 없는 칸은 204."""
+        if z != BLD_ZOOM or not (0 <= x < 2 ** z and 0 <= y < 2 ** z):
+            raise HTTPException(404, '없는 타일')
+        headers = {'Cache-Control': 'private, max-age=2592000'}
+        data = await asyncio.to_thread(bld.tile, z, x, y)
+        if not data:
+            return Response(status_code=204, headers=headers)
+        return Response(_plain_tile(data), media_type='application/x-protobuf', headers=headers)
 
     @app.get('/tiles/{source}/{z}/{x}/{y}')
     async def tile(source: str, z: int, x: int, y: int, request: Request, user: dict = Depends(current_user)):

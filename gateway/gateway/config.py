@@ -24,6 +24,8 @@ class Settings:
     ai_timeout_s: float = 90.0
     # 3D 지형: ATHENA v4 GEBCO 고도 격자 폴더 (depth_i16.bin/.json)
     dem_dir: Path = Path('D:/개발/athena_v4/map/bathymetry')
+    # 3D 건물: 국가 건물 자료 타일 파일. None 이면 dem_dir/buildings.mbtiles
+    buildings_file: Path | None = None
     # 이동궤적을 DB 에 남겨 두는 기간(일). 지난 점은 한 시간마다 지운다
     trail_keep_days: float = 30.0
     # APOLLO 드론 연동 (apollo 서버 HUD 주소). 빈 값이면 끈다
@@ -57,6 +59,7 @@ def load() -> Settings:
         ai_model=os.environ.get('MOBILE_AI_MODEL') or os.environ.get('OLLAMA_MODEL') or 'exaone3.5:2.4b',
         ai_timeout_s=float(os.environ.get('MOBILE_AI_TIMEOUT_S', '90')),
         dem_dir=Path(os.environ.get('MOBILE_DEM_DIR') or (_v4_root() / 'map' / 'bathymetry')),
+        buildings_file=Path(os.environ['MOBILE_BUILDINGS_FILE']) if os.environ.get('MOBILE_BUILDINGS_FILE') else None,
         trail_keep_days=float(os.environ.get('MOBILE_TRAIL_DAYS', '30')),
         apollo_ws_url=os.environ.get('APOLLO_WS_URL', 'wss://127.0.0.1:8443/ws/hud').strip(),
     )

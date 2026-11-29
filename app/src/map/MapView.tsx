@@ -10,6 +10,7 @@ import { contactMotion, statusOf, type Ao, type Position, type SharedObject, typ
 import { areaKind, LINE_KINDS, lineKind, markerSvg, staleSvg, unitSvg } from './marks';
 import { contourSource } from './contours';
 import { mgrsGrid } from './mgrsGrid';
+import { buildingVisibility } from './buildings';
 import { buildStyle, CONTOUR_LAYERS, GRID_LAYERS, gridPaint, LABEL_LAYER_IDS, labelPaint, LAYERS_3D, OSM_LAYER_IDS, TOPO_LAYER_IDS } from './style';
 import { circlePolygon, fmtArea, fmtLength, isCircle, lineLength, metersBetween, midpointAlong, polygonArea, ringCenter } from './measure';
 import { iconKey, isLob, TARGET_ICON_PX } from './ntds';
@@ -54,6 +55,8 @@ interface Props {
   contours: boolean;
   /** 3D: 기울여 보기 + 지형 고저·음영 + 건물 입체 */
   view3d: boolean;
+  /** 게이트웨이에 국가 건물 자료가 있음 (로그인 응답 buildings) — 3D 에서 OSM 건물 대신 쓴다 */
+  buildings: boolean;
   /** 지도 위를 덮는 패널(다이얼·상황 요약) 만큼 비워 두고 가운데를 맞춘다 */
   padding: { left: number; right: number; top: number; bottom: number };
   measuring: boolean;
@@ -825,6 +828,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     const map = mapRef.current;
     if (!ready || !map) return;
     for (const id of LAYERS_3D) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', props.view3d ? 'visible' : 'none');
+    for (const [id, vis] of Object.entries(buildingVisibility(props.view3d, props.buildings))) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', vis);
     if (props.view3d) {
       map.setMaxPitch(75);
       map.setTerrain({ source: 'dem', exaggeration: 1.5 });
@@ -838,7 +842,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
         map.setMaxPitch(0);
       }
     }
-  }, [ready, props.view3d]);
+  }, [ready, props.view3d, props.buildings]);
 
   useEffect(() => {
     const map = mapRef.current;

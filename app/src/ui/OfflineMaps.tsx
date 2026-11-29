@@ -43,7 +43,8 @@ export default function OfflineMaps({ mapBounds }: { mapBounds(): BBox | null })
 
   const bbox: BBox | null = where === 'ao' ? (ao ? aoBBox(ao) : null) : mapBounds();
   // 3D 지형 고도 타일은 작아서 늘 함께 받는다
-  const layers: Layer[] = sat ? ['vector', 'dem', 'sat'] : ['vector', 'dem'];
+  // 3D 건물(국가 자료)은 게이트웨이에 있을 때만, 확대 14 를 고르면 함께 받는다
+  const layers: Layer[] = [...(sat ? ['vector', 'dem', 'sat'] as Layer[] : ['vector', 'dem'] as Layer[]), ...(tac.session.buildings ? ['bld'] as Layer[] : [])];
   const est = bbox ? estimate(bbox, maxZoom, layers) : null;
   const tooMany = !!est && est.tiles > MAX_TILES;
   const defaultName = where === 'ao' ? `작전구역 (${tac.session.unit?.name || ''})` : `지도 화면 ${new Date().toTimeString().slice(0, 5)}`;
@@ -130,7 +131,7 @@ export default function OfflineMaps({ mapBounds }: { mapBounds(): BBox | null })
               <div>
                 <b>{a.name}</b>
                 <span className="small muted">
-                  확대 {a.maxZoom} · {a.layers.includes('sat') ? '지도+위성' : '지도'}{a.layers.includes('dem') ? '+지형' : ''} · {a.tiles.toLocaleString()}장 · {fmtBytes(a.bytes)} · {a.at.slice(0, 10)}
+                  확대 {a.maxZoom} · {a.layers.includes('sat') ? '지도+위성' : '지도'}{a.layers.includes('dem') ? '+지형' : ''}{a.layers.includes('bld') && a.maxZoom >= 14 ? '+건물' : ''} · {a.tiles.toLocaleString()}장 · {fmtBytes(a.bytes)} · {a.at.slice(0, 10)}
                   {a.failed > 0 && <span className="warn"> · 빠진 {a.failed}장</span>}
                   {demNeedsRefresh(a) && <span className="warn"> · 지형(30m) 다시 받기 필요 — 등고선이 안 나올 수 있음</span>}
                 </span>

@@ -67,6 +67,7 @@ cd app && npm run dev                                          # http://localhos
 | `MOBILE_AI_MODEL` | `OLLAMA_MODEL` 또는 `exaone3.5:2.4b` | AI 참모 모델. 자료가 밖으로 나가는 `*-cloud` 모델은 쓰지 마세요 |
 | `MOBILE_AI_TIMEOUT_S` | `90` | AI 답을 기다리는 최대 시간 |
 | `MOBILE_DEM_DIR` | `<ATHENA v4>/map/bathymetry` | 고도 격자 폴더. GEBCO `depth_i16.bin/.json`(약 460m) + `glo30/`(Copernicus 30m, 있으면 우선 — 등고선·3D) |
+| `MOBILE_BUILDINGS_FILE` | `<MOBILE_DEM_DIR>/buildings.mbtiles` | 3D 건물 타일(국가 건물 자료). 없으면 3D 건물은 OSM 자료로 그림 |
 | `MOBILE_TRAIL_DAYS` | `30` | 이동궤적을 게이트웨이 DB(`trail` 테이블)에 남겨 두는 기간(일) |
 
 ### 지형도 고도 자료 준비 (등고선)
@@ -79,6 +80,19 @@ python gateway/tools/build_dem.py --download --src <원본 보관 폴더> --out 
 - 결과는 `<MOBILE_DEM_DIR>/glo30/` (육지 칸 하나 약 15MB 압축). 바다 칸은 원본이 없어 건너뜁니다.
 - 원본 GeoTIFF(칸 하나 약 20~45MB)는 지우지 말고 보관하세요 (ATAK 용 DTED 변환에 다시 씁니다).
 - 고도 타일은 처음 요청될 때 만들어져 `gateway/data/tiles/dem2/` 에 쌓입니다 (단계 12 타일 하나 약 0.5초).
+
+### 3D 건물 자료 준비 (국가 건물 자료)
+OSM 지도에는 건물이 빠진 지역이 많아 3D 건물이 비어 보입니다. 국토교통부 **GIS건물통합정보**(층수 포함)로 채웁니다.
+1. 인터넷 PC 에서 국가공간정보포털(또는 브이월드) 오픈마켓에 **로그인**해 GIS건물통합정보 시도별 SHP 를 받습니다 (자동 다운로드 없음).
+2. 변환 (이 도구는 인터넷을 쓰지 않습니다):
+```bash
+pip install -r gateway/tools/requirements-buildings.txt
+python gateway/tools/build_buildings.py --src <SHP 폴더> --out <MOBILE_DEM_DIR>/buildings.mbtiles [--src-crs EPSG:5186] [--encoding cp949]
+```
+- 높이는 원본 높이 → 지상층수 × 3m → 6m 순으로 정합니다. 높이·층수 필드를 못 찾으면 멈춥니다 (필드 이름은 `build_buildings.py` 의 `HEIGHT_FIELDS`·`FLOOR_FIELDS`).
+- 결과 파일을 게이트웨이 PC 에 두고 다시 시작하면, 단말은 3D 에서 OSM 건물 대신 이 자료를 씁니다 (확대 14 부터).
+- 이미 쓰는 파일을 바꿀 때는 게이트웨이를 멈추고 바꾸세요 (Windows 에서는 쓰는 중인 파일을 바꿀 수 없습니다). 변환이 실패하면 옛 파일은 그대로 남습니다.
+- 자료를 다시 만들면 단말에 남은 옛 건물 타일이 계속 보일 수 있습니다. 단말에서 사이트 데이터를 지우거나 오프라인 지역을 다시 받으세요.
 
 ### ATAK 단말 연동 (CoT)
 - 설정 → 연동 탭의 **COT · ATAK 연동** 에서 관리자가 켭니다 (기본 꺼짐). 기본값은 ATAK 의 망 안 SA 그룹 `239.2.3.1:6969` (UDP) 입니다.

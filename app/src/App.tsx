@@ -734,7 +734,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       <TacBridge onPut={fn => { tacPut.current = fn; }} />
       <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''} ${EMBED_ADMIN ? 'embed-admin' : ''}`}>
         <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} ao={tacticalAo} selectedId={selectedId}
-          base={base} grid={grid} contours={contours} view3d={view3d} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
+          base={base} grid={grid} contours={contours} view3d={view3d} buildings={!!session.buildings} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
           guideLine={navRoute ? null : guideLine} route={mapRoute} trail={screen === 'track' ? history : trailPts} positions={teamPositions} objects={mapObjects} now={now}
           draft={mode?.type === 'draw' ? { kind: mode.kind, pts: mode.pts } : mode?.type === 'uav' ? { kind: 'line', pts: mode.pts } : null} picking={picking}
           uavs={uavs}

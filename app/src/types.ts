@@ -43,6 +43,8 @@ export interface SessionInfo {
   user: { id: string; username: string; display_name: string; callsign: string | null; unit_id: string; role: string; pending_unit_id?: string | null; tn?: string | null };
   unit: { id: string; name: string; echelon: string; echelon_ko: string; callsign: string | null; parent_id: string | null } | null;
   ao: Ao | null;
+  /** 게이트웨이에 국가 건물 자료(3D 건물)가 있음 */
+  buildings?: boolean;
 }
 
 export type Profile = 'lte' | 'sat';
