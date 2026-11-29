@@ -10,8 +10,8 @@
 export const DEM_MAX_ZOOM = 12;
 /** 등고선을 그리기 시작하는 단계 */
 export const CONTOUR_MIN_ZOOM = 11;
-/** 고도 자료 판: 1 = GEBCO(약 460m), 2 = GLO-30(약 30m) 우선 */
-export const DEM_VERSION = 2;
+/** 고도 자료 판: 1 = GEBCO(약 460m), 2 = GLO-30(약 30m) 우선, 3 = 고도 자료 없이 만든 평평한 타일 버림 */
+export const DEM_VERSION = 3;
 /** 고도 타일이 있는 범위 [서, 남, 동, 북] */
 export const DEM_BOUNDS: [number, number, number, number] = [119.5, 31.0, 133.5, 41.8];
 
