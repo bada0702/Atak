@@ -16,6 +16,7 @@ import time
 
 import websockets
 
+from .geo import dist_m, offset
 from .targets import TargetBook
 
 log = logging.getLogger('gateway.apollo')
@@ -28,16 +29,6 @@ TRAIL_STEP_M = 3.0
 TRAIL_MAX = 300
 SENSOR_M = 50.0           # 지도에 그리는 드론 탐지 범위 (폰 카메라 인식 거리 가정)
 STATUS = {'ENEMY': 'enemy', 'FRIENDLY': 'friendly', 'UNKNOWN': 'unidentified'}
-M_PER_DEG_LAT = 110_540.0
-M_PER_DEG_LON = 111_320.0
-
-
-def _offset(lon: float, lat: float, east_m: float, north_m: float) -> list[float]:
-    return [lon + east_m / (M_PER_DEG_LON * math.cos(math.radians(lat))), lat + north_m / M_PER_DEG_LAT]
-
-
-def _dist(a: list[float], b: list[float]) -> float:
-    return math.hypot((b[0] - a[0]) * M_PER_DEG_LON * math.cos(math.radians(a[1])), (b[1] - a[1]) * M_PER_DEG_LAT)
 
 
 def _num(v) -> float | None:
@@ -108,7 +99,7 @@ class ApolloLink:
                 if brg is None or dist is None:
                     continue
                 r = math.radians(brg)
-                at = _offset(lon, lat, dist * math.sin(r), dist * math.cos(r))
+                at = offset(lon, lat, dist * math.sin(r), dist * math.cos(r))
                 cls = str(e.get('cls') or 'UNKNOWN')
                 label = str(e.get('label') or f'{cls}-{e.get("id")}')[:24]
                 speed = _num(e.get('speed_mps')) or 0.0
@@ -141,7 +132,7 @@ class ApolloLink:
             d = self._drones[dev] = {'id': f'apollo-{dev}', 'callsign': dev, 'kind': 'apollo', 'user_id': '',
                                      'state': 'flying', 'route': [], 'trail': [here], 'progress': 0, 'remain_s': 0,
                                      'sensor_m': SENSOR_M, 'started': now, 'task_id': None}
-        elif _dist(d['trail'][-1], here) >= TRAIL_STEP_M:
+        elif dist_m(d['trail'][-1], here) >= TRAIL_STEP_M:
             d['trail'] = (d['trail'] + [here])[-TRAIL_MAX:]
         heading = _num((src.get('orientation') or {}).get('heading'))
         d.update({'pos': here, 'heading': round(heading) % 360 if heading is not None else 0,
@@ -157,7 +148,7 @@ class ApolloLink:
                  move: float | None, now: float) -> dict | None:
         oid = f'apollo-{dev}-{e.get("id")}'.replace('_', '-')[:64]
         prev = self._contacts.get(oid)
-        if prev and (now - prev[0] < CONTACT_EVERY_S or _dist(prev[1], at) < CONTACT_MOVE_M):
+        if prev and (now - prev[0] < CONTACT_EVERY_S or dist_m(prev[1], at) < CONTACT_MOVE_M):
             return None
         actor = self._actor()
         if not actor:

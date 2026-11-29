@@ -13,6 +13,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .geo import dist_m, enu
+
 SPEED_MPS = 70 / 3.6  # 70km/h (약 19.4m/s) — 소형 정찰 드론 최대 속도
 ALT_M = 150
 SENSOR_M = 400.0      # 탐지 반경
@@ -22,30 +24,14 @@ MAX_ROUTE_POINTS = 50
 MAX_ROUTE_M = 50_000
 MAX_ACTIVE = 4        # 동시에 나는 드론 수 (시연 부하 제한)
 HOSTILE = ('enemy', 'unidentified', 'danger')  # 탐지 대상 (아군·중립 제외)
-M_PER_DEG_LAT = 110_540.0
-M_PER_DEG_LON = 111_320.0
 
 
 class UavError(ValueError):
     pass
 
 
-def offset(lon: float, lat: float, east_m: float, north_m: float) -> list[float]:
-    """동·북 m 만큼 옮긴 좌표 (수 km 범위라 평면 근사로 충분)."""
-    return [lon + east_m / (M_PER_DEG_LON * math.cos(math.radians(lat))), lat + north_m / M_PER_DEG_LAT]
-
-
-def _enu(a: list[float], b: list[float]) -> tuple[float, float]:
-    """a 에서 본 b 의 [동, 북] m."""
-    return ((b[0] - a[0]) * M_PER_DEG_LON * math.cos(math.radians(a[1])), (b[1] - a[1]) * M_PER_DEG_LAT)
-
-
-def _dist(a: list[float], b: list[float]) -> float:
-    return math.hypot(*_enu(a, b))
-
-
 def _heading(a: list[float], b: list[float]) -> int:
-    e, n = _enu(a, b)
+    e, n = enu(a, b)
     return round(math.degrees(math.atan2(e, n))) % 360
 
 
@@ -99,7 +85,7 @@ class UavSim:
         pts = self._route(route)
         if sum(s.state == 'flying' for s in self.sorties.values()) >= MAX_ACTIVE:
             raise UavError(f'동시에 {MAX_ACTIVE}대까지 띄울 수 있습니다')
-        legs = [_dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+        legs = [dist_m(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
         total = sum(legs)
         if total < 50:
             raise UavError('경로가 너무 짧습니다')
@@ -141,7 +127,7 @@ class UavSim:
             while True:
                 s.flown_m = min(target, s.flown_m + SENSOR_M)
                 pos, _ = s.where()
-                if _dist(s.trail[-1], pos) >= TRAIL_STEP_M:
+                if dist_m(s.trail[-1], pos) >= TRAIL_STEP_M:
                     s.trail.append(pos)
                 changed += self._detect(s, pos)
                 if s.flown_m >= target:
@@ -178,7 +164,7 @@ class UavSim:
             g = d.get('geom') or {}
             if o['id'] in s.seen or g.get('type') != 'Point' or d.get('affiliation', 'unidentified') not in HOSTILE:
                 continue
-            if _dist(pos, g['coordinates']) > SENSOR_M:
+            if dist_m(pos, g['coordinates']) > SENSOR_M:
                 continue
             s.seen.add(o['id'])
             s.found.append(f"{d.get('tn', '')} {d.get('label') or '접촉'}".strip())
@@ -191,7 +177,7 @@ class UavSim:
                 at = [float(t['longitude']), float(t['latitude'])]
             except (KeyError, TypeError, ValueError):
                 continue
-            if _dist(pos, at) > SENSOR_M:
+            if dist_m(pos, at) > SENSOR_M:
                 continue
             s.seen.add(tid)
             s.found.append(f"{t.get('tn') or t.get('id')} {t.get('name') or 'ATHENA 표적'}".strip())

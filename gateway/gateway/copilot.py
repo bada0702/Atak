@@ -14,6 +14,8 @@
 import math
 from datetime import datetime
 
+from .geo import distance_nm
+
 STALE_POS_S = 5 * 60        # 팀원 위치가 이보다 오래되면 '응답 없음'
 STALE_TARGET_S = 10 * 60    # 표적 갱신이 이보다 오래되면 '오래된 표적'
 MY_FIX_STALE_S = 2 * 60     # 내 위치가 이보다 오래되면 GPS 상태 주의
@@ -47,13 +49,6 @@ def _iso_ts(value) -> float | None:
     except ValueError:
         return None
     return dt.timestamp()
-
-
-def distance_nm(lat1, lon1, lat2, lon2) -> float:
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp, dl = p2 - p1, math.radians(lon2 - lon1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * 6371000.0 * math.asin(min(1.0, math.sqrt(a))) / 1852.0
 
 
 def bearing(lat1, lon1, lat2, lon2) -> int:
