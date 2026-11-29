@@ -6,10 +6,9 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { newId } from '../core/api';
 import { mgrs as toMgrs } from '../geo';
 import { ACTIVITY } from '../features/sheets';
-import { SYMBOL_TAB_KO, type SymbolTab } from '../features/SymbolPicker';
-import { ECHELONS, LAND_IDS, LAND_SYMBOLS } from '../map/land';
+import { SYMBOL_TAB_KO, SYMBOL_TABS, symbolsOf, symbolTabOf, type SymbolTab } from '../features/SymbolPicker';
+import { ECHELONS, LAND_IDS } from '../map/land';
 import { AREA_KINDS, LINE_KINDS, MARKERS } from '../map/marks';
-import { NAVY_PICK, symbolDef } from '../map/ntds';
 import { STATUS, type SharedObject } from '../types';
 import { useAct, useAdmin, type DrawnShape, type EditReq } from './data';
 import { fmtArea, fmtLength, lineLength, polygonArea } from '../map/measure';
@@ -61,7 +60,7 @@ export function TargetEditor({ id, at, preset, draw, onClose }: { id?: string; a
   const act = useAct();
   const obj = id ? d.objects[id] : undefined;
   const [f, setF] = useState<Form>(() => (obj ? fromObject(obj) : blank(at ? String(at.lat) : '', at ? String(at.lon) : '', preset, draw)));
-  const [tab, setTab] = useState<Tab>(() => LAND_SYMBOLS.find(s => s.id === f.symbol)?.group ?? (LAND_IDS.has(f.symbol) ? 'army' : 'navy'));
+  const [tab, setTab] = useState<Tab>(() => symbolTabOf(f.symbol));
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF(p => ({ ...p, [k]: v }));
 
@@ -112,9 +111,7 @@ export function TargetEditor({ id, at, preset, draw, onClose }: { id?: string; a
     if (ok) onClose();
   };
 
-  const symList = tab === 'navy'
-    ? NAVY_PICK.map(sid => ({ id: sid, name: symbolDef(sid)?.name || sid }))
-    : LAND_SYMBOLS.filter(s => s.group === tab);
+  const symList = symbolsOf(tab);
   const defaultColor = f.kind === 'line' ? LINE_KINDS.find(k => k.id === f.icon)?.color : AREA_KINDS.find(k => k.id === f.icon)?.color;
 
   return (
@@ -150,7 +147,7 @@ export function TargetEditor({ id, at, preset, draw, onClose }: { id?: string; a
         </label>
         <label>부호
           <div className="ad-tabs">
-            {(['army', 'marine', 'navy'] as Tab[]).map(t => <button key={t} type="button" className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{SYMBOL_TAB_KO[t]}</button>)}
+            {SYMBOL_TABS.map(t => <button key={t} type="button" className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{SYMBOL_TAB_KO[t]}</button>)}
           </div>
           <div className="ad-sym-grid">
             {symList.map(s => (
