@@ -1,7 +1,10 @@
 import type { DataDrivenPropertyValueSpecification, StyleSpecification } from 'maplibre-gl';
 import { BLD_BOUNDS, BLD_ZOOM, bldUrlTemplate } from './buildings';
-import { CONTOUR_MIN_ZOOM, DEM_MAX_ZOOM, demUrlTemplate } from './demTiles';
+import { CONTOUR_MIN_ZOOM, DEM_BOUNDS, DEM_MAX_ZOOM, demUrlTemplate } from './demTiles';
 import { MAP_FONT, MAP_FONT_FACES } from './fonts';
+
+/** 위성 타일이 있는 범위 [서, 남, 동, 북] */
+export const SAT_BOUNDS: [number, number, number, number] = [124, 33, 132, 39];
 
 /**
  * 어두운 해도풍 지도. ATHENA 의 오프라인 벡터 타일(asia.mbtiles, OpenMapTiles 스키마)과
@@ -21,7 +24,7 @@ export function buildStyle(origin: string, contourTiles?: string): StyleSpecific
       },
       sat: {
         type: 'raster', tiles: [`${origin}/tiles/sat/{z}/{x}/{y}`], tileSize: 256, minzoom: 6, maxzoom: 14,
-        bounds: [124, 33, 132, 39], attribution: 'Esri, Maxar, Earthstar Geographics',
+        bounds: SAT_BOUNDS, attribution: 'Esri, Maxar, Earthstar Geographics',
       },
       // 3D 지형: 게이트웨이가 ATHENA GEBCO 고도 격자(약 460m)로 만든 Terrarium 타일. 지형용·음영용 소스를 나눈다 (MapLibre 권장)
       dem: {
@@ -193,7 +196,6 @@ export function gridPaint(light: boolean) {
     : { line: 'rgba(230, 236, 233, 0.5)', text: '#e6ece9', halo: 'rgba(8, 10, 9, 0.85)' };
 }
 
-const DEM_BOUNDS: [number, number, number, number] = [119.5, 31.0, 133.5, 41.8];
 /** 3D 에서만 보이는 층 (건물 층은 buildings.ts buildingVisibility 로 따로 켠다) */
 export const LAYERS_3D = ['hillshade'];
 

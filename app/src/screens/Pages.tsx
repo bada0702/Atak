@@ -4,11 +4,10 @@ import {
   type Environment, type EnvValues, type Incident, type Order,
 } from '../athena';
 import { activeSos, staleness, useTac } from '../core/tactical';
-import { bearingDeg, pad3, type GeoState } from '../geo';
+import { bearingDeg, distKm, mdhm, pad3, type GeoState } from '../geo';
 import { contactMotion, isOwnShip, STATUS, statusOf, targetLabel, TYPE_KO, type LinkState, type SessionInfo, type SharedObject, type Target } from '../types';
 import { geomCenter, hhmm, REQ_KO, REQ_STATE, type Draft } from '../features/sheets';
 import { TargetStatus } from '../features/TargetStatus';
-import { distKm } from '../features/missions';
 import { BDA_FRIENDLY, BDA_RESULT, BdaSheet, EQUIP_KO, ReadySheet, type BdaTarget } from '../features/CombatSheets';
 import {
   DebriefSheet, OPEN_TASK, PLAN_TIMES, PlanSheet, TASK_OUTCOME, TASK_PRIORITY_KO, TASK_STAGES, TASK_STATE, TASK_TYPE_KO,
@@ -43,6 +42,21 @@ export function Page({ eyebrow, title, sub, tabs, onClose, children, className =
       {tabs ? <div className="page-tabbar">{tabs}</div> : null}
       <div className="page-body">{children}</div>
     </div>
+  );
+}
+
+/** Page 제목줄 아래 탭 줄. badge 가 있으면 탭 이름 옆에 숫자로 표시한다. */
+export function PageTabs<T extends string>({ items, value, onChange, className = '', label }: {
+  items: readonly { k: NoInfer<T>; ko: string; badge?: ReactNode }[]; value: T; onChange(k: NoInfer<T>): void; className?: string; label?: string;
+}) {
+  return (
+    <span className={`page-tabs ${className}`} role="tablist" aria-label={label}>
+      {items.map(t => (
+        <button key={t.k} type="button" role="tab" aria-selected={value === t.k} className={value === t.k ? 'on' : ''} onClick={() => onChange(t.k)}>
+          {t.ko}{t.badge ? <b>{t.badge}</b> : null}
+        </button>
+      ))}
+    </span>
   );
 }
 
@@ -137,14 +151,7 @@ export function Tasks(p: PageProps & { focusId?: string | null; onOpen(id: strin
   const cur: Sel = sel && (sel.k === 'task' ? tac.objects[sel.id] : orders.some(o => o.id === sel.id)) ? sel
     : tasks[0] ? { k: 'task', id: tasks[0].id } : orders[0] ? { k: 'order', id: orders[0].id } : null;
 
-  const tabs = (
-    <span className="page-tabs" role="tablist">
-      <button type="button" role="tab" aria-selected={tab === 'tasks'} className={tab === 'tasks' ? 'on' : ''} onClick={() => setTab('tasks')}>임무</button>
-      <button type="button" role="tab" aria-selected={tab === 'reports'} className={tab === 'reports' ? 'on' : ''} onClick={() => setTab('reports')}>
-        요청·보고{todo ? <b>{todo}</b> : null}
-      </button>
-    </span>
-  );
+  const tabs = <PageTabs value={tab} onChange={setTab} items={[{ k: 'tasks', ko: '임무' }, { k: 'reports', ko: '요청·보고', badge: todo }]} />;
 
   return (
     <Page eyebrow="TASKING" title="임무" tabs={tabs} className={`tasks ${tab === 'reports' ? 'reports' : ''}`} onClose={p.onClose}>
@@ -447,13 +454,6 @@ function OrderDetail({ o, p }: { o: Order; p: PageProps }) {
 }
 
 /* ───────────── 현황 (전투 현황판) ───────────── */
-/** 'MM-DD HH:MM' — 위협 표적의 등록·갱신 일시는 오늘이어도 날짜를 함께 보인다 */
-const mdhm = (iso?: string) => {
-  const d = iso ? new Date(iso) : null;
-  if (!d || Number.isNaN(d.getTime())) return '-';
-  const p2 = (n: number) => String(n).padStart(2, '0');
-  return `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
-};
 type FeedRow = { at: number; tone: 'bad' | 'warn' | 'info' | 'ok'; tag: string; text: string; id?: string; pos?: [number, number] };
 
 /** onOpen: 접촉 보고 상세 시트(확인·고치기·삭제)를 연다. ATHENA 표적은 지도로 간다 (모바일에서 고칠 수 없음). */

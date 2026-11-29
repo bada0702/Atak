@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { newId } from '../core/api';
 import { mgrs as toMgrs } from '../geo';
 import { ACTIVITY } from '../features/sheets';
+import { SYMBOL_TAB_KO, type SymbolTab } from '../features/SymbolPicker';
 import { ECHELONS, LAND_IDS, LAND_SYMBOLS } from '../map/land';
 import { AREA_KINDS, LINE_KINDS, MARKERS } from '../map/marks';
 import { NAVY_PICK, symbolDef } from '../map/ntds';
@@ -15,8 +16,7 @@ import { fmtArea, fmtLength, lineLength, polygonArea } from '../map/measure';
 import { ObjGlyph } from './icons';
 
 type Kind = 'contact' | 'marker' | 'line' | 'area';
-type Tab = 'army' | 'marine' | 'navy';
-const TAB_KO: Record<Tab, string> = { army: '육군', marine: '해병', navy: '해군·공중' };
+type Tab = SymbolTab;
 const KIND_KO: Record<Kind, string> = { contact: '접촉 표적 (부대 부호)', marker: '통제 표식 (마커)', line: '선', area: '구역' };
 const AFF = ['enemy', 'unidentified', 'neutral', 'friendly'] as const;
 
@@ -150,7 +150,7 @@ export function TargetEditor({ id, at, preset, draw, onClose }: { id?: string; a
         </label>
         <label>부호
           <div className="ad-tabs">
-            {(['army', 'marine', 'navy'] as Tab[]).map(t => <button key={t} type="button" className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{TAB_KO[t]}</button>)}
+            {(['army', 'marine', 'navy'] as Tab[]).map(t => <button key={t} type="button" className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{SYMBOL_TAB_KO[t]}</button>)}
           </div>
           <div className="ad-sym-grid">
             {symList.map(s => (

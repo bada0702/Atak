@@ -5,8 +5,9 @@ import { NAVY_PICK, svgUri, symbolDef } from '../map/ntds';
 import { STATUS } from '../types';
 import { Seg } from '../ui/Sheet';
 
-type Tab = 'army' | 'marine' | 'navy';
-const TAB_KO: Record<Tab, string> = { army: '육군', marine: '해병', navy: '해군·공중' };
+export type SymbolTab = 'army' | 'marine' | 'navy';
+type Tab = SymbolTab;
+export const SYMBOL_TAB_KO: Record<Tab, string> = { army: '육군', marine: '해병', navy: '해군·공중' };
 
 export function SymbolGlyph({ symbol, status = 'friendly', echelon, size = 30 }: { symbol: string; status?: string; echelon?: string; size?: number }) {
   const src = useMemo(() => svgUri(unitSvg(symbol, status, size * 2, echelon)), [symbol, status, echelon, size]);
@@ -22,7 +23,7 @@ export function SymbolPicker({ value, status, echelon, onChange }: { value: stri
     : LAND_SYMBOLS.filter(s => s.group === tab);
   return (
     <div className="sym-picker">
-      <Seg<Tab> value={tab} onChange={setTab} options={(['army', 'marine', 'navy'] as Tab[]).map(v => ({ v, label: TAB_KO[v] }))} />
+      <Seg<Tab> value={tab} onChange={setTab} options={(['army', 'marine', 'navy'] as Tab[]).map(v => ({ v, label: SYMBOL_TAB_KO[v] }))} />
       <div className="sym-grid">
         {list.map(s => (
           <button key={s.id} type="button" className={`sym-cell ${value === s.id ? 'on' : ''}`} onClick={() => onChange(s.id)} title={s.name}>

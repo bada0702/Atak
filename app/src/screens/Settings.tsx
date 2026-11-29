@@ -7,7 +7,7 @@ import { Eyebrow } from '../ui/common';
 import { Field, Seg } from '../ui/Sheet';
 import OfflineMaps from '../ui/OfflineMaps';
 import type { BBox } from '../core/offlineMap';
-import { Page } from './Pages';
+import { Page, PageTabs } from './Pages';
 import { refreshToken, tokenExpiry } from '../session';
 import ServerPanel from './ServerPanel';
 import { changeGatewayAddress, gatewayAddress, isNative } from '../native';
@@ -107,13 +107,8 @@ export default function Settings({ onClose, mapBounds }: { onClose?: () => void;
     <Page eyebrow="SETTINGS" title="설정" className={`settings settings-${tab}`} onClose={onClose}
       sub={`· ${me.callsign || me.display_name} · ${ROLE_KO[role] || role}`}
       tabs={
-        <span className="page-tabs settings-tabs" role="tablist" aria-label="설정 항목">
-          {TABS.map(t => (
-            <button key={t.k} type="button" role="tab" aria-selected={tab === t.k} className={tab === t.k ? 'on' : ''} onClick={() => setTab(t.k)}>
-              {t.ko}{t.k === 'post' && pendingId ? <b>1</b> : null}
-            </button>
-          ))}
-        </span>
+        <PageTabs className="settings-tabs" label="설정 항목" value={tab} onChange={setTab}
+          items={TABS.map(t => (t.k === 'post' && pendingId ? { ...t, badge: 1 } : t))} />
       }>
       {tab === 'account' && <>
       <section className="lg panel">

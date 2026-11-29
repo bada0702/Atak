@@ -1,9 +1,8 @@
 import { useRef } from 'react';
 import { api, fileUrlWithToken, useFileUrl } from '../core/api';
 import { useTac } from '../core/tactical';
-import { bearingDeg, destination, mgrs } from '../geo';
+import { bearingDeg, destination, distKm, mdhm, mgrs } from '../geo';
 import { ECHELONS, LAND_IDS } from '../map/land';
-import { distKm } from './missions';
 import { contactMotion, MOVING_ACTIVITY, STATUS, statusOf, targetLabel, TYPE_KO, type SharedObject, type Target } from '../types';
 import { geomCenter, hhmm, madeTargetName, type Draft } from './sheets';
 import { OPEN_TASK, TASK_PRIORITY_KO, TASK_STATE, TASK_TYPE_KO } from './TaskSheet';
@@ -11,14 +10,6 @@ import { OPEN_TASK, TASK_PRIORITY_KO, TASK_STATE, TASK_TYPE_KO } from './TaskShe
 /** 주변 정찰 선회 반경 · 내 위치에서 출발하는 최대 거리 */
 const RECON_RADIUS_M = 500;
 const RECON_FROM_ME_KM = 20;
-
-/** 'MM-DD HH:MM' */
-const mdhm = (iso?: string) => {
-  const d = iso ? new Date(iso) : null;
-  if (!d || Number.isNaN(d.getTime())) return '-';
-  const p2 = (n: number) => String(n).padStart(2, '0');
-  return `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
-};
 
 /**
  * 재관측: 같은 접촉 보고(TN·임무 유지)를 새 위치로 옮긴다. 이전 위치는 track 에 남기고,

@@ -2,25 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { shortTime, useGateway, type Channel, type ChannelMessage } from '../athena';
 import { api, ApiError, useFileUrl } from '../core/api';
 import { staleness, STALE_KO, useTac } from '../core/tactical';
-import { bearingDeg, distanceNm, mgrs, pad3 } from '../geo';
+import { age, mgrs, rangeText } from '../geo';
 import { symbolDef } from '../map/ntds';
 import { REQ_KO, REQ_STATE, PRIORITY_KO, geomCenter, hhmm } from '../features/sheets';
 import { SymbolGlyph, SymbolPicker } from '../features/SymbolPicker';
 import { ROLE_KO, STATUS, type Role, type SharedObject, type TeamMember } from '../types';
 import { Empty, Eyebrow } from '../ui/common';
 import { Field, HoldButton, Seg, Sheet } from '../ui/Sheet';
-import { Page } from './Pages';
-
-function rangeText(lat: number, lon: number, from: { lat: number; lon: number } | null) {
-  if (!from) return '';
-  const d = distanceNm(from.lat, from.lon, lat, lon);
-  return `${pad3(bearingDeg(from.lat, from.lon, lat, lon))}° ${d < 1 ? `${Math.round(d * 1852)}m` : `${d.toFixed(1)}NM`}`;
-}
-
-function ago(ms: number, now: number) {
-  const s = Math.max(0, Math.round((now - ms) / 1000));
-  return s < 60 ? `${s}초` : s < 3600 ? `${Math.floor(s / 60)}분` : `${Math.floor(s / 3600)}시간`;
-}
+import { Page, PageTabs } from './Pages';
 
 /* ───────────── 팀 ───────────── */
 type TeamTab = 'roster' | 'members' | 'units';
@@ -47,13 +36,8 @@ export function Team({ onShowPosition, onClose }: { onShowPosition(userId: strin
   const joinRequests = list.filter(m => m.approvable).length;
 
   const tabs = canManage && (
-    <span className="page-tabs" role="tablist">
-      {([['roster', '현황'], ['members', '팀원 관리'], ['units', '제대 관리']] as const).map(([k, ko]) => (
-        <button key={k} type="button" role="tab" aria-selected={cur === k} className={cur === k ? 'on' : ''} onClick={() => setTab(k)}>
-          {ko}{k === 'members' && joinRequests > 0 ? <b>{joinRequests}</b> : null}
-        </button>
-      ))}
-    </span>
+    <PageTabs value={cur} onChange={setTab}
+      items={[{ k: 'roster', ko: '현황' }, { k: 'members', ko: '팀원 관리', badge: joinRequests }, { k: 'units', ko: '제대 관리' }]} />
   );
 
   return (
@@ -74,7 +58,7 @@ export function Team({ onShowPosition, onClose }: { onShowPosition(userId: strin
                         disabled={!p} onClick={() => p && onShowPosition(m.id)}>
                         <SymbolGlyph symbol={p?.symbol || 'per'} status={st === 'lost' || !p ? 'neutral' : 'friendly'} size={28} />
                         <span className="m-name"><b>{m.callsign || m.display_name}</b><small>{m.display_name} · {ROLE_KO[m.role]}{!m.active ? ' · 정지' : ''}</small></span>
-                        <span className="m-state">{p ? <><i />{STALE_KO[st!]} · {ago(p.t, tac.now)}</> : '보고 없음'}</span>
+                        <span className="m-state">{p ? <><i />{STALE_KO[st!]} · {age(p.t, tac.now)}</> : '보고 없음'}</span>
                         <span className="m-range mono">{p && m.id !== me.id ? rangeText(p.lat, p.lon, fix) : ''}{p?.state === 'sos' && <b className="bad"> SOS</b>}</span>
                       </button>
                     );

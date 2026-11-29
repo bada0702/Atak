@@ -5,8 +5,7 @@
 // 일정 거리 이상 움직였을 때만 점을 더해 저대역·저장 공간을 아낀다.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import { distKm } from '../features/missions';
-import type { Fix } from '../geo';
+import { distKm, type Fix } from '../geo';
 
 export interface TrailPt { lat: number; lon: number; t: number }
 export interface Trails { get(key: string): TrailPt[]; clear(key: string): void; version: number }

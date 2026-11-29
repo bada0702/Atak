@@ -3,15 +3,15 @@ import { fileUrlWithToken } from '../core/api';
 import { optimizeImageFile } from '../core/media';
 import { useTac } from '../core/tactical';
 import { cpa, primaryThreat, type Reference } from '../estimate';
-import { bearingDeg, destination, distanceNm, dm, dms, mgrs, pad3, parseTime, type GeoState } from '../geo';
+import { bearingDeg, destination, distanceNm, distKm, dm, dms, mgrs, pad3, parseTime, type GeoState } from '../geo';
 import type { BaseLayer, LngLat, MapViewState } from '../map/MapView';
 import type { EnvValues } from '../athena';
 import { isOwnShip, statusOf, targetLabel, TYPE_KO, type LinkState, type SessionInfo, type SharedObject, type Target } from '../types';
 import { Eyebrow, mmss, TypeGlyph } from '../ui/common';
 import StatusBar from '../ui/StatusBar';
 import { fmtLength } from '../map/measure';
-import { distKm } from '../features/missions';
 import { OPEN_TASK, TASK_STATE } from '../features/TaskSheet';
+import { isTargetReport } from '../features/sheets';
 
 export interface MapControls {
   zoomBy(d: number): void;
@@ -374,8 +374,7 @@ function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask
   const weaponList = (t.weapons || '').split(/[,·/]/).map(s => s.trim()).filter(Boolean);
 
   const linkedObj = tac.objects[t.id] || Object.values(tac.objects).find(o =>
-    (o.data?.target_id === t.id || (o.kind === 'contact' && o.data?.geom?.type === 'Point' && distKm(o.data.geom.coordinates[1], o.data.geom.coordinates[0], t.latitude, t.longitude) <= 0.8))
-    && (tac.canEdit(o) || o.author_id === tac.session.user.id)
+    isTargetReport(o, t) && (tac.canEdit(o) || o.author_id === tac.session.user.id)
   );
 
   const handleDeleteTarget = () => {

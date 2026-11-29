@@ -68,6 +68,20 @@ export function distanceNm(lat1: number, lon1: number, lat2: number, lon2: numbe
   return 2 * R_NM * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
+export const distKm = (lat1: number, lon1: number, lat2: number, lon2: number) => distanceNm(lat1, lon1, lat2, lon2) * 1.852;
+
+/** 1NM 미만은 m, 이상은 NM (예: 850m, 3.2NM) */
+export const fmtNm = (nm: number) => (nm < 1 ? `${Math.round(nm * 1852)}m` : `${nm.toFixed(1)}NM`);
+
+/** 1NM 미만은 m, 이상은 NM 과 km 함께 (예: 3.20NM (5.9km)) */
+export const fmtNmKm = (nm: number) => (nm < 1 ? `${Math.round(nm * 1852)}m` : `${nm.toFixed(2)}NM (${(nm * 1.852).toFixed(1)}km)`);
+
+/** from 에서 본 방위·거리 (예: 045° 3.2NM). from 이 없으면 빈 문자열 */
+export function rangeText(lat: number, lon: number, from: { lat: number; lon: number } | null): string {
+  if (!from) return '';
+  return `${pad3(bearingDeg(from.lat, from.lon, lat, lon))}° ${fmtNm(distanceNm(from.lat, from.lon, lat, lon))}`;
+}
+
 export function bearingDeg(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const y = Math.sin(rad(lon2 - lon1)) * Math.cos(rad(lat2));
   const x = Math.cos(rad(lat1)) * Math.sin(rad(lat2)) - Math.sin(rad(lat1)) * Math.cos(rad(lat2)) * Math.cos(rad(lon2 - lon1));
@@ -131,6 +145,14 @@ export function age(fromMs: number, now: number): string {
   if (s < 60) return `${s}초`;
   if (s < 3600) return `${Math.floor(s / 60)}분`;
   return `${Math.floor(s / 3600)}시간`;
+}
+
+/** 'MM-DD HH:MM' */
+export function mdhm(iso?: string): string {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return '-';
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  return `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
 }
 
 export function parseTime(text?: string): number | null {
