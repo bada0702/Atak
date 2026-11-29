@@ -17,10 +17,37 @@ class BuildingTiles:
         self.path = path
         self._conn: sqlite3.Connection | None = None
         self._lock = threading.Lock()
+        self._checked: tuple[tuple[int, int] | None, bool] = (None, False)
 
     @property
     def available(self) -> bool:
-        return self.path.is_file()
+        """파일이 있고 tiles 표가 있는 mbtiles 인지. 깨진 파일을 '있음'으로 보면 단말이 OSM 건물을 끄고 아무것도 못 그린다.
+        파일이 바뀔 때만(수정 시각·크기) 다시 확인한다."""
+        try:
+            st = self.path.stat()
+        except OSError:
+            return False
+        key = (st.st_mtime_ns, st.st_size)
+        with self._lock:
+            if self._checked[0] != key:
+                self._checked = (key, self._valid())
+                if self._conn is not None:  # 파일이 바뀌었으면 새로 연다
+                    self._conn.close()
+                    self._conn = None
+            return self._checked[1]
+
+    def _valid(self) -> bool:
+        try:
+            conn = sqlite3.connect(f'file:{self.path.resolve()}?mode=ro', uri=True)
+            try:
+                ok = conn.execute("SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = 'tiles'").fetchone() is not None
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            ok = False
+        if not ok:
+            log.warning('건물 타일 파일이 올바르지 않습니다 (tiles 표 없음): %s', self.path)
+        return ok
 
     def tile(self, z: int, x: int, y: int) -> bytes | None:
         """XYZ 타일 바이트 (mbtiles 는 TMS y). 파일·타일이 없으면 None."""

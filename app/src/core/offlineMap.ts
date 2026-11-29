@@ -175,7 +175,9 @@ export async function download(token: string, spec: { name: string; bbox: BBox; 
           j.skipped++;
         } else {
           const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-          if (res.status === 200 || res.status === 204) {
+          if ((res.headers.get('Cache-Control') || '').includes('no-store')) {
+            j.failed++; // 게이트웨이에 자료가 없음 — 빈 타일로 저장하면 나중에 자료를 넣어도 이 지역은 계속 비어 보인다
+          } else if (res.status === 200 || res.status === 204) {
             const blob = res.status === 200 ? await res.blob() : null;
             await cache.put(url, new Response(blob, { status: res.status, headers: { 'Content-Type': res.headers.get('Content-Type') || '' } }));
             j.bytes += blob?.size ?? 0;

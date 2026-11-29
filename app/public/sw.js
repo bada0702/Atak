@@ -41,7 +41,8 @@ async function tile(request) {
   const hit = await cache.match(request.url);
   if (hit) return hit;
   const res = await fetch(request);
-  if (res.ok) {
+  // no-store: 게이트웨이에 자료가 없어 빈 응답 (예: 건물 자료 파일 없음) — 남겨 두면 자료를 넣어도 계속 비어 보인다
+  if (res.ok && !(res.headers.get('Cache-Control') || '').includes('no-store')) {
     await cache.put(request.url, res.clone());
     if (++tilePuts % 200 === 0) trimTiles();
   }

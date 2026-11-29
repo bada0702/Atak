@@ -90,7 +90,17 @@ def test_bld_tile_missing_is_204(client):
 
 def test_bld_tile_without_file_is_204(client_no_bld):
     _, h = token(client_no_bld)
-    assert client_no_bld.get('/tiles/bld/14/13971/6348', headers=h).status_code == 204
+    res = client_no_bld.get('/tiles/bld/14/13971/6348', headers=h)
+    assert res.status_code == 204
+    # 자료가 없어서 빈 것은 단말에 남기지 않는다 (나중에 자료를 넣으면 바로 보이게)
+    assert 'no-store' in res.headers['cache-control']
+
+
+def test_bld_tile_empty_cell_is_cached(client):
+    _, h = token(client)
+    res = client.get('/tiles/bld/14/13971/6349', headers=h)
+    assert res.status_code == 204
+    assert 'no-store' not in res.headers['cache-control']
 
 
 def test_bld_tile_bad_zoom_404(client):
@@ -102,3 +112,23 @@ def test_bld_tile_bad_zoom_404(client):
 def test_login_reports_buildings(client, client_no_bld):
     assert token(client)[0].json()['buildings'] is True
     assert token(client_no_bld)[0].json()['buildings'] is False
+
+
+def test_empty_file_is_not_available(tmp_path):
+    f = tmp_path / 'b.mbtiles'
+    f.write_bytes(b'')
+    assert not BuildingTiles(f).available
+
+
+def test_file_without_tiles_table_is_not_available(tmp_path):
+    f = tmp_path / 'b.mbtiles'
+    sqlite3.connect(f).execute('CREATE TABLE metadata (name TEXT, value TEXT)').connection.commit()
+    bt = BuildingTiles(f)
+    assert not bt.available
+    assert bt.tile(14, 1, 1) is None
+
+
+def test_garbage_file_is_not_available(tmp_path):
+    f = tmp_path / 'b.mbtiles'
+    f.write_bytes(b'not a database' * 100)
+    assert not BuildingTiles(f).available

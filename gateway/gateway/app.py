@@ -1180,6 +1180,8 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         """3D 건물 타일 (국가 건물 자료, 단계 14 만). 자료가 없거나 건물이 없는 칸은 204."""
         if z != BLD_ZOOM or not (0 <= x < 2 ** z and 0 <= y < 2 ** z):
             raise HTTPException(404, '없는 타일')
+        if not bld.available:  # 자료가 없어서 빈 것은 단말에 남기지 않는다 (나중에 자료를 넣으면 바로 보이게)
+            return Response(status_code=204, headers={'Cache-Control': 'no-store'})
         headers = {'Cache-Control': 'private, max-age=2592000'}
         data = await asyncio.to_thread(bld.tile, z, x, y)
         if not data:
