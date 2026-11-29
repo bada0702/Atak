@@ -213,3 +213,13 @@ export interface SharedObject {
   updated_at: string;
   pending?: boolean;
 }
+
+/** 공공 도로 CCTV (게이트웨이 /api/cctv, 출처 ITS). url 은 HLS 실시간 영상 주소 */
+export interface Cctv {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  url: string;
+  road: 'ex' | 'its';
+}

@@ -30,6 +30,8 @@ class Settings:
     trail_keep_days: float = 30.0
     # APOLLO 드론 연동 (apollo 서버 HUD 주소). 빈 값이면 끈다
     apollo_ws_url: str = 'wss://127.0.0.1:8443/ws/hud'
+    # 공공 CCTV: 국가교통정보센터(ITS) 오픈API 인증키. 빈 값이면 CCTV 층이 비어 있다
+    its_api_key: str = ''
 
     @property
     def tile_cache_dir(self) -> Path:
@@ -47,7 +49,18 @@ def _v4_root() -> Path:
     return _find_v4_root()
 
 
+def _read_env_file(path: Path) -> None:
+    """gateway/.env 의 KEY=VALUE 줄을 환경변수로 채운다 (이미 있는 환경변수가 우선). 비밀 값을 커밋하지 않으려는 것."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding='utf-8').splitlines():
+        key, sep, value = line.strip().partition('=')
+        if sep and key and not key.startswith('#'):
+            os.environ.setdefault(key.strip(), value.strip().strip('"\''))
+
+
 def load() -> Settings:
+    _read_env_file(ROOT / '.env')
     return Settings(
         athena_url=os.environ.get('ATHENA_URL', 'https://127.0.0.1:5001').rstrip('/'),
         # ATHENA 인증서는 자체 서명이라 기본은 검증하지 않는다. 정식 인증서를 쓰면 1 로 켠다.
@@ -62,4 +75,5 @@ def load() -> Settings:
         buildings_file=Path(os.environ['MOBILE_BUILDINGS_FILE']) if os.environ.get('MOBILE_BUILDINGS_FILE') else None,
         trail_keep_days=float(os.environ.get('MOBILE_TRAIL_DAYS', '30')),
         apollo_ws_url=os.environ.get('APOLLO_WS_URL', 'wss://127.0.0.1:8443/ws/hud').strip(),
+        its_api_key=os.environ.get('ITS_API_KEY', '').strip(),
     )

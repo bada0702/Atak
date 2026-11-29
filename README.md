@@ -69,6 +69,7 @@ cd app && npm run dev                                          # http://localhos
 | `MOBILE_DEM_DIR` | `<ATHENA v4>/map/bathymetry` | 고도 격자 폴더. GEBCO `depth_i16.bin/.json`(약 460m) + `glo30/`(Copernicus 30m, 있으면 우선 — 등고선·3D) |
 | `MOBILE_BUILDINGS_FILE` | `<MOBILE_DEM_DIR>/buildings.mbtiles` | 3D 건물 타일(국가 건물 자료). 없으면 3D 건물은 OSM 자료로 그림 |
 | `MOBILE_TRAIL_DAYS` | `30` | 이동궤적을 게이트웨이 DB(`trail` 테이블)에 남겨 두는 기간(일) |
+| `ITS_API_KEY` | 없음 | 공공 CCTV(국가교통정보센터 오픈API) 인증키. `gateway/.env` 에 `ITS_API_KEY=...` 로 두어도 됨 (커밋 금지). 인터넷 필요 |
 
 ### 지형도 고도 자료 준비 (등고선)
 지형도 바탕의 등고선은 30m 고도 자료(Copernicus GLO-30)가 있어야 제대로 나옵니다. 없으면 GEBCO(약 460m)로 그려져 거의 평평합니다.

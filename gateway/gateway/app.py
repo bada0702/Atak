@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from . import admin_api, athena_config, auth, copilot
 from .weather import Weather
+from .cctv import Cctv
 from .config import Settings
 from .buildings import ZOOM as BLD_ZOOM, BuildingTiles
 from .dem import Dem, MAX_ZOOM as DEM_MAX_ZOOM
@@ -1115,6 +1116,19 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         name, env = got
         return {'observed': env.get('observed'), 'source': 'Open-Meteo',
                 'points': [{'id': 'own', 'name': name, 'kind': 'own', 'env': env}]}
+
+    # ── 공공 CCTV (ITS 직접 조회). 영상은 단말이 ITS 영상 서버에서 직접 받는다 ──
+    cams = Cctv(settings.its_api_key)
+
+    @app.get('/api/cctv')
+    async def cctv_list(bbox: str, user: dict = Depends(current_user)):
+        try:
+            w, s, e, n = (float(v) for v in bbox.split(','))
+        except ValueError:
+            raise HTTPException(400, 'bbox 는 서,남,동,북 숫자 4개입니다')
+        if not (w < e and s < n):
+            raise HTTPException(400, 'bbox 범위가 올바르지 않습니다')
+        return await cams.get(app.state.http, (w, s, e, n))
 
     # ── AI 참모 (상황 확인 보조) — 사용자가 볼 수 있는 자료만, ATHENA 명령·무장 권고 경로는 거치지 않는다 ──
     ai_gate = copilot.Gate()

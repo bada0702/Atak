@@ -27,11 +27,12 @@ import Sync from './screens/Sync';
 import TrackHistory from './screens/TrackHistory';
 import { AlertOverlay } from './features/Alert';
 import { TaskSheet } from './features/TaskSheet';
+import { CctvSheet } from './features/CctvSheet';
 import { UavHud } from './features/UavHud';
 import { api } from './core/api';
 import { EMBED_ADMIN, forgetOffline, loadSession, refreshSession, refreshToken, saveSession, tokenExpiry } from './session';
 import { isNative, postNative } from './native';
-import { apolloTwin, contactMotion, isOwnShip, statusOf, targetLabel, TYPE_KO, type SessionInfo, type SharedObject, type Target } from './types';
+import { apolloTwin, contactMotion, isOwnShip, statusOf, targetLabel, TYPE_KO, type SessionInfo, type SharedObject, type Target, type Cctv } from './types';
 import Login from './ui/Login';
 import NavDial, { SCREENS, type ScreenKey } from './ui/NavDial';
 
@@ -127,6 +128,7 @@ type SheetState =
   | { type: 'request'; at: LngLat | null; target?: Target | null; initial?: Parameters<typeof RequestSheet>[0]['initial']; mission?: { id: string; title: string } }
   | { type: 'task'; targetId: string }
   | { type: 'detail'; id: string }
+  | { type: 'cctv'; cam: Cctv }
   | null;
 type Radial = { x: number; y: number; items: RadialItem[]; title: string; subtitle?: string; armed: boolean; routeKey?: string } | null;
 
@@ -204,6 +206,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const cycleBase = () => setBase(b => (b === 'vector' ? 'osm' : b === 'osm' ? 'sat' : b === 'sat' ? 'topo' : 'vector'));
   const [grid, setGrid] = usePref<boolean>('athena_mobile_grid', false);
   const [contours, setContours] = usePref<boolean>('athena_mobile_contours', false);
+  const [cctv, setCctv] = usePref<boolean>('athena_mobile_cctv', false);
   const [view, setView] = useState<MapViewState>({ zoom: 11, bearing: 0, lat: 37.45 });
   const [measuring, setMeasuring] = useState(false);
   const [measure, setMeasure] = useState<LngLat[]>([]);
@@ -731,7 +734,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       <TacBridge onPut={fn => { tacPut.current = fn; }} />
       <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''} ${EMBED_ADMIN ? 'embed-admin' : ''}`}>
         <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} ao={tacticalAo} selectedId={selectedId}
-          base={base} grid={grid} contours={contours} view3d={view3d} buildings={!!session.buildings} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
+          base={base} grid={grid} contours={contours} cctv={cctv} view3d={view3d} buildings={!!session.buildings} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
           guideLine={navRoute ? null : guideLine} route={mapRoute} trail={screen === 'track' ? history : trailPts} positions={teamPositions} objects={mapObjects} now={now}
           draft={mode?.type === 'draw' ? { kind: mode.kind, pts: mode.pts } : mode?.type === 'uav' ? { kind: 'line', pts: mode.pts } : null} picking={picking}
           uavs={uavs}
@@ -749,6 +752,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
             if (o && at) objectMenu(o, at);
             else setSheet({ type: 'detail', id });
           }}
+          onCctvTap={cam => setSheet({ type: 'cctv', cam })}
           onLongPress={(at, pt, armed) => { if (screen === 'map' && !mode) pointMenu(at, pt, armed); }}
           onUserMove={() => setFollow(null)} onView={setView}
           onMeasurePoint={pt => setMeasure(m => (m.length >= 2 ? [pt] : [...m, pt]))} />
@@ -827,6 +831,10 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
                 disabled={base === 'topo'} aria-pressed={contours || base === 'topo'} aria-label="등고선"
                 title={base === 'topo' ? '지형도에서는 등고선이 늘 보입니다' : contours ? '등고선 끄기' : '등고선: 계곡선 100m · 주곡선 20m (단계 11부터)'}>
                 <span>등고</span>
+              </button>
+              <button type="button" className={`mc-3d mc-cctv ${cctv ? 'on' : ''}`} onClick={() => setCctv(!cctv)}
+                aria-pressed={cctv} aria-label="공공 CCTV" title={cctv ? 'CCTV 끄기' : '공공 CCTV: 고속도로·국도 (확대 단계 9부터, 인터넷 필요)'}>
+                <span>CCTV</span>
               </button>
               <button
                 type="button"
@@ -951,6 +959,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
         {sheet?.type === 'object' && <ObjectSheet draft={sheet.draft} onClose={() => setSheet(null)} />}
         {sheet?.type === 'request' && <RequestSheet at={sheet.at} target={sheet.target} initial={sheet.initial} mission={sheet.mission} onClose={() => setSheet(null)} />}
         {sheet?.type === 'task' && <TaskSheet initialTargetId={sheet.targetId} onClose={() => setSheet(null)} onSaved={openTask} />}
+        {sheet?.type === 'cctv' && <CctvSheet cam={sheet.cam} onClose={() => setSheet(null)} />}
         {sheet?.type === 'detail' && (
           <ObjectDetail id={sheet.id} onClose={() => setSheet(null)}
             onEdit={draft => setSheet({ type: 'object', draft })}

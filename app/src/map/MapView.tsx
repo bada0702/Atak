@@ -6,10 +6,12 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { staleness } from '../core/tactical';
 import { bearingDeg, circle, destination, distanceNm, pad3, type Fix } from '../geo';
-import { contactMotion, statusOf, type Ao, type Position, type SharedObject, type Target, type UavSortie } from '../types';
+import { contactMotion, statusOf, type Ao, type Cctv, type Position, type SharedObject, type Target, type UavSortie } from '../types';
 import { areaKind, LINE_KINDS, lineKind, markerSvg, staleSvg, unitSvg } from './marks';
 import { contourSource } from './contours';
 import { mgrsGrid } from './mgrsGrid';
+import { MAP_FONT } from './fonts';
+import { api } from '../core/api';
 import { buildingVisibility } from './buildings';
 import { buildStyle, CONTOUR_LAYERS, GRID_LAYERS, gridPaint, LABEL_LAYER_IDS, labelPaint, LAYERS_3D, OSM_LAYER_IDS, TOPO_LAYER_IDS } from './style';
 import { circlePolygon, fmtArea, fmtLength, isCircle, lineLength, metersBetween, midpointAlong, polygonArea, ringCenter } from './measure';
@@ -53,6 +55,8 @@ interface Props {
   grid: boolean;
   /** 등고선 (지형도 바탕에서는 늘 보임, 다른 바탕에서는 이 값으로) */
   contours: boolean;
+  /** 공공 도로 CCTV 위치 (인터넷 필요, 확대 단계 CCTV_MIN_ZOOM 부터) */
+  cctv: boolean;
   /** 3D: 기울여 보기 + 지형 고저·음영 + 건물 입체 */
   view3d: boolean;
   /** 게이트웨이에 국가 건물 자료가 있음 (로그인 응답 buildings) — 3D 에서 OSM 건물 대신 쓴다 */
@@ -84,6 +88,7 @@ interface Props {
   onPositionTap(userId: string, at: ScreenPt): void;
   onMeTap(at: ScreenPt): void;
   onObjectTap(id: string, at?: ScreenPt): void;
+  onCctvTap(cam: Cctv): void;
   onLongPress(at: ScreenPt, pt: LngLat, armed: boolean): void;
   /** 사용자가 지도를 끌었다 (추적 고정 해제용) */
   onUserMove(): void;
@@ -105,6 +110,7 @@ const TAP_PX = 18;            // 장갑·흔들림을 고려한 누름 범위
 const LONG_PRESS_MS = 520;
 const LONG_PRESS_SLOP = 10;
 const SCALE = 2;
+const CCTV_MIN_ZOOM = 9; // 이보다 넓게 보면 수천 대가 겹쳐 그리지 않는다
 
 type FC = GeoJSON.FeatureCollection;
 const fc = (features: GeoJSON.Feature[]): FC => ({ type: 'FeatureCollection', features });
@@ -455,7 +461,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     map.on('load', () => {
       mediaVisibility();
       const empty = fc([]);
-      for (const id of ['ao', 'accuracy', 'leaders', 'targets', 'selected', 'measure', 'guide', 'route', 'trail', 'obj-area', 'obj-line', 'obj-arrow', 'draft-arrow', 'obj-pt', 'team', 'sos', 'draft', 'draft-label', 'predict', 'hist', 'uav-lines', 'uav']) {
+      for (const id of ['ao', 'accuracy', 'leaders', 'targets', 'selected', 'measure', 'guide', 'route', 'trail', 'obj-area', 'obj-line', 'obj-arrow', 'draft-arrow', 'obj-pt', 'team', 'sos', 'draft', 'draft-label', 'predict', 'hist', 'uav-lines', 'uav', 'cctv']) {
         map.addSource(id, { type: 'geojson', data: empty });
       }
       map.addLayer({ id: 'ao', type: 'line', source: 'ao', paint: { 'line-color': '#22e3ff', 'line-opacity': 0.45, 'line-width': 1.2, 'line-dasharray': [4, 3] } });
@@ -543,6 +549,13 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       map.addLayer({ id: 'obj-icons', type: 'symbol', source: 'obj-pt', filter: ['!=', ['get', 'icon'], ''], layout: {
         'icon-image': ['get', 'icon'], 'icon-size': ICON_SIZE, 'icon-allow-overlap': true,
       }, paint: { 'icon-opacity': ['*', ['coalesce', ['get', 'op'], 1], ['case', ['get', 'pending'], 0.6, 1]] } });
+      // 공공 CCTV (켰을 때만 자료가 들어온다)
+      map.addLayer({ id: 'cctv', type: 'circle', source: 'cctv', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 3.5, 14, 6], 'circle-color': '#b48cff',
+        'circle-stroke-color': '#04070b', 'circle-stroke-width': 1.5 } });
+      map.addLayer({ id: 'cctv-labels', type: 'symbol', source: 'cctv', minzoom: 13, layout: {
+        'text-field': ['get', 'name'], 'text-font': [MAP_FONT], 'text-size': 10.5, 'text-anchor': 'top', 'text-offset': [0, 0.8],
+        'text-optional': true }, paint: { 'text-color': '#d9c8ff', 'text-halo-color': '#04070b', 'text-halo-width': 1.4 } });
       // 팀원
       map.addLayer({ id: 'team-labels', type: 'symbol', source: 'team', layout: {
         'icon-image': ['get', 'label'], 'icon-anchor': 'top', 'icon-offset': [0, 16.5], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
@@ -634,6 +647,13 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       }
       const team = map.queryRenderedFeatures(box, { layers: ['team'] });
       if (team.length) { cur.onPositionTap(String(team[0].properties?.id), at); return; }
+      const cams = map.queryRenderedFeatures(box, { layers: ['cctv'] });
+      if (cams.length) {
+        const p = cams[0].properties as Cctv;
+        const [lon, lat] = (cams[0].geometry as GeoJSON.Point).coordinates;
+        cur.onCctvTap({ id: p.id, name: p.name, url: p.url, road: p.road, lat, lon });
+        return;
+      }
       const objs = map.queryRenderedFeatures(box, { layers: ['obj-icons', 'obj-labels'] });
       if (objs.length) { cur.onObjectTap(String(objs[0].properties?.id), at); return; }
       const hits = map.queryRenderedFeatures(box, { layers: ['targets', 'labels'] }); // TN 글자를 눌러도 선택
@@ -822,6 +842,27 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     map.on('moveend', update);
     return () => { map.off('moveend', update); };
   }, [ready, props.grid]);
+
+  // 공공 CCTV: 켜져 있으면 화면이 멈출 때마다 보이는 범위의 목록을 게이트웨이에서 받는다
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) return;
+    const src = map.getSource('cctv') as GeoJSONSource;
+    if (!props.cctv) { src.setData(fc([])); return; }
+    let seq = 0;
+    const update = () => {
+      const mine = ++seq;
+      if (map.getZoom() < CCTV_MIN_ZOOM) { src.setData(fc([])); return; }
+      const b = map.getBounds();
+      const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(4)).join(',');
+      api<{ cameras: Cctv[] }>(latest.current.token, `/api/cctv?bbox=${bbox}`)
+        .then(r => { if (mine === seq) src.setData(fc(r.cameras.map(c => pt([c.lon, c.lat], { id: c.id, name: c.name, url: c.url, road: c.road })))); })
+        .catch(() => { /* 통신 불가면 지난 점을 그대로 둔다 */ });
+    };
+    update();
+    map.on('moveend', update);
+    return () => { seq++; map.off('moveend', update); };
+  }, [ready, props.cctv]);
 
   // 3D 전환: 켜면 기울이고 지형·음영·건물을, 끄면 평면으로 되돌린 뒤 기울이기를 다시 막는다
   useEffect(() => {
