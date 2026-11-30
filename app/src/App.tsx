@@ -163,6 +163,7 @@ const I = {
   msg: <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" /></svg>,
   photo: <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2" /><circle cx="12" cy="13.5" r="3.5" /><path d="M8 7l2-3h4l2 3" /></svg>,
   me: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><circle cx="12" cy="12" r="8" /></svg>,
+  compass: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 5l2.5 7h-5z" /><path d="M12 19l-2.5-7h5z" /></svg>,
   info: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>,
   plus: <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>,
   med: <svg viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z" /></svg>,
@@ -224,6 +225,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   }, []);
   const [mode, setMode] = useState<Mode>(null);
   const [radial, setRadial] = useState<Radial>(null);
+  const [compass, setCompass] = useState(false); // 내 위치 방위 원
   const [sheet, setSheet] = useState<SheetState>(null);
   const [taskFocus, setTaskFocus] = useState<string | null>(null);
   const openTask = (id: string) => { setTaskFocus(id); setScreen('tasks'); };
@@ -592,6 +594,12 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       items: [
         { key: 'info', label: '상세', icon: I.info, onSelect: () => toast(info, 'info', 8000) },
         { key: 'lock', label: follow?.kind === 'me' ? '고정 해제' : '지도 고정', icon: I.lock, onSelect: () => setFollow(v => (v?.kind === 'me' ? null : { kind: 'me' })) },
+        { key: 'compass', label: compass ? '나침반 끄기' : '나침반', icon: I.compass, onSelect: () => {
+          if (compass) { setCompass(false); return; }
+          // iOS 방위 센서 권한은 누른 순간에만 요청할 수 있다. 거부돼도 눈금 원은 보이고 바늘은 GPS 진행 방위로 대신한다
+          askCompass();
+          setCompass(true);
+        } },
         trailItem('me', '내 위치', '내 이동궤적'),
         { key: 'share', label: '좌표 공유', icon: I.share, onSelect: () => {
           const text = `📍 ${name} MGRS ${mgrs(f.lat, f.lon, 5)}`;
@@ -733,7 +741,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       positions={positions} outbox={outbox} applyLocal={applyLocal}>
       <TacBridge onPut={fn => { tacPut.current = fn; }} />
       <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''} ${EMBED_ADMIN ? 'embed-admin' : ''}`}>
-        <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} ao={tacticalAo} selectedId={selectedId}
+        <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} compass={compass} ao={tacticalAo} selectedId={selectedId}
           base={base} grid={grid} contours={contours} cctv={cctv} view3d={view3d} buildings={!!session.buildings} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
           guideLine={navRoute ? null : guideLine} route={mapRoute} trail={screen === 'track' ? history : trailPts} positions={teamPositions} objects={mapObjects} now={now}
           draft={mode?.type === 'draw' ? { kind: mode.kind, pts: mode.pts } : mode?.type === 'uav' ? { kind: 'line', pts: mode.pts } : null} picking={picking}

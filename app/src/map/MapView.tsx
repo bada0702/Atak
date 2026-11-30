@@ -17,6 +17,8 @@ import { buildStyle, CONTOUR_LAYERS, GRID_LAYERS, gridPaint, LABEL_LAYER_IDS, la
 import { circlePolygon, fmtArea, fmtLength, isCircle, lineLength, metersBetween, midpointAlong, polygonArea, ringCenter } from './measure';
 import { iconKey, isLob, TARGET_ICON_PX } from './ntds';
 import { ensureImages, labelKey, RING_KEY, textKey, type ExtraImage } from './symbols';
+import { compassRoseSvg } from './compassRose';
+import { useCompass } from '../screens/Hud';
 
 setWorkerUrl(workerUrl);
 
@@ -48,6 +50,8 @@ interface Props {
   token: string;
   targets: Target[];
   me: Fix | null;
+  /** 내 위치 방위 원(나침반) 표시. 바늘은 기기 나침반 → 이동 중 GPS 진행 방위 순으로 가리킨다 */
+  compass: boolean;
   ao: Ao | null;
   selectedId: string | null;
   base: BaseLayer;
@@ -381,12 +385,16 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MLMap | null>(null);
   const meMarker = useRef<Marker | null>(null);
+  const roseMarker = useRef<Marker | null>(null);
   const trailMarkers = useRef<Marker[]>([]);
   const measureMarker = useRef<Marker | null>(null);
   const mediaMarkers = useRef(new Map<string, { marker: Marker; objId: string; count: number }>());
   const [ready, setReady] = useState(false);
   const latest = useRef(props);
   latest.current = props;
+  const devHeading = useCompass(props.compass);
+  const gpsHeading = props.me?.speed && props.me.speed > 0.5 && props.me.heading != null ? props.me.heading : null;
+  const compassHeading = devHeading ?? gpsHeading;
 
   useImperativeHandle(ref, () => ({
     flyTo: (lon, lat, zoom) => mapRef.current?.flyTo({ center: [lon, lat], zoom: zoom ?? Math.max(mapRef.current.getZoom(), 10), speed: 1.6 }),
@@ -907,6 +915,31 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     meMarker.current.getElement().classList.toggle('has-heading', me.heading != null);
     if (me.heading != null) meMarker.current.setRotation(me.heading);
   }, [ready, props.me]);
+
+  // 내 위치 방위 원: 지도 정렬 마커라 지도를 돌려도 진북을 가리킨다. 바늘만 내 방위로 돌린다
+  useEffect(() => {
+    const map = mapRef.current;
+    const me = props.me;
+    if (!ready || !map || !props.compass || !me) {
+      roseMarker.current?.remove();
+      roseMarker.current = null;
+      return;
+    }
+    if (!roseMarker.current) {
+      const el = document.createElement('div');
+      el.className = 'compass-rose';
+      el.innerHTML = compassRoseSvg();
+      roseMarker.current = new Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat([me.lon, me.lat]).addTo(map);
+    }
+    roseMarker.current.setLngLat([me.lon, me.lat]);
+    const el = roseMarker.current.getElement();
+    const h = compassHeading == null ? null : Math.round(compassHeading) % 360;
+    const needle = el.querySelector('#rose-needle');
+    needle?.setAttribute('transform', `rotate(${h ?? 0} 200 200)`);
+    needle?.setAttribute('visibility', h != null ? 'visible' : 'hidden');
+    const txt = el.querySelector('#rose-hdg');
+    if (txt) txt.textContent = h != null ? `${pad3(h)}°` : '';
+  }, [ready, props.me, props.compass, compassHeading]);
 
   // 현장 사진·영상 썸네일: 표적(또는 접촉 보고) 위에 가장 최근 것 한 장을 작게 올린다.
   // 같은 표적에 여러 장이면 장수를 붙인다. 누르면 그 보고의 상세(큰 사진·영상)가 열린다.

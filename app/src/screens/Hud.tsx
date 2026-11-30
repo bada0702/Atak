@@ -34,11 +34,12 @@ export function askCompass(): Promise<string> {
   return (DeviceOrientationEvent as unknown as Required<OriCtor>).requestPermission().catch(() => 'denied' as const);
 }
 
-/** 기기 나침반 방위(°). 2초 넘게 안 오면 null */
-function useCompass(): number | null {
+/** 기기 나침반 방위(°). 2초 넘게 안 오면 null. on=false 면 센서를 듣지 않는다 */
+export function useCompass(enabled = true): number | null {
   const [h, setH] = useState<{ v: number; at: number } | null>(null);
   const [, tick] = useState(0);
   useEffect(() => {
+    if (!enabled) { setH(null); return; }
     let iosPrev: number | null = null;
     const screenAngle = () => screen.orientation?.angle ?? 0;
     const on = (ev: Event) => {
@@ -63,7 +64,7 @@ function useCompass(): number | null {
     window.addEventListener(evName, on);
     const t = window.setInterval(() => tick(n => n + 1), 1000);
     return () => { window.removeEventListener(evName, on); window.clearInterval(t); };
-  }, []);
+  }, [enabled]);
   return h && performance.now() - h.at < 2000 ? h.v : null;
 }
 
