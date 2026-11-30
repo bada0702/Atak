@@ -1,9 +1,8 @@
 package com.athena.mobile;
 
-import android.Manifest;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Build;
@@ -26,8 +25,10 @@ import java.security.cert.X509Certificate;
 import java.util.Date;
 
 public class MainActivity extends BridgeActivity {
-    private static final String PREFS = "athena_gateway";
+    static final String PREFS = "athena_gateway";
     private static final String KEY_URL = "url";
+    /** 첫 실행 권한 설정 화면(PermissionSetupActivity)을 마쳤는가 */
+    static final String SETUP_DONE = "permission_setup_done";
 
     private X509Certificate ca;
     private AlertDialog dialog; // 주소·오류 창은 한 번에 하나만
@@ -72,10 +73,9 @@ public class MainActivity extends BridgeActivity {
 
         if (url == null) showAddressDialog(false);
 
-        // Android 13+ : 백그라운드 추적 중 알림을 보이려면 알림 권한이 필요하다
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+        // 첫 실행: 위치·백그라운드 위치·알림 권한 설정 화면을 먼저 띄운다 (알림 권한 요청도 여기서 한다)
+        if (savedInstanceState == null && !getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(SETUP_DONE, false)) {
+            startActivity(new Intent(this, PermissionSetupActivity.class));
         }
     }
 

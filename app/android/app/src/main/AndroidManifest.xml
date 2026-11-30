@@ -27,6 +27,12 @@
 
         </activity>
 
+        <!-- 첫 실행 권한 설정 화면 -->
+        <activity
+            android:name=".PermissionSetupActivity"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -47,4 +53,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 첫 실행 설정의 '백그라운드 위치' ('항상 허용') -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 </manifest>
