@@ -27,6 +27,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { k: 'status', ko: '현황', full: '전투 현황 — 위협·아군·최근 상황' },
     { k: 'targets', ko: '표적', full: '표적 관리 — ATHENA 전체·모바일 표적 생성·수정' },
     { k: 'sos', ko: 'SOS', full: 'SOS·구조 — 구조 제대 지정' },
+    { k: 'track', ko: '경로', full: '경로추적 — 대원 이동궤적·위치 기록(고도·속력·침로)' },
   ] },
   { group: '지휘', items: [
     { k: 'tasks', ko: '임무', full: '임무 — 검토·계획·승인·수행·결과' },
