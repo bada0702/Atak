@@ -153,16 +153,17 @@ export default function MapScreen(p: Props) {
         )}
 
         <div className="glass own-card mono">
-          <span className="own-name">OWN · {fix ? (p.session.user.callsign || p.session.user.display_name) : own ? '자함 (ATHENA)' : '위치 대기'}</span>
-          {/* 속력은 위치·경로 화면과 같은 km/h. 방향을 모르면 000° 대신 '-' */}
+          {/* 3줄: 이름·축척 / 이동(km/h·방위)·오차 / 위경도·고도. 방향을 모르면 000° 대신 '-' */}
+          <span className="own-name">OWN · {fix ? (p.session.user.callsign || p.session.user.display_name) : own ? '자함 (ATHENA)' : '위치 대기'}<span className="muted"> · {scale(p.view)}</span></span>
           {fix ? (
             <>
               <span>
                 {fix.speed && fix.speed > 0.3
                   ? `이동 ${(fix.speed * 3.6).toFixed(1)}km/h · ${fix.heading != null ? `${pad3(fix.heading)}°` : '-'}`
                   : '정지 중'}
+                <span className="muted"> · ±{Math.round(fix.accuracy)}m</span>
               </span>
-              <span>{fix.lat.toFixed(6)}, {fix.lon.toFixed(6)}{fix.alt != null ? ` · ${fix.alt.toFixed(1)}m` : ''}</span>
+              <span>{fix.lat.toFixed(5)}, {fix.lon.toFixed(5)}{fix.alt != null ? ` · ${fix.alt.toFixed(1)}m` : ''}</span>
             </>
           ) : own ? (
             <>
@@ -171,10 +172,9 @@ export default function MapScreen(p: Props) {
                   ? `자함 ${(own.speed * 1.852).toFixed(1)}km/h · ${own.heading != null ? `${pad3(own.heading)}°` : '-'}`
                   : '자함 정박'}
               </span>
-              <span>{own.latitude.toFixed(6)}, {own.longitude.toFixed(6)}</span>
+              <span>{own.latitude.toFixed(5)}, {own.longitude.toFixed(5)}</span>
             </>
           ) : <span className="muted">GPS 수신 대기 중...</span>}
-          <span className="muted">{fix ? `오차 ±${Math.round(fix.accuracy)}m · ` : ''}{scale(p.view)}</span>
         </div>
       </div>
 

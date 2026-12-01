@@ -329,7 +329,7 @@ button:disabled { cursor: default; }
 .tools button.on { background: var(--accent-soft); color: var(--cyan); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.6); }
 .tools button:disabled { opacity: 0.35; }
 .measure-pill { position: absolute; left: 0; bottom: 38px; color: #ffd28a; z-index: 6; }
-.own-card { position: absolute; right: 0; bottom: 0; width: 184px; padding: 6px 10px; display: flex; flex-direction: column; gap: 1px; font-size: 9px; }
+.own-card { position: absolute; right: 0; bottom: 0; width: max-content; max-width: 184px; padding: 6px 10px; display: flex; flex-direction: column; gap: 1px; font-size: 9px; }
 .own-name { color: var(--accent-hi); }
 
 .aside {
