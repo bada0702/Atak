@@ -118,8 +118,9 @@ class PositionBody(BaseModel):
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
     accuracy: float | None = None
-    heading: float | None = None
-    speed: float | None = None
+    heading: float | None = None  # 대지침로(COG, °)
+    speed: float | None = None  # 대지속력(SOG, m/s)
+    alt: float | None = None  # 고도(m)
     symbol: str | None = Field(default=None, max_length=40)
     state: str | None = Field(default=None, max_length=16)
 
@@ -274,7 +275,9 @@ class Positions:
         lat, lon = round(float(pos['lat']), 6), round(float(pos['lon']), 6)
         if last and distance_nm(last['lat'], last['lon'], lat, lon) * NM_M < TRAIL_MIN_M:
             return
-        self.store.add_trail_point(user_id, lat, lon, now)
+        cog = pos.get('heading')
+        self.store.add_trail_point(user_id, lat, lon, now, alt=_r(pos.get('alt'), 1), sog=_r(pos.get('speed'), 2),
+                                   cog=round(cog) % 360 if isinstance(cog, (int, float)) else None)
         self._trail_last[user_id] = {'lat': lat, 'lon': lon, 't': now}
         if now - self._trail_pruned > TRAIL_PRUNE_EVERY_S:
             self._trail_pruned = now
@@ -655,16 +658,28 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         return {'success': True}
 
     # ── 내 이동궤적 (DB 보관, 기본 30일) ──
-    @app.get('/api/me/trail')
-    async def my_trail(hours: float = 24, since: float | None = None, until: float | None = None,
-                       user: dict = Depends(current_user)):
+    def trail_of(user_id: str, hours: float, since: float | None, until: float | None) -> list[dict]:
         # since/until(ms): 경로추적 달력의 일자·기간 조회. 없으면 최근 hours 시간
         if since is None:
             since_s = 0.0 if until is not None else time.time() - max(0.0, min(hours * 3600, positions.trail_keep_s))
         else:
             since_s = since / 1000
-        pts = store.list_trail(user['id'], since_s, until / 1000 if until is not None else None)
-        return [{'lat': p['lat'], 'lon': p['lon'], 't': int(p['t'] * 1000)} for p in pts]
+        pts = store.list_trail(user_id, since_s, until / 1000 if until is not None else None)
+        return [{'lat': p['lat'], 'lon': p['lon'], 't': int(p['t'] * 1000),
+                 'alt': p['alt'], 'sog': p['sog'], 'cog': p['cog']} for p in pts]
+
+    @app.get('/api/me/trail')
+    async def my_trail(hours: float = 24, since: float | None = None, until: float | None = None,
+                       user: dict = Depends(current_user)):
+        return trail_of(user['id'], hours, since, until)
+
+    # 관리자 상황도: 대원 경로 조회
+    @app.get('/api/admin/users/{user_id}/trail')
+    async def user_trail(user_id: str, hours: float = 24, since: float | None = None, until: float | None = None,
+                         user: dict = Depends(current_user)):
+        if user['role'] != 'admin':
+            raise HTTPException(403, '관리자만 쓸 수 있습니다')
+        return trail_of(user_id, hours, since, until)
 
     @app.delete('/api/me/trail')
     async def clear_my_trail(user: dict = Depends(current_user)):

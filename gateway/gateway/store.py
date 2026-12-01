@@ -120,11 +120,13 @@ CREATE TABLE IF NOT EXISTS positions (
     symbol TEXT, state TEXT,
     updated_at REAL NOT NULL
 );
--- 이동궤적: 위치 보고 중 일정 거리 이상 움직인 점만 쌓는다 (t 는 초 단위 epoch)
+-- 이동궤적: 위치 보고 중 일정 거리 이상 움직인 점만 쌓는다 (t 는 초 단위 epoch = 수신 시각)
+-- alt: 고도(m), sog: 대지속력(m/s), cog: 대지침로(°, 진북 0) — 단말이 안 주면 NULL
 CREATE TABLE IF NOT EXISTS trail (
     user_id TEXT NOT NULL,
     lat REAL NOT NULL, lon REAL NOT NULL,
-    t REAL NOT NULL
+    t REAL NOT NULL,
+    alt REAL, sog REAL, cog REAL
 );
 CREATE INDEX IF NOT EXISTS trail_user_t ON trail(user_id, t);
 CREATE TABLE IF NOT EXISTS files (
@@ -203,6 +205,11 @@ class Store:
             for col in ('token_issued_at', 'token_expires_at', 'tokens_revoked_at'):
                 if col not in [r[1] for r in c.execute('PRAGMA table_info(users)')]:
                     c.execute(f'ALTER TABLE users ADD COLUMN {col} TEXT')
+            # 궤적 점의 고도·대지속력·대지침로 — 기존 DB 에는 열을 더한다 (옛 점은 NULL)
+            trail_cols = [r[1] for r in c.execute('PRAGMA table_info(trail)')]
+            for col in ('alt', 'sog', 'cog'):
+                if col not in trail_cols:
+                    c.execute(f'ALTER TABLE trail ADD COLUMN {col} REAL')
             self._backfill_tn(c)
 
     def _next_tn(self, c) -> str:
@@ -1004,9 +1011,11 @@ class Store:
             return [dict(r) for r in c.execute('SELECT * FROM positions')]
 
     # ── 이동궤적 ──
-    def add_trail_point(self, user_id: str, lat: float, lon: float, ts: float) -> None:
+    def add_trail_point(self, user_id: str, lat: float, lon: float, ts: float,
+                        alt: float | None = None, sog: float | None = None, cog: float | None = None) -> None:
         with self._conn() as c:
-            c.execute('INSERT INTO trail (user_id, lat, lon, t) VALUES (?,?,?,?)', (user_id, lat, lon, ts))
+            c.execute('INSERT INTO trail (user_id, lat, lon, t, alt, sog, cog) VALUES (?,?,?,?,?,?,?)',
+                      (user_id, lat, lon, ts, alt, sog, cog))
 
     def last_trail_point(self, user_id: str) -> dict | None:
         with self._conn() as c:
@@ -1015,7 +1024,7 @@ class Store:
 
     def list_trail(self, user_id: str, since: float, until: float | None = None) -> list[dict]:
         with self._conn() as c:
-            return [dict(r) for r in c.execute('SELECT lat, lon, t FROM trail WHERE user_id=? AND t>=? AND t<? ORDER BY t',
+            return [dict(r) for r in c.execute('SELECT lat, lon, t, alt, sog, cog FROM trail WHERE user_id=? AND t>=? AND t<? ORDER BY t',
                                                (user_id, since, until if until is not None else float('inf')))]
 
     def clear_trail(self, user_id: str) -> None:

@@ -476,6 +476,24 @@ def test_my_trail_range_query(env):
     assert len(env.get('/api/me/trail', headers=h, params={'until': int((now - 2.5 * day) * 1000)}).json()) == 1
 
 
+def test_trail_keeps_alt_sog_cog(env, monkeypatch):
+    """궤적 점마다 고도(alt)·대지속력(sog, m/s)·대지침로(cog)를 남기고, 관리자는 대원 경로를 조회한다."""
+    monkeypatch.setattr('gateway.app.POSITION_MIN_INTERVAL_S', 0)
+    h = auth_header(env)
+    uid = env.get('/api/me', headers=h).json()['user']['id']
+    env.post('/api/me/pos', headers=h, json={'lat': 37.40, 'lon': 125.9, 'alt': 12.34, 'speed': 5.55, 'heading': 359.6})
+    env.post('/api/me/pos', headers=h, json={'lat': 37.41, 'lon': 125.9})  # 값이 없으면 None
+
+    pts = env.get('/api/me/trail', headers=h).json()
+    assert [(p['alt'], p['sog'], p['cog']) for p in pts] == [(12.3, 5.55, 0), (None, None, None)]
+
+    assert env.get(f'/api/admin/users/{uid}/trail', headers=h).status_code == 403  # 관리자만
+    env.store.add_unit('HQ', '본부', 'command')
+    env.store.add_user('boss3', '관리자', 'HQ', hash_password(PASSWORD), None, 'admin')
+    admin = auth_header(env, 'boss3')
+    assert env.get(f'/api/admin/users/{uid}/trail', headers=admin).json() == pts
+
+
 def test_trail_prune_drops_old_points(tmp_path):
     store = Store(tmp_path / 't.db')
     store.add_trail_point('u1', 37.0, 126.0, 1000.0)
