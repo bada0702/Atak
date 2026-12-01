@@ -598,7 +598,7 @@ export function Status(p: PageProps & { onEdit(d: Draft): void; onTask(targetId:
 
   return (
     <Page eyebrow="SITUATION" title="전투 현황" className="status"
-      sub={incident ? `· ${incident.title} · ${STAGE_KO[incident.stage] || incident.stage} 단계` : `· ${from ? (fix ? '내 위치' : '자함') : '위치 없음'} 기준 반경 15km`}
+      sub={incident ? `· ${incident.title} · ${STAGE_KO[incident.stage] || incident.stage} 단계` : (from ? `· 작전구역 · ${fix ? '내 위치' : '자함'} 가까운 순` : '· 작전구역 · 위치 없음')}
       onClose={p.onClose}>
       <section className="sit-kpis">
         {kpi('적·위험', enemies, enemies ? 'bad' : '')}
@@ -626,7 +626,7 @@ export function Status(p: PageProps & { onEdit(d: Draft): void; onTask(targetId:
               </button>
             );
           })}
-          {!threats.length && <Empty title="위협 표적 없음">ATHENA 표적(반경 15km)과 접촉 보고에 적·미식별이 없습니다{p.link.athena === false ? ' (ATHENA 연결 끊김 — 표적이 갱신되지 않습니다)' : ''}</Empty>}
+          {!threats.length && <Empty title="위협 표적 없음">작전구역 안 ATHENA 표적과 접촉 보고에 적·미식별이 없습니다{p.link.athena === false ? ' (ATHENA 연결 끊김 — 표적이 갱신되지 않습니다)' : ''}</Empty>}
         </div>
       </section>
 

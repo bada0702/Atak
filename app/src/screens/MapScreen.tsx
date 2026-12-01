@@ -236,7 +236,7 @@ export default function MapScreen(p: Props) {
             </div>
             <EstimateCard threat={threat} reference={p.reference} dismissed={dismissed}
               onDetail={id => p.onSelect(id)} onDismiss={id => setDismissed(id)} />
-            <Eyebrow right={<span className="mono">{p.reference ? `${p.reference.label} 반경 15km` : '반경 15km'} · {String(rows.length).padStart(2, '0')}</span>}>CONTACTS</Eyebrow>
+            <Eyebrow right={<span className="mono">{p.reference ? `작전구역 · ${p.reference.label} 가까운 순` : '작전구역'} · {String(rows.length).padStart(2, '0')}</span>}>CONTACTS</Eyebrow>
             <ul className="contacts">
               {rows.map(t => {
                 const st = statusOf(t);
@@ -264,7 +264,7 @@ export default function MapScreen(p: Props) {
                   </li>
                 );
               })}
-              {!rows.length && <li className="muted small pad">반경 15km 이내 ATHENA 표적과 접촉 보고가 없습니다.</li>}
+              {!rows.length && <li className="muted small pad">작전구역 안에 ATHENA 표적과 접촉 보고가 없습니다.</li>}
             </ul>
           </>
         )}
