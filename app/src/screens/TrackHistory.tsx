@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../core/api';
 import { useTac } from '../core/tactical';
 import StatusBar from '../ui/StatusBar';
+import type { Fix } from '../geo';
 import { clock, dayKey, fmtDur, fmtKm, groupTrail, hourKey, trailStats, type TrailPt } from '../core/trail';
 
 /**
@@ -75,8 +76,39 @@ function TrailTable({ pts, withDay }: { pts: TrailPt[]; withDay: boolean }) {
   );
 }
 
-export default function TrackHistory({ localMe, onShow, onClose }: {
+/** 내 위치 실시간 값과 서버 보고 상태 (GPS 가 새 위치를 줄 때마다 바뀐다) */
+export interface LiveMe { fix: Fix | null; sharing: boolean; lastSent: number | null; intervalMs: number; onShare(on: boolean): void }
+
+function LiveCard({ live }: { live: LiveMe }) {
+  const f = live.fix;
+  return (
+    <div className="track-live">
+      <div className="track-sum-title">
+        <b>내 위치 (실시간)</b>
+        <label className="track-share"><input type="checkbox" checked={live.sharing} onChange={e => live.onShare(e.target.checked)} /> 서버 보고</label>
+      </div>
+      {!f ? <span className="muted">GPS 위치를 잡는 중…</span> : (
+        <div className="track-live-grid">
+          <div><small>Lati</small><b>{f.lat.toFixed(6)}</b></div>
+          <div><small>Longi</small><b>{f.lon.toFixed(6)}</b></div>
+          <div><small>alt</small><b>{num(f.alt, 1, 'm')}</b></div>
+          <div><small>sog</small><b>{num(f.speed == null ? null : f.speed * 3.6, 1, 'km/h')}</b></div>
+          <div><small>cog</small><b>{f.heading == null ? '-' : `${String(Math.round(f.heading) % 360).padStart(3, '0')}°`}</b></div>
+          <div><small>Ltm</small><b>{ltm(f.time, false)}</b></div>
+        </div>
+      )}
+      <small className="nav-note">
+        {live.sharing
+          ? `${live.intervalMs / 1000}초마다 서버에 보냄 · 마지막 전송 ${live.lastSent ? ltm(live.lastSent, false) : '아직 없음'}`
+          : '서버 보고 꺼짐 — 위치를 보내지 않습니다'}
+      </small>
+    </div>
+  );
+}
+
+export default function TrackHistory({ localMe, live, onShow, onClose }: {
   localMe: TrailPt[];
+  live: LiveMe;
   onShow(pts: TrailPt[] | null): void;
   onClose(): void;
 }) {
@@ -146,6 +178,7 @@ export default function TrackHistory({ localMe, onShow, onClose }: {
         <b className="nav-title">경로추적 · {whoName ? `${whoName} 이동궤적` : '내 이동궤적'}</b>
         <button type="button" className="btn btn-sm" onClick={onClose}>닫기</button>
       </div>
+      {!who && <LiveCard live={live} />}
       {isAdmin && (
         <label className="track-who">
           <small>대상</small>

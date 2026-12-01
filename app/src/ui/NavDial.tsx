@@ -18,7 +18,7 @@ export const SCREENS: { key: ScreenKey; label: string }[] = [
   { key: 'ai', label: '참모' },
   { key: 'weather', label: '날씨' },
   { key: 'team', label: '팀' },
-  { key: 'track', label: '경로추적' },
+  { key: 'track', label: '위치·경로' },
   { key: 'sync', label: '송수신' },
   { key: 'settings', label: '설정' },
 ];

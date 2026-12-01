@@ -2447,6 +2447,12 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 .track-groups button { width: 100%; display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 4px; border: 1px solid transparent; background: rgba(255, 255, 255, 0.03); color: var(--text); font-size: 12px; text-align: left; }
 .track-groups button.on { border-color: #38bdf8; background: rgba(56, 189, 248, 0.14); }
 .track-groups small { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.track-live { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.track-live-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; }
+.track-live-grid div { display: flex; flex-direction: column; min-width: 0; }
+.track-live-grid small { font-size: 11px; color: var(--dim); }
+.track-live-grid b { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.track-share { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 .track-who { display: flex; align-items: center; gap: 8px; }
 .track-who small { font-size: 11px; color: var(--dim); }
 .track-who select { flex: 1; min-width: 0; }

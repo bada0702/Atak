@@ -276,6 +276,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
   // ── 내 위치 보고 (팀 공유 · ATHENA 에는 올리지 않는다) ──
   const lastPos = useRef(0);
+  const [lastSent, setLastSent] = useState<number | null>(null); // 경로추적 화면의 '마지막 전송' 표시
   const report = useCallback((force = false) => {
     if (!sharing || !geo.fix) return;
     const t = Date.now();
@@ -284,11 +285,11 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       lat: geo.fix.lat, lon: geo.fix.lon, accuracy: geo.fix.accuracy, heading: geo.fix.heading, speed: geo.fix.speed, alt: geo.fix.alt,
       symbol: mySymbol, state: mySos ? 'sos' : null,
     });
-    if (sent === true) lastPos.current = t;
+    if (sent === true) { lastPos.current = t; setLastSent(t); }
     else if (sent instanceof Promise) {
       // 보내는 동안 중복 전송을 막고, 실패하면 다음 위치에서 바로 다시 보낸다
       lastPos.current = t;
-      void sent.then(ok => { if (!ok && lastPos.current === t) lastPos.current = 0; });
+      void sent.then(ok => { if (ok) setLastSent(t); else if (lastPos.current === t) lastPos.current = 0; });
     }
   }, [sharing, geo.fix, link.profile, sendPos, mySymbol, mySos]);
   useEffect(() => { report(); }, [report]);
@@ -959,6 +960,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
         {screen === 'sync' && <Sync onClose={() => setScreen('map')} />}
         {screen === 'track' && (
           <TrackHistory localMe={trails.get('me')} onClose={() => setScreen('map')}
+            live={{ fix: geo.fix, sharing, lastSent, intervalMs: POS_INTERVAL[link.profile], onShare: setSharing }}
             onShow={pts => { setHistory(pts); if (pts && pts.length >= 2) map.current?.fitPoints(pts.map(q => [q.lon, q.lat])); }} />
         )}
         {screen === 'settings' && <Settings onClose={() => setScreen('map')} mapBounds={() => map.current?.bounds() ?? null} />}
