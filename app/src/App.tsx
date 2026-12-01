@@ -281,7 +281,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     const t = Date.now();
     if (!force && t - lastPos.current < POS_INTERVAL[link.profile]) return;
     const sent = sendPos({
-      lat: geo.fix.lat, lon: geo.fix.lon, accuracy: geo.fix.accuracy, heading: geo.fix.heading, speed: geo.fix.speed,
+      lat: geo.fix.lat, lon: geo.fix.lon, accuracy: geo.fix.accuracy, heading: geo.fix.heading, speed: geo.fix.speed, alt: geo.fix.alt,
       symbol: mySymbol, state: mySos ? 'sos' : null,
     });
     if (sent === true) lastPos.current = t;

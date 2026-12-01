@@ -10,6 +10,8 @@ export interface Fix {
   heading: number | null;
   /** m/s */
   speed: number | null;
+  /** 고도(m). 단말이 주지 않으면 null */
+  alt: number | null;
   time: number;
 }
 
@@ -27,7 +29,7 @@ export function useGeolocation(background = false): GeoState {
         background,
         l => setState({
           error: null,
-          fix: { lat: l.latitude, lon: l.longitude, accuracy: l.accuracy, heading: l.bearing, speed: l.speed, time: l.time ?? Date.now() },
+          fix: { lat: l.latitude, lon: l.longitude, accuracy: l.accuracy, heading: l.bearing, speed: l.speed, alt: l.altitude ?? null, time: l.time ?? Date.now() },
         }),
         error => setState(s => ({ ...s, error })),
       );
@@ -46,7 +48,7 @@ export function useGeolocation(background = false): GeoState {
         fix: {
           lat: p.coords.latitude, lon: p.coords.longitude, accuracy: p.coords.accuracy,
           heading: p.coords.heading != null && !Number.isNaN(p.coords.heading) ? p.coords.heading : null,
-          speed: p.coords.speed, time: p.timestamp,
+          speed: p.coords.speed, alt: p.coords.altitude, time: p.timestamp,
         },
       }),
       e => setState(s => ({ ...s, error: e.code === e.PERMISSION_DENIED ? '위치 권한이 거부되었습니다' : '위치를 잡는 중…' })),

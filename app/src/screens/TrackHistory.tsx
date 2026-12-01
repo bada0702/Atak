@@ -9,6 +9,7 @@ import { clock, dayKey, fmtDur, fmtKm, groupTrail, hourKey, trailStats, type Tra
  *  - 일자: 날짜를 누르면 그날 궤적 + 시간대별 표. 시간대를 누르면 그 시간만 지도에 그린다.
  *  - 기간: 시작일·종료일을 차례로 누른다. 일자별 표의 날짜를 누르면 그날로 들어간다.
  * 서버(게이트웨이 DB)는 기본 30일을 보관한다. 통신이 끊기면 단말에 남은 최근 24시간만 볼 수 있다.
+ * 관리자는 대상을 골라 대원의 경로도 본다 (관리자 웹 바탕도 이 화면). 점마다 시각·위경도·고도·SOG·COG 표가 있다.
  */
 type Range = { from: number; to: number }; // 현지 자정 기준 날짜(ms), to 포함
 
@@ -26,19 +27,52 @@ function merge(server: TrailPt[], local: TrailPt[], since: number, until: number
   return [...byT.values()].sort((a, b) => a.t - b.t);
 }
 
-function useTrailRange(token: string, local: TrailPt[], since: number, until: number) {
+/** who: 관리자가 고른 대원 id (없으면 나 — 단말 기록과 합친다) */
+function useTrailRange(token: string, local: TrailPt[], since: number, until: number, who: string | null) {
   const [server, setServer] = useState<TrailPt[] | null>(null);
   const [offline, setOffline] = useState(false);
+  if (who) local = NONE;
   useEffect(() => {
     let alive = true;
     setServer(null);
-    api<TrailPt[]>(token, `/api/me/trail?since=${since}&until=${until}`)
+    api<TrailPt[]>(token, `${who ? `/api/admin/users/${encodeURIComponent(who)}/trail` : '/api/me/trail'}?since=${since}&until=${until}`)
       .then(r => { if (alive) { setServer(Array.isArray(r) ? r : []); setOffline(false); } })
       .catch(() => { if (alive) { setServer([]); setOffline(true); } });
     return () => { alive = false; };
-  }, [token, since, until]);
+  }, [token, since, until, who]);
   const pts = useMemo(() => (server ? merge(server, local, since, until) : null), [server, local, since, until]);
   return { pts, offline };
+}
+
+const NONE: TrailPt[] = [];
+const POINT_ROWS = 300; // 표는 최근 점부터 이만큼만 (많으면 화면이 무거워진다)
+const pad2 = (n: number) => String(n).padStart(2, '0');
+/** Ltm: 단말 현지 시각 (게이트웨이 수신 시각) */
+const ltm = (t: number, withDay: boolean) => {
+  const d = new Date(t);
+  return `${withDay ? `${d.getMonth() + 1}/${d.getDate()} ` : ''}${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+};
+const num = (v: number | null | undefined, digits: number, unit = '') => (v == null ? '-' : `${v.toFixed(digits)}${unit}`);
+
+/** 궤적 점 표: Ltm · Lati · Longi · alt · sog(km/h) · cog — 최근 점이 위 */
+function TrailTable({ pts, withDay }: { pts: TrailPt[]; withDay: boolean }) {
+  const rows = pts.slice(-POINT_ROWS).reverse();
+  return (
+    <div className="track-points">
+      <table>
+        <thead><tr><th>Ltm</th><th>Lati</th><th>Longi</th><th>alt(m)</th><th>sog(km/h)</th><th>cog(°)</th></tr></thead>
+        <tbody>
+          {rows.map(p => (
+            <tr key={p.t}>
+              <td>{ltm(p.t, withDay)}</td><td>{p.lat.toFixed(6)}</td><td>{p.lon.toFixed(6)}</td>
+              <td>{num(p.alt, 1)}</td><td>{num(p.sog == null ? null : p.sog * 3.6, 1)}</td><td>{p.cog == null ? '-' : String(Math.round(p.cog)).padStart(3, '0')}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {pts.length > POINT_ROWS && <small className="nav-note">최근 {POINT_ROWS}점만 표시 (전체 {pts.length}점)</small>}
+    </div>
+  );
 }
 
 export default function TrackHistory({ localMe, onShow, onClose }: {
@@ -53,13 +87,19 @@ export default function TrackHistory({ localMe, onShow, onClose }: {
   const [pending, setPending] = useState<number | null>(null); // 기간 모드: 시작일만 고른 상태
   const [month, setMonth] = useState(() => monthOf(today));
   const [hour, setHour] = useState<number | null>(null);
+  const isAdmin = tac.session.user.role === 'admin';
+  const [who, setWho] = useState<string | null>(null); // 관리자: 경로를 볼 대원 (null = 나)
+  const people = useMemo(() => Object.values(tac.positions)
+    .filter(p => p.user_id !== tac.session.user.id)
+    .sort((a, b) => (a.callsign || a.display_name).localeCompare(b.callsign || b.display_name, 'ko')), [tac.positions, tac.session.user.id]);
+  const whoName = who ? (tac.positions[who]?.callsign || tac.positions[who]?.display_name || who) : null;
 
   // 달력에 기록 있는 날 표시용 (보이는 달 전체)
   const nextMonth = useMemo(() => { const d = new Date(month); return new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime(); }, [month]);
-  const monthData = useTrailRange(tac.session.token, localMe, month, nextMonth);
+  const monthData = useTrailRange(tac.session.token, localMe, month, nextMonth, who);
   const marked = useMemo(() => new Set((monthData.pts || []).map(p => dayKey(p.t))), [monthData.pts]);
 
-  const sel = useTrailRange(tac.session.token, localMe, range.from, addDays(range.to, 1));
+  const sel = useTrailRange(tac.session.token, localMe, range.from, addDays(range.to, 1), who);
   const single = range.from === range.to;
   const groups = useMemo(() => (sel.pts ? groupTrail(sel.pts, single ? hourKey : dayKey) : []), [sel.pts, single]);
   const shown = useMemo(() => {
@@ -103,9 +143,18 @@ export default function TrackHistory({ localMe, onShow, onClose }: {
     <div className="screen map-screen track-screen"><div className="map-hud"><StatusBar className="sb-map" /></div></div>
     <div className="guide-bar nav-panel lg track-panel">
       <div className="nav-head">
-        <b className="nav-title">경로추적 · 내 이동궤적</b>
+        <b className="nav-title">경로추적 · {whoName ? `${whoName} 이동궤적` : '내 이동궤적'}</b>
         <button type="button" className="btn btn-sm" onClick={onClose}>닫기</button>
       </div>
+      {isAdmin && (
+        <label className="track-who">
+          <small>대상</small>
+          <select value={who ?? ''} onChange={e => { setWho(e.target.value || null); setHour(null); }}>
+            <option value="">나</option>
+            {people.map(p => <option key={p.user_id} value={p.user_id}>{p.callsign || p.display_name}{p.callsign ? ` (${p.display_name})` : ''}</option>)}
+          </select>
+        </label>
+      )}
 
       <div className="nav-modes track-modes" role="radiogroup">
         <button type="button" role="radio" aria-checked={mode === 'day'} className={mode === 'day' ? 'on' : ''}
@@ -146,7 +195,7 @@ export default function TrackHistory({ localMe, onShow, onClose }: {
       <div className="track-sum">
         <div className="track-sum-title">
           <b>{title}{single && hour !== null ? ` · ${String(hour).padStart(2, '0')}시` : ''}</b>
-          {sel.offline && <small className="warn">통신 두절 · 단말 기록(최근 24시간)만 표시</small>}
+          {sel.offline && <small className="warn">{who ? '통신 두절 · 대원 경로를 불러오지 못했습니다' : '통신 두절 · 단말 기록(최근 24시간)만 표시'}</small>}
         </div>
         {!shown ? <span className="muted">불러오는 중…</span> : shown.length < 2 ? <span className="muted">이 기간에는 기록된 이동궤적이 없습니다</span> : (
           <div className="track-stats">
@@ -158,6 +207,8 @@ export default function TrackHistory({ localMe, onShow, onClose }: {
         )}
         <small className="nav-note">이동시간: 10분 넘게 멈춘(기록이 끊긴) 구간은 뺀 시간</small>
       </div>
+
+      {shown && shown.length > 0 && <TrailTable pts={shown} withDay={!single} />}
 
       {groups.length > 0 && (
         <ul className="track-groups">

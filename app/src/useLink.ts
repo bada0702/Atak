@@ -55,7 +55,7 @@ function cleanObjects(objs: Objects): Objects {
   return out;
 }
 
-export interface PosReport { lat: number; lon: number; accuracy?: number | null; heading?: number | null; speed?: number | null; symbol?: string | null; state?: string | null }
+export interface PosReport { lat: number; lon: number; accuracy?: number | null; heading?: number | null; speed?: number | null; alt?: number | null; symbol?: string | null; state?: string | null }
 
 /**
  * 게이트웨이 실시간 연결.

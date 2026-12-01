@@ -7,7 +7,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { distKm, type Fix } from '../geo';
 
-export interface TrailPt { lat: number; lon: number; t: number }
+/** alt: 고도(m), sog: 대지속력(m/s), cog: 대지침로(°) — 게이트웨이 DB 기록에만 있다 */
+export interface TrailPt { lat: number; lon: number; t: number; alt?: number | null; sog?: number | null; cog?: number | null }
 export interface Trails { get(key: string): TrailPt[]; clear(key: string): void; version: number }
 
 const STORE_KEY = 'athena.trail.me';
