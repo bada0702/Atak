@@ -3,7 +3,7 @@ import { fileUrlWithToken } from '../core/api';
 import { optimizeImageFile } from '../core/media';
 import { useTac } from '../core/tactical';
 import { cpa, primaryThreat, type Reference } from '../estimate';
-import { bearingDeg, destination, distanceNm, distKm, dm, dms, mgrs, pad3, parseTime, type GeoState } from '../geo';
+import { bearingDeg, destination, distanceNm, distKm, dm, dms, pad3, parseTime, type GeoState } from '../geo';
 import type { BaseLayer, LngLat, MapViewState } from '../map/MapView';
 import type { EnvValues } from '../athena';
 import { isOwnShip, statusOf, targetLabel, TYPE_KO, type LinkState, type SessionInfo, type SharedObject, type Target } from '../types';
@@ -153,21 +153,28 @@ export default function MapScreen(p: Props) {
         )}
 
         <div className="glass own-card mono">
-          <span className="own-name">OWN · {fix ? (p.session.user.callsign || '지휘관 (단말)') : own ? '자함 (ATHENA)' : '위치 대기'}</span>
+          <span className="own-name">OWN · {fix ? (p.session.user.callsign || p.session.user.display_name) : own ? '자함 (ATHENA)' : '위치 대기'}</span>
+          {/* 속력은 위치·경로 화면과 같은 km/h. 방향을 모르면 000° 대신 '-' */}
           {fix ? (
-            <span>
-              {fix.speed && fix.speed > 0.3
-                ? `이동 ${(fix.speed * 1.94384).toFixed(1)}KN · ${pad3(fix.heading ?? 0)}°`
-                : `정지 중 · ${mgrs(fix.lat, fix.lon)}`}
-            </span>
+            <>
+              <span>
+                {fix.speed && fix.speed > 0.3
+                  ? `이동 ${(fix.speed * 3.6).toFixed(1)}km/h · ${fix.heading != null ? `${pad3(fix.heading)}°` : '-'}`
+                  : '정지 중'}
+              </span>
+              <span>{fix.lat.toFixed(6)}, {fix.lon.toFixed(6)}{fix.alt != null ? ` · ${fix.alt.toFixed(1)}m` : ''}</span>
+            </>
           ) : own ? (
-            <span>
-              {own.speed && own.speed > 0.3
-                ? `자함 ${(own.speed).toFixed(1)}KN · ${pad3(own.heading ?? 0)}°`
-                : `자함 정박 · ${mgrs(own.latitude, own.longitude)}`}
-            </span>
+            <>
+              <span>
+                {own.speed && own.speed > 0.3
+                  ? `자함 ${(own.speed * 1.852).toFixed(1)}km/h · ${own.heading != null ? `${pad3(own.heading)}°` : '-'}`
+                  : '자함 정박'}
+              </span>
+              <span>{own.latitude.toFixed(6)}, {own.longitude.toFixed(6)}</span>
+            </>
           ) : <span className="muted">GPS 수신 대기 중...</span>}
-          <span className="muted">반경 15km 관측 · {scale(p.view)}</span>
+          <span className="muted">{fix ? `오차 ±${Math.round(fix.accuracy)}m · ` : ''}{scale(p.view)}</span>
         </div>
       </div>
 
