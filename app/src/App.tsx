@@ -179,7 +179,7 @@ const markerIcon = (id: string) => <img src={svgUri(markerSvg(id, 48))} width={2
 function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLogout(): void; onSession(s: SessionInfo): void }) {
   const toast = useToast();
   const user = session.user;
-  const { targets, objects, positions, uavs, link, setProfile, sendPos, applyLocal, resync, syncing } = useLink(session.token, user.id, onLogout);
+  const { targets, objects, positions, uavs, link, setProfile, sendPos, applyLocal, resync, syncing, sendPtt } = useLink(session.token, user.id, onLogout);
   const outbox = useOutbox(session.token, user.id, (e, reason) => toast(`${e.label} 거절됨: ${reason}`, 'bad', 6000), (res) => {
     // 객체를 돌려준 응답만 반영한다 (삭제 응답 {success, id} 는 객체가 아니다)
     if (res && res.id && res.data && typeof res.data === 'object') applyLocal(res);
@@ -743,7 +743,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
   return (
     <TacProvider ctl={ctl} session={session} geo={geo} link={link} now={now} targets={targets} objects={objects}
-      positions={positions} outbox={outbox} applyLocal={applyLocal}>
+      positions={positions} outbox={outbox} applyLocal={applyLocal} sendPtt={sendPtt}>
       <TacBridge onPut={fn => { tacPut.current = fn; }} />
       <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''} ${EMBED_ADMIN ? 'embed-admin' : ''}`}>
         <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} compass={compass} ao={tacticalAo} selectedId={selectedId}

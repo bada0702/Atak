@@ -9,6 +9,7 @@ import logging
 import zlib
 import time
 import uuid
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -30,6 +31,7 @@ from .direct import DirectProvider
 from .store import ECHELON_KO, ROLES, Forbidden, Store, StoreError, public_unit, public_user
 from .cot import Cot
 from .multicast import ConfigError, Multicast
+from .ptt import PttManager
 from .geo import NM_M, distance_nm
 from .targets import TargetBook, apply, diff
 from .upstream import Upstream
@@ -344,6 +346,32 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     positions.on_update = position_changed
     files_dir = settings.data_dir / 'files'
     files_dir.mkdir(parents=True, exist_ok=True)
+
+    def save_ptt_recording(user: dict, net_id: str, wav: bytes, duration_s: float, sample_rate: int):
+        """무전 기록을 기존 교신(msg) + 음성 파일로 남긴다 (교신 탭에서 다시 듣기). 실패해도 무전은 계속된다."""
+        try:
+            secs = max(1, int(round(duration_s)))
+            rec = store.add_file(user['id'], f'ptt_{int(time.time())}.wav', 'audio/wav', len(wav))
+            (files_dir / rec['id']).write_bytes(wav)
+            obj_id = 'ptt' + uuid.uuid4().hex[:10]
+            scope = 'unit' if net_id.startswith('unit:') else 'all'
+            data = {
+                'channel': net_id,
+                'text': f'무전 {secs}초',
+                'duration': secs,
+                'file': {'id': rec['id'], 'url': f"/api/files/{rec['id']}", 'mime': 'audio/wav', 'size': len(wav)},
+                'ptt': True,
+            }
+            obj, changed = store.put_object(user, obj_id, 'msg', data, scope=scope)
+            if changed:
+                object_changed(obj)
+                hub.notify()
+            return obj
+        except Exception as e:
+            log.warning('무전 기록 저장 실패: %s', e)
+            return None
+
+    ptt = PttManager(store, on_recording=save_ptt_recording)
     dem = Dem(settings.dem_dir)
     bld = BuildingTiles(settings.buildings_file or settings.dem_dir / 'buildings.mbtiles')
 
@@ -399,6 +427,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     app.state.store, app.state.book, app.state.upstream, app.state.signer = store, book, upstream, signer
     app.state.hub, app.state.positions, app.state.mcast, app.state.uav = hub, positions, mcast, uav
     app.state.cot = cot
+    app.state.ptt = ptt
     app.add_middleware(GZipMiddleware, minimum_size=512)
 
     @app.middleware('http')
@@ -1308,7 +1337,10 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         ao = None if first.get('all') and user['role'] == 'admin' else store.effective_ao(user['unit_id'])
         await ws.send_json({'op': 'hello', **session_info(user), 'profile': session['profile'],
                             'profiles': profiles})
-        reader = asyncio.create_task(_read_loop(ws, session, profiles, positions, hub))
+        session_id = uuid.uuid4().hex
+        session['ptt_q'] = deque()
+        ptt.bind(session_id, session, session['ptt_q'], session['wake'])
+        reader = asyncio.create_task(_read_loop(ws, session, profiles, positions, hub, ptt, session_id))
         sent: dict = {}
         seq = 0
         status_version = -1
@@ -1317,6 +1349,11 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         last_target_push = 0.0
         try:
             while not reader.done():
+                # wake 를 먼저 지워 두면 아래 송신 중에 들어온 신호가 유실되지 않는다
+                session['wake'].clear()
+                ptt.tick()
+                while session['ptt_q']:
+                    await ws.send_json(session['ptt_q'].popleft())
                 now = time.monotonic()
                 # 표적은 프로파일 간격으로 묶어 보낸다 (팀 공유 알림에 깨어나도 표적은 간격을 지킨다)
                 if session['resync']:
@@ -1358,9 +1395,9 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                         await _close(ws, 4401)  # 토큰 만료·폐기·계정 정지
                         return
                     session['user'] = fresh
-                session['wake'].clear()
                 try:
-                    await asyncio.wait_for(session['wake'].wait(), timeout=profiles[session['profile']])
+                    await asyncio.wait_for(session['wake'].wait(),
+                                           timeout=ptt.wait_timeout(profiles[session['profile']]))
                     await asyncio.sleep(WAKE_BATCH_S)
                 except asyncio.TimeoutError:
                     pass
@@ -1368,6 +1405,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
             pass
         finally:
             hub.events.discard(session['wake'])
+            ptt.unbind(session_id)
             reader.cancel()
 
     app.state.settings_dir = settings.data_dir
@@ -1379,7 +1417,8 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     return app
 
 
-async def _read_loop(ws: WebSocket, session: dict, profiles: dict, positions: Positions, hub: Hub) -> None:
+async def _read_loop(ws: WebSocket, session: dict, profiles: dict, positions: Positions, hub: Hub, ptt: PttManager,
+                     session_id: str) -> None:
     """단말이 보내는 제어 메시지. 쓰기는 송신 루프만 한다 (동시 송신 방지)."""
     try:
         while True:
@@ -1407,6 +1446,11 @@ async def _read_loop(ws: WebSocket, session: dict, profiles: dict, positions: Po
                     continue
                 if positions.update(session['user'], body.model_dump()):
                     hub.notify()
+            elif op in ('ptt_start', 'ptt_audio', 'ptt_stop', 'ptt_sync'):
+                try:
+                    ptt.handle(session_id, msg)
+                except Exception:
+                    log.exception('ptt 처리 실패')
     except (WebSocketDisconnect, ValueError, KeyError, RuntimeError):
         pass
     finally:
