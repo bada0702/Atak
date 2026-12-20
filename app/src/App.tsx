@@ -28,6 +28,12 @@ import TrackHistory from './screens/TrackHistory';
 import { AlertOverlay } from './features/Alert';
 import { TaskSheet } from './features/TaskSheet';
 import { CctvSheet } from './features/CctvSheet';
+import FireSupportSheet from './features/FireSupportSheet';
+import {
+  computeFirePicture, makeFireState, zonesFromObjects,
+  type FireOverlay, type FirePickField, type FireState, type FireTab, type Friendly, type SafetyWarning, type TargetPoint,
+} from './features/fireSupport';
+import { analyzeLineOfSight, createDemSampler, sampleElevations, type DemSampler, type LosProfile } from './map/los';
 import { UavHud } from './features/UavHud';
 import { api } from './core/api';
 import { clearLocalData, EMBED_ADMIN, forgetOffline, loadSession, logoutRemote, refreshSession, refreshToken, saveSession, tokenExpiry } from './session';
@@ -73,6 +79,31 @@ function usePref<T extends string | boolean>(key: string, initial: T): [T, (v: T
     try { localStorage.setItem(key, typeof x === 'boolean' ? (x ? '1' : '0') : String(x)); } catch { /* 무시 */ }
   }, [key]);
   return [v, set];
+}
+
+/** 화력·유도 계산에 쓰는 지점 고도(DEM) — 같은 지점은 한 번만 읽고, 실패(null)도 기억한다 */
+function useDemElevations(sampler: DemSampler | null, points: ({ lat: number; lon: number } | null)[]): Record<string, number | null> {
+  const keys = points.map(p => (p ? `${p.lat.toFixed(5)},${p.lon.toFixed(5)}` : '')).join('|');
+  const [vals, setVals] = useState<Record<string, number | null>>({});
+  useEffect(() => {
+    if (!sampler || !keys) return;
+    let alive = true;
+    const unique = new Map<string, { lat: number; lon: number }>();
+    for (const p of points) if (p) unique.set(`${p.lat.toFixed(5)},${p.lon.toFixed(5)}`, p);
+    const missing = [...unique.keys()].filter(k => !(k in vals));
+    if (!missing.length) return;
+    Promise.all(missing.map(async k => [k, await sampler.elevationAt(unique.get(k)!.lat, unique.get(k)!.lon)] as const))
+      .then(entries => {
+        if (!alive) return;
+        setVals(v => {
+          const n = { ...v };
+          for (const [k, e] of entries) n[k] = e;
+          return n;
+        });
+      });
+    return () => { alive = false; };
+  }, [sampler, keys]); // eslint-disable-line react-hooks/exhaustive-deps
+  return vals;
 }
 
 export default function App() {
@@ -126,7 +157,12 @@ function drawInfo(kind: 'line' | 'area' | 'circle', pts: LngLat[]): string {
 
 type Mode = { type: 'place'; kind: DraftKind | 'request' } | { type: 'draw'; kind: 'line' | 'area' | 'circle'; pts: LngLat[] }
   | { type: 'relocate'; id: string } // relocate: 접촉 보고 재관측 — 새 위치를 지도에서 찍거나 내 위치로
+  | { type: 'fire-pick'; field: FirePickField } // fire-pick: 화력·유도 도구의 지점(발사점·표적·경유점…) 지정
   | { type: 'uav'; pts: LngLat[] } | null; // uav: 드론 정찰 경로 — 경유점을 찍고 출격
+const FIRE_PICK_KO: Record<FirePickField, string> = {
+  origin: '발사점(원점)', target: '표적(탄착점)', launch: '발사점', 'guide-wp': '경유점(IP)',
+  'guide-target': '유도 표적', 'los-from': '관측자', 'los-to': '표적', 'zone-center': '구역 중심',
+};
 type SheetState =
   | { type: 'object'; draft: Draft }
   | { type: 'request'; at: LngLat | null; target?: Target | null; initial?: Parameters<typeof RequestSheet>[0]['initial']; mission?: { id: string; title: string } }
@@ -215,6 +251,13 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const [view, setView] = useState<MapViewState>({ zoom: 11, bearing: 0, lat: 37.45 });
   const [measuring, setMeasuring] = useState(false);
   const [measure, setMeasure] = useState<LngLat[]>([]);
+  // 화력·유도 도구 (CFF·수정사격·유도·LOS·NFA/RFA)
+  const [fire, setFire] = useState<FireState | null>(null);
+  const [fireOpen, setFireOpen] = useState(false);
+  const [fireOverlay, setFireOverlay] = useState<FireOverlay | null>(null);
+  const [fireWarnings, setFireWarnings] = useState<SafetyWarning[]>([]);
+  const [losState, setLosState] = useState<{ key: string; profile: LosProfile | null; loading: boolean } | null>(null);
+  const demSampler = useMemo(() => createDemSampler({ origin: location.origin, token: () => session.token }), [session.token]);
   // Esc: 측정·선/구역 그리기 끝내기 (PC)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -247,6 +290,98 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const reference: Reference | null = geo.fix
     ? { lat: geo.fix.lat, lon: geo.fix.lon, speed: (geo.fix.speed ?? 0) * 1.94384, heading: geo.fix.heading ?? 0, label: '내 위치' }
     : own ? { lat: own.latitude, lon: own.longitude, speed: own.speed ?? 0, heading: own.heading ?? 0, label: '자함' } : null;
+
+  // ── 화력·유도: 아군 위치·통제구역·DEM 고도·오버레이·LOS ──
+  const selfLL = reference ? { lat: reference.lat, lon: reference.lon } : null;
+  const friendlies = useMemo<Friendly[]>(() => {
+    const out: Friendly[] = [];
+    if (geo.fix) out.push({ id: user.id, label: `내 위치 (${user.callsign || user.display_name})`, lat: geo.fix.lat, lon: geo.fix.lon });
+    else if (own) out.push({ id: 'own', label: own.name || '자함', lat: own.latitude, lon: own.longitude });
+    for (const p of Object.values(positions)) {
+      if (p.user_id === user.id) continue;
+      out.push({ id: p.user_id, label: p.callsign || p.display_name, lat: p.lat, lon: p.lon });
+    }
+    return out;
+  }, [geo.fix, own, positions, user.id, user.callsign, user.display_name]);
+  const fireZones = useMemo(() => zonesFromObjects(Object.values(objects).map(o => ({ id: o.id, kind: o.kind, data: o.data as Record<string, unknown> }))), [objects]);
+  const elevLookup = useDemElevations(demSampler, fire ? [fire.origin, fire.target, fire.guide.launch, fire.guide.target] : []);
+  const ekey = (p: { lat: number; lon: number } | null | undefined) => (p ? `${p.lat.toFixed(5)},${p.lon.toFixed(5)}` : '');
+  const originM = fire ? elevLookup[ekey(fire.origin)] ?? null : null;
+  const targetM = fire ? elevLookup[ekey(fire.target)] ?? null : null;
+  const launchM = fire ? elevLookup[ekey(fire.guide.launch)] ?? null : null;
+  const guideTargetM = fire ? elevLookup[ekey(fire.guide.target)] ?? null : null;
+  const losFrom = fire?.los.from ?? null;
+  const losTo = fire?.los.to ?? null;
+  const losObsH = fire?.los.observerHeightM ?? 1.7;
+  const losTgtH = fire?.los.targetHeightM ?? 2.0;
+  const losActive = !!fire && fire.tab === 'los' && !!losFrom && !!losTo;
+  const losKey = losActive && losFrom && losTo
+    ? `${losFrom.lat.toFixed(5)},${losFrom.lon.toFixed(5)}>${losTo.lat.toFixed(5)},${losTo.lon.toFixed(5)}|${losObsH}|${losTgtH}` : '';
+  const losCurrent = losActive && losState && losState.key === losKey ? losState : null;
+  const losProfile = losCurrent?.profile ?? null;
+  const firePicture = useMemo(() => (fire ? computeFirePicture(fire, {
+    friendlies, zones: fireZones,
+    elev: { originM, targetM, launchM, guideTargetM },
+    mgrs: p => mgrs(p.lat, p.lon, 5),
+    losSegments: fire.tab === 'los' && losProfile ? losProfile.segments : null,
+    losFallback: fire.tab === 'los' && losProfile ? losProfile.fallback : false,
+  }) : null), [fire, friendlies, fireZones, originM, targetM, launchM, guideTargetM, losProfile]);
+
+  useEffect(() => {
+    if (!losActive || !losFrom || !losTo) return;
+    const key = `${losFrom.lat.toFixed(5)},${losFrom.lon.toFixed(5)}>${losTo.lat.toFixed(5)},${losTo.lon.toFixed(5)}|${losObsH}|${losTgtH}`;
+    let alive = true;
+    setLosState(prev => (prev && prev.key === key && prev.profile ? prev : { key, profile: null, loading: true }));
+    sampleElevations(losFrom, losTo, demSampler, 48)
+      .then(elevations => {
+        if (!alive) return;
+        const profile = analyzeLineOfSight({ from: losFrom, to: losTo, elevations, observerHeightM: losObsH, targetHeightM: losTgtH, segments: 48 });
+        setLosState({ key, profile, loading: false });
+      })
+      .catch(() => {
+        if (!alive) return;
+        const profile = analyzeLineOfSight({ from: losFrom, to: losTo, elevations: new Array(49).fill(null), observerHeightM: losObsH, targetHeightM: losTgtH, segments: 48 });
+        setLosState({ key, profile, loading: false });
+      });
+    return () => { alive = false; };
+  }, [losActive, losFrom?.lat, losFrom?.lon, losTo?.lat, losTo?.lon, losObsH, losTgtH, demSampler]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!firePicture || !fireOpen) return;
+    setFireOverlay(firePicture.overlay.features.length ? firePicture.overlay : null);
+    setFireWarnings(firePicture.warnings);
+  }, [firePicture, fireOpen]);
+
+  const pointTarget = (pt: LngLat): TargetPoint => ({ lat: pt[1], lon: pt[0], label: `지점 ${mgrs(pt[1], pt[0], 4)}` });
+  const fireTargetOf = (t: Target): TargetPoint => ({ lat: t.latitude, lon: t.longitude, label: targetLabel(t), targetId: t.id, speedKn: t.speed ?? 0, headingDeg: t.heading ?? undefined });
+  const openFire = (tab: FireTab, target?: TargetPoint | null, patch?: Partial<FireState>) => {
+    const base = makeFireState(tab, { self: selfLL, target: target ?? null });
+    setFire({ ...base, ...patch });
+    setFireOpen(true);
+    setMode(null);
+    setScreen('map');
+  };
+  const centerTarget = (): TargetPoint | null => {
+    const c = map.current?.center();
+    return c ? pointTarget(c) : null;
+  };
+  const applyFirePick = (field: FirePickField, pt: LngLat) => {
+    const picked = { lat: pt[1], lon: pt[0] };
+    setFire(f => {
+      if (!f) return f;
+      const tgt: TargetPoint = { ...picked, label: `지점 ${mgrs(pt[1], pt[0], 4)}` };
+      switch (field) {
+        case 'origin': return { ...f, origin: picked };
+        case 'target': return { ...f, target: tgt, guide: { ...f.guide, target: tgt }, los: { ...f.los, to: { ...picked } }, zone: { ...f.zone, center: { ...picked } } };
+        case 'launch': return { ...f, guide: { ...f.guide, launch: picked } };
+        case 'guide-target': return { ...f, guide: { ...f.guide, target: tgt } };
+        case 'guide-wp': return { ...f, guide: { ...f.guide, waypoints: [...f.guide.waypoints, picked].slice(0, 12) } };
+        case 'los-from': return { ...f, los: { ...f.los, from: picked } };
+        case 'los-to': return { ...f, los: { ...f.los, to: picked } };
+        case 'zone-center': return { ...f, zone: { ...f.zone, center: picked } };
+      }
+    });
+  };
 
   // ── 토큰 자동 갱신 ──
   // 장시간 임무 중 토큰이 만료되면 백그라운드 위치 보고가 끊기므로, 만료 전에 미리 새 토큰을 받는다.
@@ -500,6 +635,14 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           { key: 'cas', label: '근접항공', icon: I.guide, onSelect: () => setSheet({ type: 'request', at: pt, initial: 'cas' }) },
           { key: 'resupply', label: '재보급', icon: I.detail, onSelect: () => setSheet({ type: 'request', at: pt, initial: 'resupply' }) },
         ] },
+      { key: 'fire', label: '화력·유도', icon: I.fires, tone: 'warn', children: [
+        { key: 'cff', label: '화력요청(CFF) · 탄착', icon: I.fires, onSelect: () => openFire('cff', pointTarget(pt)) },
+        { key: 'shift', label: '수정사격 (Shift)', icon: I.measure, onSelect: () => openFire('shift', pointTarget(pt)) },
+        { key: 'guide', label: '미사일 유도 (IP·Lead)', icon: I.guide, onSelect: () => openFire('guide', pointTarget(pt)) },
+        { key: 'los', label: '가시선(LOS) 분석', icon: I.isr, onSelect: () => openFire('los', pointTarget(pt)) },
+        { key: 'nfa', label: 'NFA 사격금지구역', icon: I.area, tone: 'danger', onSelect: () => openFire('zone', pointTarget(pt), { zone: { type: 'nfa', center: { lat: pt[1], lon: pt[0] }, radiusM: 500, label: '' } }) },
+        { key: 'rfa', label: 'RFA 화력제한구역', icon: I.area, onSelect: () => openFire('zone', pointTarget(pt), { zone: { type: 'rfa', center: { lat: pt[1], lon: pt[0] }, radiusM: 500, label: '' } }) },
+      ] },
       routeItem({ kind: 'point', at: pt, label: `지점 ${mgrs(pt[1], pt[0], 4)}` }, pt),
       { key: 'measure', label: '측정', icon: I.measure, onSelect: () => { setMeasuring(true); setMeasure([pt]); } },
       { key: 'area', label: '구역', icon: I.area, children: [
@@ -523,6 +666,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       x: at.x, y: at.y, armed: false, title: targetLabel(t), subtitle: `${statusOf(t).ko} ${TYPE_KO[t.type || ''] || ''} · ${Math.round(t.speed ?? 0)}kn`,
       items: [
         { key: 'detail', label: '상세', icon: I.detail, onSelect: () => setAsideCollapsed(false) },
+        { key: 'fire', label: '화력·유도', icon: I.fires, onSelect: () => openFire('cff', fireTargetOf(t)) },
         { key: 'lock', label: follow?.kind === 'target' && follow.id === t.id ? '고정 해제' : '추적 고정', icon: I.lock,
           onSelect: () => setFollow(f => (f?.kind === 'target' && f.id === t.id ? null : { kind: 'target', id: t.id })) },
         routeItem({ kind: 'target', id: t.id }, [t.longitude, t.latitude]),
@@ -617,6 +761,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
   const onPick = (pt: LngLat) => {
     if (!mode) return;
+    if (mode.type === 'fire-pick') { applyFirePick(mode.field, pt); setMode(null); setFireOpen(true); return; }
     if (mode.type === 'relocate') {
       // 재관측: 양식 없이 확인만 받고 바로 옮긴다 (양식이 뜨면 새 접촉 보고 작성으로 오해한다).
       // 취소하면 모드를 유지해 다른 곳을 다시 찍을 수 있다. 내용(인원·활동 등)은 '현황 업데이트'로 고친다.
@@ -748,7 +893,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''} ${EMBED_ADMIN ? 'embed-admin' : ''}`}>
         <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} compass={compass} ao={tacticalAo} selectedId={selectedId}
           base={base} grid={grid} contours={contours} cctv={cctv} view3d={view3d} buildings={!!session.buildings} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
-          guideLine={navRoute ? null : guideLine} route={mapRoute} trail={screen === 'track' ? history : trailPts} positions={teamPositions} objects={mapObjects} now={now}
+          guideLine={navRoute ? null : guideLine} route={mapRoute} trail={screen === 'track' ? history : trailPts} positions={teamPositions} objects={mapObjects} fireOverlay={fireOverlay} now={now}
           draft={mode?.type === 'draw' ? { kind: mode.kind, pts: mode.pts } : mode?.type === 'uav' ? { kind: 'line', pts: mode.pts } : null} picking={picking}
           uavs={uavs}
           onPick={onPick}
@@ -770,6 +915,16 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           onUserMove={() => setFollow(null)} onView={setView}
           onMeasurePoint={pt => setMeasure(m => (m.length >= 2 ? [pt] : [...m, pt]))} />
         <div className="map-grid" aria-hidden />
+        {screen === 'map' && fireWarnings.some(w => w.level !== 'info') && (() => {
+          const top = fireWarnings.find(w => w.level === 'danger') || fireWarnings[0];
+          const isDanger = top.level === 'danger';
+          return (
+            <div className={`fs-map-banner ${isDanger ? 'danger' : 'caution'}`} role="alert">
+              <span className="fs-map-banner-tag">{isDanger ? '⚠ 화력 경고' : '⚠ 화력 주의'}</span>
+              <span>{top.text}{fireWarnings.length > 1 ? ` 외 ${fireWarnings.length - 1}건` : ''}</span>
+            </div>
+          );
+        })()}
         {screen !== 'map' && screen !== 'track' && <div className="page-veil" />}
 
         {/* 관리자 대시보드 안에서는 대시보드 왼쪽 메뉴가 화면을 고른다 (원형 다이얼·SOS 발신 대신. SOS 처리는 대시보드 SOS 메뉴) */}
@@ -799,6 +954,8 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
             onFollowTarget={() => selected && setFollow(f => (f?.kind === 'target' && f.id === selected.id ? null : { kind: 'target', id: selected.id }))}
             onOpenStatus={() => setScreen('status')}
             onRequestAt={(type, t) => setSheet({ type: 'request', at: null, target: t, initial: type })}
+            onOpenFire={() => openFire('cff', selected ? fireTargetOf(selected) : centerTarget())}
+            onFireAt={t => openFire('cff', fireTargetOf(t))}
             onTaskAt={t => setSheet({ type: 'task', targetId: t.id })}
             onOpenTask={openTask}
             onReportAt={reportAtTarget}
@@ -849,6 +1006,10 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
                 aria-pressed={cctv} aria-label="공공 CCTV" title={cctv ? 'CCTV 끄기' : '공공 CCTV: 고속도로·국도 (확대 단계 9부터, 인터넷 필요)'}>
                 <span>CCTV</span>
               </button>
+              <button type="button" className={`mc-3d ${fireOpen ? 'on' : ''}`} onClick={() => openFire('cff', selected ? fireTargetOf(selected) : centerTarget())}
+                aria-pressed={fireOpen} aria-label="화력·유도" title="화력·유도: CFF·수정사격·유도(IP/Lead)·LOS·NFA/RFA">
+                <span>화력</span>
+              </button>
               <button
                 type="button"
                 className={`mc-base-btn ${base !== 'vector' ? 'on' : ''}`}
@@ -893,9 +1054,22 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           </div>
         )}
 
+        {fireOverlay && fireOverlay.features.length > 0 && !fireOpen && !mode && screen === 'map' && (
+          <div className="mode-bar lg fire-bar" role="status">
+            <span><b>화력·유도 표시</b> · 선 {fireOverlay.features.filter(f => f.properties.fs === 'line').length} · 구역 {fireOverlay.features.filter(f => f.properties.fs === 'area').length}</span>
+            <button type="button" className="btn" onClick={() => setFireOpen(true)}>도구 열기</button>
+            <button type="button" className="btn" onClick={() => { setFireOverlay(null); setFire(null); setFireWarnings([]); setLosState(null); }}>지우기</button>
+          </div>
+        )}
+
         {mode && (
           <div className="mode-bar lg" role="status">
-            {mode.type === 'relocate' ? (
+            {mode.type === 'fire-pick' ? (
+              <>
+                <span><b>화력·유도</b> · {FIRE_PICK_KO[mode.field]} 지점을 지도에서 누르세요</span>
+                {geo.fix && <button type="button" className="btn" onClick={() => onPick([geo.fix!.lon, geo.fix!.lat])}>내 위치</button>}
+              </>
+            ) : mode.type === 'relocate' ? (
               <>
                 <span>지도를 눌러 <b>{objects[mode.id]?.data.tn ? String(objects[mode.id].data.tn) : '표적'} 새 위치</b>를 정하세요 (재관측)</span>
                 {geo.fix && <button type="button" className="btn" onClick={() => onPick([geo.fix!.lon, geo.fix!.lat])}>내 위치</button>}
@@ -918,7 +1092,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
                 <button type="button" className="btn btn-primary" onClick={finishDraw}>완료</button>
               </>
             )}
-            <button type="button" className="btn" onClick={() => setMode(null)}>취소</button>
+            <button type="button" className="btn" onClick={() => { const m = mode; setMode(null); if (m.type === 'fire-pick') setFireOpen(true); }}>취소</button>
           </div>
         )}
 
@@ -968,6 +1142,20 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
             onShow={pts => { setHistory(pts); if (pts && pts.length >= 2) map.current?.fitPoints(pts.map(q => [q.lon, q.lat])); }} />
         )}
         {screen === 'settings' && <Settings onClose={() => setScreen('map')} mapBounds={() => map.current?.bounds() ?? null} />}
+
+        {fire && fireOpen && firePicture && (
+          <FireSupportSheet
+            state={fire}
+            onChange={next => setFire(next)}
+            onClose={() => setFireOpen(false)}
+            onRequestPick={field => { setFireOpen(false); setMode({ type: 'fire-pick', field }); }}
+            onFocus={pt => map.current?.easeTo(pt.lon, pt.lat)}
+            picture={firePicture}
+            los={fire?.tab === 'los' ? losProfile : null}
+            losLoading={fire?.tab === 'los' && losActive && (!losCurrent || losCurrent.loading)}
+            self={selfLL}
+          />
+        )}
 
         {radial && <RadialMenu {...radial} onClose={() => setRadial(null)} />}
         {sheet?.type === 'object' && <ObjectSheet draft={sheet.draft} onClose={() => setSheet(null)} />}

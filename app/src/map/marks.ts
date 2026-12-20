@@ -32,6 +32,7 @@ export const AREA_KINDS = [
   { id: 'aa', ko: '집결지역', color: '#4aa8ff' },
   { id: 'danger', ko: '위험지역', color: '#ff4040' },
   { id: 'nfa', ko: '사격금지', color: '#c3a6ff' },
+  { id: 'rfa', ko: '화력제한', color: '#ffb020' },
   { id: 'search', ko: '수색구역', color: '#2fd36b' },
 ];
 export const lineKind = (id?: string) => LINE_KINDS.find(k => k.id === id) || LINE_KINDS[0];

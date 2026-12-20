@@ -2027,3 +2027,89 @@ button:disabled { cursor: default; }
 .hud-bottom { position: absolute; left: calc(var(--dial, 72px) + 6px); right: 8px; bottom: calc(var(--safe-b, 0px) + 10px);
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 10px; font-size: 11px; }
 .hud-bottom .btn { margin-left: auto; }
+
+/* ==========================================================================
+   화력·유도 도구 (CFF · 수정사격 · 유도 · LOS · NFA/RFA)
+   ========================================================================== */
+.fs-tag { font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0.1em; color: #ff8a1f; }
+.fire-open-pill { position: absolute; left: 0; top: 120px; z-index: 5; height: 32px; font-size: 11px; gap: 6px; color: #ffd28a;
+  border: 1px solid rgba(255, 160, 80, 0.35); }
+.fire-open-pill:active { filter: brightness(0.85); }
+
+.fs-map-banner { position: absolute; top: calc(var(--safe-t, 0px) + 96px); left: 50%; transform: translateX(-50%); z-index: 30;
+  display: flex; align-items: center; gap: 8px; max-width: min(92%, 680px); padding: 8px 12px; border-radius: 4px;
+  font-size: 12px; font-weight: 600; line-height: 1.35; pointer-events: none; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45); }
+.fs-map-banner.danger { background: rgba(196, 22, 22, 0.94); border: 1px solid rgba(255, 120, 120, 0.85); color: #fff; }
+.fs-map-banner.caution { background: rgba(120, 74, 8, 0.94); border: 1px solid rgba(245, 185, 74, 0.8); color: #ffe6b8; }
+.fs-map-banner-tag { flex: none; font-weight: 800; letter-spacing: 0.04em; white-space: nowrap; }
+.fs-map-banner > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.fs-warn-box { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--r-in); }
+.fs-warn-box.danger { background: rgba(196, 22, 22, 0.32); border: 1px solid rgba(255, 90, 90, 0.85); box-shadow: inset 0 0 0 1px rgba(255, 90, 90, 0.2); }
+.fs-warn-box.caution { background: rgba(120, 74, 8, 0.26); border: 1px solid rgba(245, 185, 74, 0.6); }
+.fs-warn { font-size: 11px; line-height: 1.4; font-weight: 600; }
+.fs-warn.danger { color: #ffd0d0; }
+.fs-warn.caution { color: #ffe2ad; }
+.fs-warn.info { color: #c8d4e4; font-weight: 500; }
+
+.fs-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: var(--r-in);
+  background: rgba(255, 255, 255, 0.045); border: 1px solid var(--line); }
+.fs-big { font-size: 18px; font-weight: 700; color: #fff; letter-spacing: 0.02em; line-height: 1.15; }
+.fs-mil { font-size: 12px; font-weight: 600; color: #ffd28a; }
+.fs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fs-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.fs-kv { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fs-kv small { font-size: 9px; color: var(--eyebrow); letter-spacing: 0.04em; font-weight: 600; }
+.fs-kv b { font-size: 12px; font-weight: 600; color: var(--text); word-break: break-word; }
+.fs-ok { color: #33e39a !important; }
+.fs-bad { color: #ff6b6b !important; }
+.fs-warn-txt { color: #ffc56e !important; }
+
+.fs-btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.fs-btn-row .btn { flex: 1 1 auto; min-height: 42px; padding: 0 12px; }
+.fs-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fs-chips .btn { min-height: 32px; padding: 0 10px; font-size: 11px; }
+.fs-chips .chip { height: 30px; padding: 0 10px; border-radius: 4px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04);
+  color: var(--dim); font-size: 11px; font-weight: 600; }
+.fs-chips .chip.ok { border-color: rgba(16, 217, 138, 0.55); color: #7ff0b8; }
+
+.fs-pick-row { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--r-in);
+  background: rgba(255, 255, 255, 0.035); border: 1px solid var(--line); }
+.fs-pick-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fs-pick-info small { font-size: 10px; color: var(--eyebrow); letter-spacing: 0.04em; font-weight: 600; }
+.fs-pick-info b { font-size: 12px; word-break: break-all; }
+.fs-pick-info em { font-size: 10px; font-style: normal; color: var(--dim); word-break: break-all; }
+
+.fs-wp-list { display: flex; flex-direction: column; gap: 4px; }
+.fs-wp { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line); }
+.fs-wp span { flex: 1; min-width: 0; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-wp .btn { min-height: 28px; padding: 0 9px; font-size: 11px; flex: none; }
+
+.fs-legs { display: flex; flex-direction: column; gap: 4px; }
+.fs-leg { display: flex; flex-direction: column; gap: 1px; padding: 5px 7px; border-left: 2px solid var(--warn); background: rgba(245, 185, 74, 0.07); border-radius: 0 4px 4px 0; }
+.fs-leg b { font-size: 11px; color: #ffe2ad; }
+.fs-leg span { font-size: 10px; color: #c8d4e4; }
+
+.fs-lead { display: flex; flex-direction: column; gap: 3px; padding: 7px 8px; border-radius: 4px; background: rgba(255, 64, 64, 0.1); border: 1px solid rgba(255, 90, 90, 0.4); }
+
+.fs-chart { display: block; width: 100%; height: auto; border-radius: var(--r-in); background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); }
+.fs-chart text { font-family: var(--font); }
+.fs-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 10px; color: var(--dim); }
+.fs-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.fs-legend i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; }
+.fs-line-ok { border-color: #2fd36b; }
+.fs-line-bad { border-color: #ff4040; }
+.fs-line-los { border-color: #f5d000; border-top-style: dashed; }
+
+.fs-note { margin: 0; font-size: 10px; color: var(--dim); line-height: 1.45; }
+.fs-list { display: flex; flex-direction: column; gap: 4px; }
+.fs-zone-row { display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); font-size: 11px; }
+.fs-zone-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-zone-row em { font-style: normal; font-size: 10px; color: var(--dim); flex: none; }
+.fs-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+@media (orientation: portrait) {
+  .fire-open-pill { top: 112px; }
+  .fs-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

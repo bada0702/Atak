@@ -56,6 +56,10 @@ interface Props {
   onOpenStatus(): void;
   /** 표적 위치로 정찰·화력 요청 */
   onRequestAt(type: 'isr' | 'fires', t: Target): void;
+  /** 화력·유도 도구를 연다 (CFF·수정사격·유도·LOS·통제구역) */
+  onOpenFire(): void;
+  /** 이 표적을 표적으로 화력·유도 도구를 연다 */
+  onFireAt(t: Target): void;
   /** 이 표적으로 임무를 만든다 */
   onTaskAt(t: Target): void;
   /** 임무 화면에서 그 임무를 연다 */
@@ -117,6 +121,10 @@ export default function MapScreen(p: Props) {
       <div className="map-hud">
         <StatusBar className="sb-map" />
 
+        {/* 화력·유도 도구 진입 (지도 위 왼쪽, 항상 접근 가능) */}
+        <button type="button" className="glass pill fire-open-pill" onClick={p.onOpenFire} aria-label="화력·유도 도구 열기">
+          <span className="fs-tag">FS</span><span>화력·유도</span>
+        </button>
 
         {/* 선택 표적 속력선/최근접 추정 범례 (상단 좌측) */}
         {p.selected && (
@@ -223,6 +231,7 @@ export default function MapScreen(p: Props) {
             onReport={() => p.onReportAt(p.selected!)}
             onShare={() => p.onShareTarget(p.selected!)}
             onGuide={() => p.onGuide(p.selected!)}
+            onFire={() => p.onFireAt(p.selected!)}
             onToggleAside={p.onToggleAside}
           />
         ) : (
@@ -318,10 +327,10 @@ function EstimateCard({ threat, reference, dismissed, onDetail, onDismiss }: {
 
 type DetailTab = 'tactics' | 'specs' | 'predict' | 'media';
 
-function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask, onOpenTask, onReport, onShare, onGuide, onToggleAside }: {
+function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask, onOpenTask, onReport, onShare, onGuide, onFire, onToggleAside }: {
   t: Target; reference: Reference | null; now: number; following: boolean; onFollow(): void;
   onRequest(type: 'isr' | 'fires'): void; onTask(): void; onOpenTask(id: string): void;
-  onReport(): void; onShare(): void; onGuide(): void; onToggleAside?(): void;
+  onReport(): void; onShare(): void; onGuide(): void; onFire(): void; onToggleAside?(): void;
 }) {
   const tac = useTac();
   // 이 표적에 걸린 진행 중인 임무
@@ -712,6 +721,7 @@ function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask
         </button>
         {!isOwnShip(t) && <button type="button" className="btn" onClick={() => onRequest('isr')}>정찰 요청</button>}
         {!isOwnShip(t) && <button type="button" className="btn" onClick={() => onRequest('fires')}>화력 요청</button>}
+        {!isOwnShip(t) && <button type="button" className="btn btn-on" onClick={onFire} title="화력요청(CFF)·수정사격·유도(IP/Lead)·LOS·통제구역">화력·유도</button>}
         <button type="button" className="btn" onClick={onShare}>교신망 공유</button>
         {!isOwnShip(t) && <button type="button" className="btn" onClick={onReport} title="오식별·격파·변화 등을 접촉 보고로 팀에 알립니다 (ATHENA 표적은 바꾸지 않음)">관측 보고</button>}
         {!isOwnShip(t) && (
