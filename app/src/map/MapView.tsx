@@ -20,6 +20,7 @@ import { ensureImages, labelKey, RING_KEY, textKey, type ExtraImage } from './sy
 import { compassRoseSvg } from './compassRose';
 import { useCompass } from '../screens/Hud';
 import type { FireOverlay } from '../features/fireSupport';
+import type { FieldOverlay } from '../features/fieldTools';
 
 setWorkerUrl(workerUrl);
 
@@ -82,6 +83,8 @@ interface Props {
   objects: SharedObject[];
   /** 화력·유도 도구 오버레이 (탄착·수정사격·유도 경로·LOS·통제구역) */
   fireOverlay?: FireOverlay | null;
+  /** 야전 도구 오버레이 (HLZ 경사도 원·Bloodhound 추적선·Geofence 경계) */
+  fieldOverlay?: FieldOverlay | null;
   /** 정찰 중인 드론 (시뮬레이션): 계획 경로 · 지나온 궤적 · 센서 범위 · 기체 */
   uavs?: UavSortie[];
   /** 그리는 중인 선·구역 */
@@ -474,7 +477,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     map.on('load', () => {
       mediaVisibility();
       const empty = fc([]);
-      for (const id of ['ao', 'accuracy', 'leaders', 'targets', 'selected', 'measure', 'guide', 'route', 'trail', 'obj-area', 'obj-line', 'obj-arrow', 'draft-arrow', 'obj-pt', 'team', 'sos', 'draft', 'draft-label', 'fire', 'predict', 'hist', 'uav-lines', 'uav', 'cctv']) {
+      for (const id of ['ao', 'accuracy', 'leaders', 'targets', 'selected', 'measure', 'guide', 'route', 'trail', 'obj-area', 'obj-line', 'obj-arrow', 'draft-arrow', 'obj-pt', 'team', 'sos', 'draft', 'draft-label', 'fire', 'field', 'predict', 'hist', 'uav-lines', 'uav', 'cctv']) {
         map.addSource(id, { type: 'geojson', data: empty });
       }
       map.addLayer({ id: 'ao', type: 'line', source: 'ao', paint: { 'line-color': '#22e3ff', 'line-opacity': 0.45, 'line-width': 1.2, 'line-dasharray': [4, 3] } });
@@ -612,6 +615,22 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       map.addLayer({ id: 'fire-pt', type: 'circle', source: 'fire', filter: ['==', ['get', 'fs'], 'pt'],
         paint: { 'circle-radius': 6, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#04070b', 'circle-stroke-width': 2 } });
       map.addLayer({ id: 'fire-label', type: 'symbol', source: 'fire', filter: ['==', ['get', 'fs'], 'label'], layout: {
+        'text-field': ['get', 'label'], 'text-font': [MAP_FONT], 'text-size': 11, 'text-anchor': 'bottom', 'text-offset': [0, -0.4],
+        'text-allow-overlap': true, 'text-ignore-placement': true },
+        paint: { 'text-color': ['coalesce', ['get', 'color'], '#ffffff'], 'text-halo-color': '#04070b', 'text-halo-width': 1.6 } });
+      // 야전 도구 오버레이: HLZ 반경·Bloodhound 점선 추적선·Geofence 경계·라벨
+      map.addLayer({ id: 'field-fill', type: 'fill', source: 'field', filter: ['==', ['get', 'field'], 'area'],
+        paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.1 } });
+      map.addLayer({ id: 'field-area-line', type: 'line', source: 'field', filter: ['==', ['get', 'field'], 'area'],
+        paint: { 'line-color': ['get', 'color'], 'line-width': ['coalesce', ['get', 'width'], 2] as never, 'line-dasharray': [5, 3] } });
+      map.addLayer({ id: 'field-line', type: 'line', source: 'field', filter: ['all', ['==', ['get', 'field'], 'line'], ['!=', ['get', 'dash'], true]],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': ['get', 'color'], 'line-width': ['coalesce', ['get', 'width'], 2.6] as never } });
+      map.addLayer({ id: 'field-line-dash', type: 'line', source: 'field', filter: ['all', ['==', ['get', 'field'], 'line'], ['==', ['get', 'dash'], true]],
+        paint: { 'line-color': ['get', 'color'], 'line-width': ['coalesce', ['get', 'width'], 2.2] as never, 'line-dasharray': [2, 2] } });
+      map.addLayer({ id: 'field-pt', type: 'circle', source: 'field', filter: ['==', ['get', 'field'], 'pt'],
+        paint: { 'circle-radius': 6, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#04070b', 'circle-stroke-width': 2 } });
+      map.addLayer({ id: 'field-label', type: 'symbol', source: 'field', filter: ['==', ['get', 'field'], 'label'], layout: {
         'text-field': ['get', 'label'], 'text-font': [MAP_FONT], 'text-size': 11, 'text-anchor': 'bottom', 'text-offset': [0, -0.4],
         'text-allow-overlap': true, 'text-ignore-placement': true },
         paint: { 'text-color': ['coalesce', ['get', 'color'], '#ffffff'], 'text-halo-color': '#04070b', 'text-halo-width': 1.6 } });
@@ -808,6 +827,12 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     const feats = (props.fireOverlay?.features || []) as unknown as GeoJSON.Feature[];
     source('fire')?.setData(fc(feats));
   }, [ready, props.fireOverlay]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const feats = (props.fieldOverlay?.features || []) as unknown as GeoJSON.Feature[];
+    source('field')?.setData(fc(feats));
+  }, [ready, props.fieldOverlay]);
 
   useEffect(() => {
     if (!ready) return;
