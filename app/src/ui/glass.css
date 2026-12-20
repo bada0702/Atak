@@ -497,18 +497,28 @@
 /* ── 지도 위 배치: 오른쪽 패널(상황 요약) 상태에 따라 비켜 선다 ──
    --hud-r: 오른쪽 가장자리에서 지도 조작 기둥까지의 거리.
    사이드바가 열려 있으면 그 왼쪽에 붙은 접기 손잡이(aside-edge-toggle, 28px) 바로 왼쪽 끝,
-   접혀 있거나 세로 화면이면 화면 오른쪽 끝(안전 여백 + 4px)에 바짝 붙인다. */
-.app { --hud-r: calc(var(--aside) + 32px); --hud-b: calc(var(--gap) + var(--safe-b)); --ctl-w: 48px; }
+   접혀 있거나 세로 화면이면 화면 오른쪽 끝(안전 여백 + 4px)에 바짝 붙인다.
+   --hud-pills-b: 좌상단 알약 줄(.hud-top-pills) 아래 요소들(범례·모드 띠·경고 배너)이 피할 높이.
+   한 줄(34px)이면 40 + 34 + 6 = 80px, 두 줄로 접히는 좁은 화면은 40 + 34 + 6 + 34 + 6 = 120px. */
+.app { --hud-r: calc(var(--aside) + 32px); --hud-b: calc(var(--gap) + var(--safe-b)); --ctl-w: 48px; --hud-pills-b: 80px; }
 .app.aside-collapsed { --hud-r: calc(var(--safe-r) + 4px); }
 @media (orientation: portrait) {
   .app { --hud-r: calc(var(--safe-r) + 4px); --hud-b: calc(45% + var(--gap) + 24px); }
   .app:not(.aside-collapsed) { --ctl-w: 80px; } /* 펼쳤을 때는 조작 기둥이 2열 */
   /* 세로 화면 손잡이는 아래 패널 위쪽 가운데라 오른쪽을 비울 필요가 없다 — 지도 조작 버튼을 끝에 붙인다 */
   .app.aside-collapsed { --hud-r: calc(var(--safe-r) + 4px); --hud-b: calc(var(--gap) + var(--safe-b) + 30px); }
+  /* 세로 휴대폰: FS·FK·9L·PTT 알약 줄(≈390px)이 한 줄에 안 들어가 두 줄로 접힌다 */
+}
+@media (orientation: portrait) and (max-width: 450px) {
+  .app { --hud-pills-b: 120px; }
 }
 @media (orientation: landscape) and (max-height: 560px) {
   .app:not(.aside-collapsed) { --ctl-w: 80px; } /* 가로 휴대폰 펼침: 2열 */
   .app.aside-collapsed { --ctl-w: 152px; }      /* 가로 휴대폰 접힘: 4열 */
+}
+@media (orientation: landscape) and (max-width: 730px) {
+  /* 작은 가로 화면 + 상황 요약 펼침: 지도 폭이 390px 미만이라 알약 줄이 두 줄로 접힌다 */
+  .app:not(.aside-collapsed) { --hud-pills-b: 120px; }
 }
 
 /* 지도 조작 알약 (ATHENA map-controls): 화면 오른쪽 끝, OWN 카드 바로 위 */
@@ -542,7 +552,7 @@
 .sos-btn b { font-size: 14px; letter-spacing: 0.06em; }
 .sos-btn small { font-size: 8px; opacity: 0.8; }
 .sos-edge { position: absolute; inset: 0; z-index: 24; pointer-events: none; box-shadow: inset 0 0 0 4px rgba(255, 59, 59, 0.75), inset 0 0 60px rgba(255, 30, 30, 0.35); animation: pulse 1.2s infinite; }
-.sos-stack { position: absolute; z-index: 26; top: calc(var(--gap) + var(--safe-t) + 80px); left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - var(--dial) - 24px)); display: flex; flex-direction: column; gap: 6px; }
+.sos-stack { position: absolute; z-index: 26; top: calc(var(--gap) + var(--safe-t) + var(--hud-pills-b, 80px)); left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - var(--dial) - 24px)); display: flex; flex-direction: column; gap: 6px; }
 .app.on-page .sos-stack { top: calc(var(--safe-t) + 6px); width: min(460px, calc(100% - var(--dial) - 560px)); min-width: 300px; }
 .app.on-page .sos-bar { padding: 3px 6px; min-height: 40px; }
 .app.on-page .sos-bar .btn { min-height: 30px; font-size: 10px; }
@@ -563,7 +573,7 @@
 .hold-label { position: relative; }
 
 /* ── 모드 막대 · 유도선 막대 (좌상단 알약 줄 아래) ── */
-.mode-bar { position: absolute; z-index: 20; top: calc(var(--gap) + var(--safe-t) + 80px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: 4px; white-space: nowrap; max-width: calc(100% - var(--dial) - 16px); }
+.mode-bar { position: absolute; z-index: 20; top: calc(var(--gap) + var(--safe-t) + var(--hud-pills-b, 80px)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: 4px; white-space: nowrap; max-width: calc(100% - var(--dial) - 16px); }
 @media (orientation: landscape) {
   /* 가로: 모드 막대를 지도 영역(다이얼과 지도 조작 기둥 사이) 가운데 두어 조작 기둥과 겹치지 않게 */
   .mode-bar { left: calc((var(--dial) + 100% - var(--hud-r) - var(--ctl-w)) / 2); max-width: calc(100% - var(--dial) - var(--hud-r) - var(--ctl-w) - 12px); }
@@ -753,9 +763,10 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 .ptt-incoming { flex-shrink: 0; font-size: 11px; padding: 4px 8px; border-radius: 4px; background: rgba(255, 159, 26, 0.12); color: #ffcf8a; }
 .ptt-incoming.tx { background: rgba(224, 36, 36, 0.14); color: #ff9a9a; }
 
-/* ── 지도 좌상단 알약 줄: 상단 상태 막대 바로 아래에 FS '화력·유도' + 접이식 미니 PTT ──
-   (map-hud 기준 top 40px = 상태 막대 36px + 4px 간격. 왼쪽은 다이얼 바로 오른쪽.) */
-.hud-top-pills { position: absolute; left: 0; top: 40px; z-index: 9; display: flex; align-items: center; gap: 6px; pointer-events: none; }
+/* ── 지도 좌상단 알약 줄: 상단 상태 막대 바로 아래에 FS '화력·유도' · FK '야전키트' · 9L '의무후송' + 접이식 미니 PTT (+ Bloodhound 배지) ──
+   (map-hud 기준 top 40px = 상태 막대 36px + 4px 간격. 왼쪽은 다이얼 바로 오른쪽.)
+   폭이 모자라면(세로 휴대폰·작은 가로 화면) 다음 줄로 접힌다 — 높이가 늘어난 만큼 --hud-pills-b 로 아래 요소들이 비켜 선다. */
+.hud-top-pills { position: absolute; left: 0; top: 40px; z-index: 9; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; pointer-events: none; }
 .map-hud > .hud-top-pills { pointer-events: none; }
 .hud-top-pills > * { pointer-events: auto; }
 
@@ -877,16 +888,22 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
   .mode-bar { left: calc(var(--dial) + 6px); right: 6px; transform: none; flex-wrap: wrap; white-space: normal; }
 }
 
-/* 좌상단 알약 줄 아래로 열리는 것들(PTT 패널·모드 안내 띠)과 겹치지 않게 선택 표적 범례는 그동안 자리를 비운다 */
+/* 좌상단 알약 줄 아래로 열리는 것들(PTT 패널·모드 안내 띠·Bloodhound 배지)과 겹치지 않게 선택 표적 범례는 그동안 자리를 비운다 */
 .app:has(.ptt-dock.open) .pill-row,
-.app:has(.mode-bar) .pill-row { display: none; }
+.app:has(.mode-bar) .pill-row,
+.app:has(.bh-pill) .pill-row { display: none; }
 /* 모드 안내 띠가 떠 있으면 화력 경고 배너는 그 아래로 내려간다 (띠 높이 54px + 간격) */
-.app:has(.mode-bar) .fs-map-banner { top: calc(var(--gap) + var(--safe-t) + 140px); }
+.app:has(.mode-bar) .fs-map-banner { top: calc(var(--gap) + var(--safe-t) + var(--hud-pills-b, 80px) + 60px); }
+/* Bloodhound 배지가 알약 줄에 붙어 한 줄 더 차지하면(배지 34px + 간격) 모드 띠·경계 배너는 그 아래로 내려간다 */
+.app:has(.bh-pill) .mode-bar { top: calc(var(--gap) + var(--safe-t) + var(--hud-pills-b, 80px) + 40px); }
+.app:has(.bh-pill):has(.mode-bar) .fs-map-banner { top: calc(var(--gap) + var(--safe-t) + var(--hud-pills-b, 80px) + 100px); }
+.app:has(.bh-pill) .gf-banner { top: calc(var(--gap, 5px) + var(--safe-t, 0px) + var(--hud-pills-b, 80px) + 51px); }
 @media (orientation: portrait) {
-  /* 세로 화면: 오른쪽 SITREP 알약은 알약 줄 아래 PTT 패널·모드 띠·화력 경고 배너가 차지하는 높이를 비켜 준다 */
+  /* 세로 화면: 오른쪽 SITREP 알약은 알약 줄 아래 PTT 패널·모드 띠·화력 경고 배너·Bloodhound 배지가 차지하는 높이를 비켜 준다 */
   .app:has(.ptt-dock.open) .sitrep-pill,
   .app:has(.mode-bar) .sitrep-pill,
-  .app:has(.fs-map-banner) .sitrep-pill { display: none; }
+  .app:has(.fs-map-banner) .sitrep-pill,
+  .app:has(.bh-pill) .sitrep-pill { display: none; }
 }
 .composer-form .btn { flex: 0 0 auto; padding: 0 18px; min-height: 44px; }
 

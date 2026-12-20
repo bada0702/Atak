@@ -60,6 +60,17 @@ interface Props {
   onOpenFire(): void;
   /** 이 표적을 표적으로 화력·유도 도구를 연다 */
   onFireAt(t: Target): void;
+  /** 야전키트(HLZ 경사도·Bloodhound 추적·Geofence 경계)를 연다 */
+  onOpenField(): void;
+  /** 9-Line MEDEVAC 의무후송 시트를 연다 */
+  onOpenMedevac(): void;
+  /** Bloodhound 추적 중인 표적 id */
+  bloodhoundId: string | null;
+  /** 선택 표적의 Bloodhound 추적 켜기/끄기 */
+  onBloodhound(t: Target): void;
+  /** Bloodhound 실시간 추적 배지 (켜져 있을 때 상시 표시) */
+  bloodhoundBadge: { label: string; bearingText: string; distanceText: string; etaText: string } | null;
+  onBloodhoundOff(): void;
   /** 이 표적으로 임무를 만든다 */
   onTaskAt(t: Target): void;
   /** 임무 화면에서 그 임무를 연다 */
@@ -121,12 +132,30 @@ export default function MapScreen(p: Props) {
       <div className="map-hud">
         <StatusBar className="sb-map" />
 
-        {/* 지도 좌상단 알약 줄: 상단 상태 막대 바로 아래에 FS '화력·유도' 와 접이식 미니 PTT 를 나란히 둔다 */}
+        {/* 지도 좌상단 알약 줄: 상단 상태 막대 바로 아래에 FS '화력·유도' · FK '야전키트' · 9L '의무후송' 알약과 접이식 미니 PTT 를 나란히 둔다.
+            폭이 좁으면(세로 휴대폰·작은 가로 화면) 알약 줄이 두 줄로 접힌다. */}
         <div className="hud-top-pills">
           <button type="button" className="glass pill fire-open-pill" onClick={p.onOpenFire} aria-label="화력·유도 도구 열기">
             <span className="fs-tag">FS</span><span>화력·유도</span>
           </button>
+          {/* 야전키트(HLZ·Bloodhound·Geofence)와 9-Line 의무후송 진입 */}
+          <button type="button" className="glass pill fire-open-pill field-open-pill" onClick={p.onOpenField} aria-label="야전키트 열기">
+            <span className="fs-tag fk-tag">FK</span><span>야전키트</span>
+          </button>
+          <button type="button" className="glass pill fire-open-pill medevac-open-pill" onClick={p.onOpenMedevac} aria-label="9-Line 의무후송 열기">
+            <span className="fs-tag med-tag">9L</span><span>의무후송</span>
+          </button>
           <PttOverlay />
+          {p.bloodhoundBadge && (
+            <div className="glass pill bh-pill" role="status" aria-label="Bloodhound 추적 배지">
+              <span className="fs-tag bh-tag">BH</span>
+              <b>{p.bloodhoundBadge.label}</b>
+              <span className="mono">{p.bloodhoundBadge.bearingText}</span>
+              <span className="mono">{p.bloodhoundBadge.distanceText}</span>
+              <span className="mono bh-eta">{p.bloodhoundBadge.etaText}</span>
+              <button type="button" className="bh-x" onClick={p.onBloodhoundOff} aria-label="Bloodhound 끄기">✕</button>
+            </div>
+          )}
         </div>
 
         {/* 선택 표적 속력선/최근접 추정 범례 (상단 좌측) */}
@@ -235,6 +264,8 @@ export default function MapScreen(p: Props) {
             onShare={() => p.onShareTarget(p.selected!)}
             onGuide={() => p.onGuide(p.selected!)}
             onFire={() => p.onFireAt(p.selected!)}
+            bloodhoundOn={p.bloodhoundId === p.selected.id}
+            onBloodhound={() => p.onBloodhound(p.selected!)}
             onToggleAside={p.onToggleAside}
           />
         ) : (
@@ -329,10 +360,10 @@ function EstimateCard({ threat, reference, dismissed, onDetail, onDismiss }: {
 
 type DetailTab = 'tactics' | 'specs' | 'predict' | 'media';
 
-function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask, onOpenTask, onReport, onShare, onGuide, onFire, onToggleAside }: {
+function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask, onOpenTask, onReport, onShare, onGuide, onFire, bloodhoundOn, onBloodhound, onToggleAside }: {
   t: Target; reference: Reference | null; now: number; following: boolean; onFollow(): void;
   onRequest(type: 'isr' | 'fires'): void; onTask(): void; onOpenTask(id: string): void;
-  onReport(): void; onShare(): void; onGuide(): void; onFire(): void; onToggleAside?(): void;
+  onReport(): void; onShare(): void; onGuide(): void; onFire(): void; bloodhoundOn: boolean; onBloodhound(): void; onToggleAside?(): void;
 }) {
   const tac = useTac();
   // 이 표적에 걸린 진행 중인 임무
@@ -718,6 +749,12 @@ function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask
           {following ? '고정 해제' : '추적 고정'}
         </button>
         <button type="button" className="btn" onClick={onGuide}>유도선</button>
+        {!isOwnShip(t) && (
+          <button type="button" className={`btn ${bloodhoundOn ? 'btn-on' : ''}`} onClick={onBloodhound}
+            title="Bloodhound 추적: 내 위치 ↔ 이 표적 실시간 점선 추적선·방위(°/Mil)·거리·ETA">
+            {bloodhoundOn ? 'Bloodhound 해제' : 'Bloodhound 추적'}
+          </button>
+        )}
         <button type="button" className={`btn ${tab === 'media' ? 'btn-on' : ''}`} onClick={() => setTab('media')}>
           📷 미디어 ({targetMedia.length})
         </button>

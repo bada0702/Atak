@@ -316,7 +316,7 @@ button:disabled { cursor: default; }
 .wx-tag { color: var(--eyebrow); letter-spacing: 0.12em; }
 .wx-pill b { font-weight: 400; }
 .wx-pill b.warn { color: var(--warn); }
-.pill-row { position: absolute; left: 0; top: 80px; display: flex; gap: 6px; }
+.pill-row { position: absolute; left: 0; top: var(--hud-pills-b, 80px); display: flex; gap: 6px; }
 .pill-btn { width: 44px; height: 36px; display: grid; place-items: center; }
 .legend { height: 36px; font-family: var(--font); font-size: 11px; gap: 8px; }
 .legend i { display: inline-block; width: 18px; height: 0; border-top: 2px solid #ffd84a; }
@@ -2037,7 +2037,7 @@ button:disabled { cursor: default; }
   border: 1px solid rgba(255, 160, 80, 0.35); }
 .fire-open-pill:active { filter: brightness(0.85); }
 
-.fs-map-banner { position: absolute; top: calc(var(--safe-t, 0px) + 96px); left: 50%; transform: translateX(-50%); z-index: 30;
+.fs-map-banner { position: absolute; top: calc(var(--gap, 5px) + var(--safe-t, 0px) + var(--hud-pills-b, 80px) + 11px); left: 50%; transform: translateX(-50%); z-index: 30;
   display: flex; align-items: center; gap: 8px; max-width: min(92%, 680px); padding: 8px 12px; border-radius: 4px;
   font-size: 12px; font-weight: 600; line-height: 1.35; pointer-events: none; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45); }
 .fs-map-banner.danger { background: rgba(196, 22, 22, 0.94); border: 1px solid rgba(255, 120, 120, 0.85); color: #fff; }
@@ -2113,3 +2113,132 @@ button:disabled { cursor: default; }
 @media (orientation: portrait) {
   .fs-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* ==========================================================================
+   야전키트 — 9-Line MEDEVAC · HLZ 경사도 · Bloodhound 추적 · Geofence 경계
+   ========================================================================== */
+/* FK · 9L 알약도 .hud-top-pills 줄 안에서 FS 알약 옆에 나란히 선다 — 위치는 줄이 정한다 */
+.field-open-pill { color: #b5f1ff; border: 1px solid rgba(34, 227, 255, 0.38); }
+.field-open-pill .fk-tag { color: #22e3ff; }
+.medevac-open-pill { color: #ffd0d0; border: 1px solid rgba(255, 90, 90, 0.42); }
+.medevac-open-pill .med-tag { color: #ff6b6b; }
+
+/* Bloodhound 추적 배지 — 알약 줄(.hud-top-pills) 안의 마지막 항목으로 흐른다. 자리가 모자라면 다음 줄로 접힌다 */
+.bh-pill { position: relative; left: auto; top: auto; z-index: 6; flex: 0 1 auto; min-width: 0;
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: 6px; max-width: min(74vw, 540px, 100%); height: auto; min-height: 30px; padding: 5px 8px; font-size: 11px;
+  color: #bfefff; border: 1px solid rgba(34, 227, 255, 0.5); }
+.bh-pill b { color: #eafcff; }
+.bh-pill .bh-tag { color: #22e3ff; }
+.bh-pill .bh-eta { color: #33e39a; font-weight: 700; }
+.bh-x { margin-left: auto; border: 0; background: rgba(255, 255, 255, 0.08); color: #cfe9ff; width: 22px; height: 22px; border-radius: 4px; }
+
+.gf-banner { position: fixed; top: calc(var(--gap, 5px) + var(--safe-t, 0px) + var(--hud-pills-b, 80px) + 11px); left: 50%; transform: translateX(-50%); z-index: 200;
+  display: flex; align-items: center; gap: 8px; max-width: min(94%, 720px); padding: 8px 12px; border-radius: 4px;
+  font-size: 12px; font-weight: 600; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); }
+.gf-banner.danger { background: rgba(196, 22, 22, 0.96); border: 1px solid rgba(255, 120, 120, 0.9); color: #fff;
+  animation: gf-pulse 1.2s ease-in-out 3; }
+.gf-banner.warn { background: rgba(120, 74, 8, 0.95); border: 1px solid rgba(245, 185, 74, 0.85); color: #ffe6b8; }
+.gf-banner-tag { flex: none; font-weight: 800; letter-spacing: 0.04em; white-space: nowrap; }
+.gf-banner > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.gf-banner .btn { flex: none; min-height: 28px; padding: 0 10px; font-size: 11px; }
+@keyframes gf-pulse {
+  0%, 100% { box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); }
+  50% { box-shadow: 0 0 0 4px rgba(255, 90, 90, 0.55), 0 4px 18px rgba(0, 0, 0, 0.45); }
+}
+
+/* 9-Line MEDEVAC 시트 */
+.med-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.med-opts button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 10px; border-radius: 4px;
+  background: var(--solid); border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--text); }
+.med-opts button b { font-size: 11px; color: var(--dim); }
+.med-opts button span { white-space: nowrap; }
+.med-opts button.on { border-color: var(--hot); background: rgb(var(--accent-rgb) / 0.16); color: #fff; }
+.med-opts button.on b { color: #ffd28a; }
+.med-opts button.danger.on { border-color: rgba(255, 90, 90, 0.8); background: rgba(220, 40, 40, 0.28); }
+
+.med-urg-grid { display: flex; flex-direction: column; gap: 5px; }
+.med-urg { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); }
+.med-urg.on { border-color: rgba(245, 185, 74, 0.55); background: rgba(245, 185, 74, 0.08); }
+.med-urg.hot.on { border-color: rgba(255, 90, 90, 0.7); background: rgba(220, 40, 40, 0.14); }
+.med-urg-lbl { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; font-size: 12px; }
+.med-urg-lbl b { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08); font-size: 11px; color: #ffd28a; }
+.med-urg.on .med-urg-lbl b { background: rgba(245, 185, 74, 0.25); color: #fff; }
+
+.med-step { display: flex; align-items: center; gap: 4px; flex: none; }
+.med-step button { width: 32px; height: 32px; border-radius: 4px; background: var(--solid); border: 1px solid var(--line);
+  color: var(--text); font-size: 16px; font-weight: 700; }
+.med-step button:disabled { opacity: 0.4; }
+.med-step input { width: 52px; height: 32px; min-height: 32px; padding: 0 4px; text-align: center; }
+
+.med-inline { display: flex; gap: 6px; align-items: center; }
+.med-inline .fld-input { flex: 1; min-width: 0; }
+.med-inline .btn { flex: none; min-height: 36px; padding: 0 10px; font-size: 11px; }
+
+.med-type { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); font-size: 12px; }
+.med-type span { display: inline-flex; align-items: center; gap: 6px; }
+.med-type b { color: #ffd28a; }
+
+.med-hlz { display: flex; flex-direction: column; gap: 5px; padding: 8px 10px; border-radius: var(--r-in);
+  border: 1px solid var(--line); border-left: 3px solid var(--hlz, #94a3b8); background: rgba(255, 255, 255, 0.03); }
+.med-hlz-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; }
+.med-hlz-tag { font-weight: 700; color: var(--hlz, #94a3b8); }
+.med-hlz-grade { font-size: 14px; color: var(--hlz, #94a3b8); }
+.med-hlz-head .btn { margin-left: auto; min-height: 28px; padding: 0 8px; font-size: 11px; }
+.med-hlz-body { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; }
+
+.med-preview-wrap { display: flex; flex-direction: column; gap: 4px; }
+.med-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.med-preview-head .btn { min-height: 28px; padding: 0 10px; font-size: 11px; }
+.med-preview { margin: 0; padding: 8px 10px; border-radius: var(--r-in); background: rgba(0, 0, 0, 0.32);
+  border: 1px solid var(--line); font-size: 10.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+  color: #dce8f6; max-height: 170px; overflow: auto; }
+
+/* 야전키트 시트 — HLZ · Bloodhound · Geofence */
+.fk-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fk-tabs { display: flex; gap: 4px; flex: 1; min-width: 0; flex-wrap: wrap; }
+.fk-tabs button { min-height: 36px; padding: 0 10px; border-radius: 4px; background: var(--solid); border: 1px solid var(--line);
+  font-size: 11.5px; font-weight: 600; color: var(--dim); }
+.fk-tabs button.on { color: #fff; border-color: var(--hot); background: rgb(var(--accent-rgb) / 0.2); }
+.fk-head .med-quick { flex: none; min-height: 36px; padding: 0 10px; font-size: 11.5px;
+  background: rgba(200, 30, 30, 0.25); border-color: rgba(255, 90, 90, 0.55); color: #ffd0d0; }
+
+.hlz-card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: var(--r-in);
+  border: 1px solid var(--line); border-left: 3px solid var(--hlz, #94a3b8); background: rgba(0, 0, 0, 0.22); }
+.hlz-grade-row { display: flex; align-items: center; gap: 8px; }
+.hlz-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--hlz, #94a3b8); box-shadow: 0 0 8px var(--hlz, #94a3b8); }
+.hlz-grade { font-size: 18px; color: var(--hlz, #94a3b8); }
+.hlz-slope { margin-left: auto; font-size: 12px; color: var(--text); }
+
+.bh-card .bh-head { display: flex; align-items: center; gap: 8px; }
+.bh-tag { font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0.1em; color: #22e3ff; }
+.bh-head b { flex: 1; min-width: 0; }
+.bh-head .btn { min-height: 28px; padding: 0 8px; font-size: 11px; }
+.bh-list { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow: auto; }
+.bh-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line); text-align: left; color: var(--text); }
+.bh-row.on { border-color: #22e3ff; background: rgba(34, 227, 255, 0.1); }
+.bh-row-main { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.bh-row-main b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bh-row-main small { font-size: 10px; color: var(--dim); }
+.bh-row-dist { flex: none; font-size: 11px; color: #b5e9ff; }
+.bh-row .chip { flex: none; }
+
+.gf-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow: auto; }
+.gf-row { display: flex; flex-direction: column; gap: 5px; padding: 7px 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line); border-left: 3px solid var(--gf, #94a3b8); }
+.gf-row.focus { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); }
+.gf-row.on { background: rgba(255, 255, 255, 0.05); }
+.gf-row-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.gf-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gf, #94a3b8); flex: none; }
+.gf-row-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf-row-head span { font-size: 10px; font-weight: 400; flex: none; }
+.gf-modes { display: flex; flex-wrap: wrap; gap: 4px; }
+.gf-modes button { min-height: 30px; padding: 0 8px; border-radius: 4px; background: var(--solid); border: 1px solid var(--line);
+  font-size: 11px; color: var(--dim); font-weight: 600; }
+.gf-modes button.on { color: #fff; border-color: var(--gf, #fff); background: rgba(255, 255, 255, 0.12); }
+.gf-modes button.hot.on { border-color: #ff6b6b; background: rgba(220, 40, 40, 0.28); }
+.gf-sound .btn { min-height: 28px; padding: 0 8px; font-size: 10.5px; }

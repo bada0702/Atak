@@ -29,6 +29,15 @@ import { AlertOverlay } from './features/Alert';
 import { TaskSheet } from './features/TaskSheet';
 import { CctvSheet } from './features/CctvSheet';
 import FireSupportSheet from './features/FireSupportSheet';
+import FieldKitSheet, { type BloodhoundTarget, type FieldKitTab } from './features/FieldKitSheet';
+import MedevacSheet from './features/MedevacSheet';
+import { hlzMarkerData, makeMedevacState, type MedevacState } from './features/medevac';
+import { analyzeHlzElevations, hlzOverlayFeatures, sampleHlz, type HlzAssessment } from './map/hlz';
+import {
+  bloodhoundOverlay, buildGeofenceRules, computeBloodhound, evaluateGeofences, geofenceOverlayFeatures,
+  shapeFromAreaObject, type FieldOverlay, type FieldOverlayFeature, type GeofenceEvent, type GeofenceMode,
+  type GeofenceRule, type GeofenceTrack, type LocalGeofenceRule,
+} from './features/fieldTools';
 import {
   computeFirePicture, makeFireState, zonesFromObjects,
   type FireOverlay, type FirePickField, type FireState, type FireTab, type Friendly, type SafetyWarning, type TargetPoint,
@@ -158,7 +167,50 @@ function drawInfo(kind: 'line' | 'area' | 'circle', pts: LngLat[]): string {
 type Mode = { type: 'place'; kind: DraftKind | 'request' } | { type: 'draw'; kind: 'line' | 'area' | 'circle'; pts: LngLat[] }
   | { type: 'relocate'; id: string } // relocate: 접촉 보고 재관측 — 새 위치를 지도에서 찍거나 내 위치로
   | { type: 'fire-pick'; field: FirePickField } // fire-pick: 화력·유도 도구의 지점(발사점·표적·경유점…) 지정
+  | { type: 'hlz-pick' } // hlz-pick: 야전키트 HLZ 경사도 후보 지점 지정
+  | { type: 'medevac-pick' } // medevac-pick: 9-Line L1 픽업 지점 지정
   | { type: 'uav'; pts: LngLat[] } | null; // uav: 드론 정찰 경로 — 경유점을 찍고 출격
+
+// 야전 도구(Geofence 경계 규칙)는 이 단말에 저장한다
+const GEOFENCE_KEY = 'athena_geofence_rules';
+function loadGeofenceRules(): Record<string, LocalGeofenceRule> {
+  try {
+    const raw = localStorage.getItem(GEOFENCE_KEY);
+    if (!raw) return {};
+    const p = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<string, LocalGeofenceRule> = {};
+    for (const [id, v] of Object.entries(p || {})) {
+      if (!v || typeof v !== 'object') continue;
+      const m = (v as { mode?: unknown }).mode;
+      const s = (v as { sound?: unknown }).sound;
+      out[id] = { ...(m === 'enemy-enter' || m === 'friendly-exit' || m === null ? { mode: m as GeofenceMode | null } : {}), ...(typeof s === 'boolean' ? { sound: s } : {}) };
+    }
+    return out;
+  } catch { return {}; }
+}
+
+/** Geofence 경보음 (짧은 삐-삐) — 자동 재생이 막혀도 배너·토스트는 그대로 뜬다 */
+function playGeofenceBeep(mode: GeofenceMode): void {
+  try {
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    const t0 = ctx.currentTime + 0.02;
+    const freqs = mode === 'enemy-enter' ? [920, 700, 920] : [560, 760];
+    freqs.forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'square'; o.frequency.value = f;
+      const at = t0 + i * 0.22;
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(0.1, at + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.17);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(at); o.stop(at + 0.2);
+    });
+    window.setTimeout(() => { void ctx.close().catch(() => {}); }, 1600);
+  } catch { /* 소리를 낼 수 없어도 배너가 알린다 */ }
+}
 const FIRE_PICK_KO: Record<FirePickField, string> = {
   origin: '발사점(원점)', target: '표적(탄착점)', launch: '발사점', 'guide-wp': '경유점(IP)',
   'guide-target': '유도 표적', 'los-from': '관측자', 'los-to': '표적', 'zone-center': '구역 중심',
@@ -257,6 +309,19 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const [fireOverlay, setFireOverlay] = useState<FireOverlay | null>(null);
   const [fireWarnings, setFireWarnings] = useState<SafetyWarning[]>([]);
   const [losState, setLosState] = useState<{ key: string; profile: LosProfile | null; loading: boolean } | null>(null);
+  // 야전키트: HLZ 경사도 · Bloodhound 추적 · Geofence 경계 / 9-Line MEDEVAC
+  const [fieldKitOpen, setFieldKitOpen] = useState(false);
+  const [fieldKitTab, setFieldKitTab] = useState<FieldKitTab>('hlz');
+  const [hlzPoint, setHlzPoint] = useState<{ lat: number; lon: number } | null>(null);
+  const [hlzState, setHlzState] = useState<{ key: string; loading: boolean; assessment: HlzAssessment | null } | null>(null);
+  const [focusAreaId, setFocusAreaId] = useState<string | null>(null);
+  const [medevac, setMedevac] = useState<MedevacState | null>(null);
+  const [medevacOpen, setMedevacOpen] = useState(false);
+  const [bloodhound, setBloodhound] = useState<BloodhoundTarget | null>(null);
+  const [localGeofence, setLocalGeofence] = useState<Record<string, LocalGeofenceRule>>(loadGeofenceRules);
+  const geofencePrev = useRef<Record<string, boolean>>({});
+  const [geofenceEvents, setGeofenceEvents] = useState<GeofenceEvent[]>([]);
+  const [geofenceAlarmRules, setGeofenceAlarmRules] = useState<Record<string, number>>({});
   const demSampler = useMemo(() => createDemSampler({ origin: location.origin, token: () => session.token }), [session.token]);
   // Esc: 측정·선/구역 그리기 끝내기 (PC)
   useEffect(() => {
@@ -265,7 +330,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
       setMeasuring(false); setMeasure([]);
-      setMode(m => (m?.type === 'draw' || m?.type === 'place' ? null : m));
+      setMode(m => (m?.type === 'draw' || m?.type === 'place' || m?.type === 'hlz-pick' || m?.type === 'medevac-pick' ? null : m));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -383,6 +448,41 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     });
   };
 
+  // ── 야전키트 동작 (HLZ·Bloodhound·Geofence·9-Line MEDEVAC) ──
+  const openFieldKit = (tab: FieldKitTab = 'hlz', opts: { point?: { lat: number; lon: number } | null; areaId?: string | null } = {}) => {
+    setFieldKitTab(tab);
+    if ('point' in opts) setHlzPoint(opts.point ?? null);
+    if ('areaId' in opts) setFocusAreaId(opts.areaId ?? null);
+    setFieldKitOpen(true);
+    setMedevacOpen(false);
+    setMode(null);
+    setScreen('map');
+  };
+  const openMedevac = (pickup?: { lat: number; lon: number } | null) => {
+    const pt = pickup ?? (geo.fix ? { lat: geo.fix.lat, lon: geo.fix.lon } : own ? { lat: own.latitude, lon: own.longitude } : null);
+    setMedevac(makeMedevacState({ pickup: pt, radio: '' }));
+    setMedevacOpen(true);
+    setFieldKitOpen(false);
+    setMode(null);
+    setScreen('map');
+  };
+  const shareHlz = (pt: { lat: number; lon: number }, a: HlzAssessment | null) => {
+    const m = mgrs(pt.lat, pt.lon, 5);
+    const data = hlzMarkerData(pt, { mgrs: m, assessment: a });
+    tacPut.current?.('marker', data, { scope: 'all', label: data.label });
+    toast(link.online ? `HLZ 마커 공유 · ${data.label}` : `통신 두절 · 보낼 함에 저장 (${data.label})`, link.online ? 'ok' : 'warn');
+  };
+  const toggleBloodhound = (kind: 'target' | 'pos' | null, id?: string) => {
+    if (!kind || !id) { setBloodhound(null); return; }
+    setBloodhound(prev => (prev && prev.kind === kind && prev.id === id ? null : { kind, id }));
+  };
+  const updateLocalGeofence = (next: Record<string, LocalGeofenceRule>) => {
+    setLocalGeofence(next);
+    try { localStorage.setItem(GEOFENCE_KEY, JSON.stringify(next)); } catch { /* 저장소를 쓸 수 없으면 이번 실행에만 적용 */ }
+  };
+  const setGeofenceMode = (id: string, mode: GeofenceMode | null) => updateLocalGeofence({ ...localGeofence, [id]: { ...(localGeofence[id] || {}), mode } });
+  const setGeofenceSound = (id: string, sound: boolean) => updateLocalGeofence({ ...localGeofence, [id]: { ...(localGeofence[id] || {}), sound } });
+
   // ── 토큰 자동 갱신 ──
   // 장시간 임무 중 토큰이 만료되면 백그라운드 위치 보고가 끊기므로, 만료 전에 미리 새 토큰을 받는다.
   // 화면이 꺼진 앱에서는 WebView 네트워크가 묶이므로 네이티브 HTTP 로 받는다.
@@ -483,6 +583,88 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       });
     return [...tacticalList, ...contacts];
   }, [tacticalList, objects]);
+
+  // ── 야전키트: HLZ 경사도 · Bloodhound 추적 · Geofence 경계 · 9-Line MEDEVAC ──
+  const hlzQueryPoint = medevacOpen ? medevac?.pickup ?? null : (fieldKitOpen && fieldKitTab === 'hlz' ? hlzPoint : null);
+  const hlzKey = hlzQueryPoint ? `${hlzQueryPoint.lat.toFixed(5)},${hlzQueryPoint.lon.toFixed(5)}` : '';
+  useEffect(() => {
+    if (!hlzQueryPoint || !hlzKey) return;
+    let alive = true;
+    const q = hlzQueryPoint;
+    setHlzState(prev => (prev && prev.key === hlzKey && prev.assessment ? prev : { key: hlzKey, loading: true, assessment: null }));
+    sampleHlz(q, demSampler)
+      .then(a => { if (alive) setHlzState({ key: hlzKey, loading: false, assessment: a }); })
+      .catch(() => { if (alive) setHlzState({ key: hlzKey, loading: false, assessment: analyzeHlzElevations(q, new Array(13).fill(null)) }); });
+    return () => { alive = false; };
+  }, [hlzKey, demSampler]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hlzCurrent = hlzState && hlzKey && hlzState.key === hlzKey ? hlzState : null;
+  const hlzAssessment = hlzCurrent?.assessment ?? null;
+  const hlzLoading = !!hlzKey && (!hlzCurrent || hlzCurrent.loading);
+
+  const bhDest = (() => {
+    if (!bloodhound) return null;
+    if (bloodhound.kind === 'target') {
+      const t = targets[bloodhound.id];
+      if (!t) return null;
+      return { lat: t.latitude, lon: t.longitude, label: targetLabel(t), speedKn: t.speed ?? 0, headingDeg: t.heading ?? null };
+    }
+    const pos = positions[bloodhound.id];
+    if (!pos) return null;
+    return { lat: pos.lat, lon: pos.lon, label: pos.callsign || pos.display_name, speedKn: (pos.speed ?? 0) * 1.94384, headingDeg: pos.heading ?? null };
+  })();
+  const selfLat = selfLL?.lat ?? null, selfLon = selfLL?.lon ?? null;
+  const selfSpeedKn = reference?.speed ?? 0, selfHeadingDeg = reference?.heading ?? null;
+  const bloodhoundInfo = useMemo(() => (
+    selfLat != null && selfLon != null && bhDest
+      ? computeBloodhound({ lat: selfLat, lon: selfLon }, { lat: bhDest.lat, lon: bhDest.lon }, {
+        targetSpeedKn: bhDest.speedKn, targetHeadingDeg: bhDest.headingDeg, selfSpeedKn, selfHeadingDeg,
+      })
+      : null
+  ), [selfLat, selfLon, bhDest?.lat, bhDest?.lon, bhDest?.speedKn, bhDest?.headingDeg, selfSpeedKn, selfHeadingDeg]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const geofenceRules = useMemo<GeofenceRule[]>(() => buildGeofenceRules(
+    Object.values(objects).map(o => ({ id: o.id, kind: o.kind, data: o.data as Record<string, unknown> })),
+    localGeofence,
+  ), [objects, localGeofence]);
+  const geofenceTracks = useMemo<GeofenceTrack[]>(() => {
+    const out: GeofenceTrack[] = [];
+    for (const t of summaryList) {
+      if (isOwnShip(t)) continue;
+      if (!['enemy', 'unidentified', 'danger'].includes(String(t.status || 'unidentified'))) continue;
+      out.push({ key: `t:${t.id}`, label: targetLabel(t), lat: t.latitude, lon: t.longitude, group: 'enemy' });
+    }
+    for (const f of friendlies) {
+      if (!Number.isFinite(f.lat) || !Number.isFinite(f.lon)) continue;
+      out.push({ key: `f:${f.id || `${f.label || 'f'}:${f.lat.toFixed(3)},${f.lon.toFixed(3)}`}`, label: f.label || '아군', lat: f.lat, lon: f.lon, group: 'friendly' });
+    }
+    return out;
+  }, [summaryList, friendlies]);
+
+  // 규칙·표적/팀원 좌표가 바뀔 때만 상태 전이를 판정한다 (중복 경보 방지)
+  useEffect(() => {
+    if (!geofenceRules.length) { geofencePrev.current = {}; return; }
+    const res = evaluateGeofences(geofenceRules, geofenceTracks, geofencePrev.current, Date.now());
+    geofencePrev.current = res.next;
+    if (!res.events.length) return;
+    setGeofenceEvents(prev => [...res.events, ...prev].slice(0, 8));
+    setGeofenceAlarmRules(prev => { const n = { ...prev }; for (const e of res.events) n[e.ruleId] = e.at; return n; });
+    for (const e of res.events) {
+      toast(e.message, e.transition === 'enter' ? 'bad' : 'warn', 7000);
+      if (e.sound) playGeofenceBeep(e.mode);
+    }
+  }, [geofenceRules, geofenceTracks]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const geofenceAlertSig = Object.entries(geofenceAlarmRules)
+    .filter(([, at]) => now - at < 60_000).map(([id]) => id).sort().join(',');
+  const fieldOverlay = useMemo<FieldOverlay | null>(() => {
+    const features: FieldOverlayFeature[] = [];
+    if (selfLat != null && selfLon != null && bhDest && bloodhoundInfo) {
+      features.push(...bloodhoundOverlay({ lat: selfLat, lon: selfLon }, { lat: bhDest.lat, lon: bhDest.lon }, bloodhoundInfo));
+    }
+    if (hlzAssessment && hlzQueryPoint && (fieldKitOpen || medevacOpen)) features.push(...hlzOverlayFeatures(hlzAssessment));
+    features.push(...geofenceOverlayFeatures(geofenceRules, geofenceAlertSig ? geofenceAlertSig.split(',') : []));
+    return features.length ? { features } : null;
+  }, [selfLat, selfLon, bhDest?.lat, bhDest?.lon, bloodhoundInfo, hlzAssessment, hlzQueryPoint, fieldKitOpen, medevacOpen, geofenceRules, geofenceAlertSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 전술 반경 작전구역(AO) 링: 20km
   const tacticalAo = useMemo(() => {
@@ -635,6 +817,8 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           { key: 'cas', label: '근접항공', icon: I.guide, onSelect: () => setSheet({ type: 'request', at: pt, initial: 'cas' }) },
           { key: 'resupply', label: '재보급', icon: I.detail, onSelect: () => setSheet({ type: 'request', at: pt, initial: 'resupply' }) },
         ] },
+      { key: 'medevac9', label: '9-Line 의무후송', icon: I.med, tone: 'danger', onSelect: () => openMedevac({ lat: pt[1], lon: pt[0] }) },
+      { key: 'hlz', label: 'HLZ 경사도 판정', icon: I.circle, onSelect: () => { openFieldKit('hlz', { point: { lat: pt[1], lon: pt[0] } }); map.current?.flyTo(pt[0], pt[1], 15); } },
       { key: 'fire', label: '화력·유도', icon: I.fires, tone: 'warn', children: [
         { key: 'cff', label: '화력요청(CFF) · 탄착', icon: I.fires, onSelect: () => openFire('cff', pointTarget(pt)) },
         { key: 'shift', label: '수정사격 (Shift)', icon: I.measure, onSelect: () => openFire('shift', pointTarget(pt)) },
@@ -669,6 +853,8 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
         { key: 'fire', label: '화력·유도', icon: I.fires, onSelect: () => openFire('cff', fireTargetOf(t)) },
         { key: 'lock', label: follow?.kind === 'target' && follow.id === t.id ? '고정 해제' : '추적 고정', icon: I.lock,
           onSelect: () => setFollow(f => (f?.kind === 'target' && f.id === t.id ? null : { kind: 'target', id: t.id })) },
+        { key: 'bloodhound', label: bloodhound?.kind === 'target' && bloodhound.id === t.id ? 'Bloodhound 해제' : 'Bloodhound 추적', icon: I.guide,
+          onSelect: () => toggleBloodhound('target', t.id) },
         routeItem({ kind: 'target', id: t.id }, [t.longitude, t.latitude]),
         trailItem(`t:${t.id}`, targetLabel(t)),
         trailItem('me', '내 위치', '내 이동궤적'),
@@ -701,6 +887,8 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           onSelect: () => setSheet({ type: 'object', draft: { kind: o.kind as DraftKind, geom: o.data.geom!, id: o.id, data: o.data, scope: o.scope } }),
         }] : []),
         ...(oc ? [routeItem({ kind: 'obj', id: o.id }, oc)] : []),
+        ...(o.kind === 'area' && shapeFromAreaObject({ id: o.id, kind: o.kind, data: o.data as Record<string, unknown> })
+          ? [{ key: 'geofence', label: '경계 감시 설정', icon: I.area, tone: 'warn' as const, onSelect: () => openFieldKit('geofence', { areaId: o.id }) }] : []),
         {
           key: 'del', label: '삭제', icon: I.del, tone: 'danger',
           onSelect: () => {
@@ -724,6 +912,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
         { key: 'msg', label: '교신', icon: I.msg, onSelect: () => setScreen('radio') },
         routeItem({ kind: 'pos', id: uid }, [p.lon, p.lat]),
         { key: 'lock', label: '지도 고정', icon: I.lock, onSelect: () => setFollow({ kind: 'pos', id: uid }) },
+        { key: 'bloodhound', label: bloodhound?.kind === 'pos' && bloodhound.id === uid ? 'Bloodhound 해제' : 'Bloodhound 추적', icon: I.guide, onSelect: () => toggleBloodhound('pos', uid) },
         trailItem(`p:${uid}`, p.callsign || p.display_name),
         { key: 'info', label: '위치 정보', icon: I.info, onSelect: () => toast(`${p.callsign || p.display_name} · MGRS ${mgrs(p.lat, p.lon, 5)} · ${age(p.t, Date.now())} 전 보고${p.accuracy ? ` · ±${p.accuracy}m` : ''}`, 'info', 6000) },
         { key: 'medevac', label: '후송 요청', icon: I.med, tone: 'danger', onSelect: () => setSheet({ type: 'request', at: [p.lon, p.lat], initial: 'medevac' }) },
@@ -762,6 +951,17 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const onPick = (pt: LngLat) => {
     if (!mode) return;
     if (mode.type === 'fire-pick') { applyFirePick(mode.field, pt); setMode(null); setFireOpen(true); return; }
+    if (mode.type === 'hlz-pick') {
+      setHlzPoint({ lat: pt[1], lon: pt[0] });
+      map.current?.flyTo(pt[0], pt[1], 15); // 반경 50m 원이 보이는 축적으로
+      setMode(null); setFieldKitTab('hlz'); setFieldKitOpen(true); return;
+    }
+    if (mode.type === 'medevac-pick') {
+      const pickup = { lat: pt[1], lon: pt[0] };
+      setMedevac(m => (m ? { ...m, pickup } : makeMedevacState({ pickup, radio: '' })));
+      map.current?.flyTo(pt[0], pt[1], Math.max(view.zoom, 14));
+      setMode(null); setMedevacOpen(true); return;
+    }
     if (mode.type === 'relocate') {
       // 재관측: 양식 없이 확인만 받고 바로 옮긴다 (양식이 뜨면 새 접촉 보고 작성으로 오해한다).
       // 취소하면 모드를 유지해 다른 곳을 다시 찍을 수 있다. 내용(인원·활동 등)은 '현황 업데이트'로 고친다.
@@ -893,7 +1093,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''} ${EMBED_ADMIN ? 'embed-admin' : ''}`}>
         <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} compass={compass} ao={tacticalAo} selectedId={selectedId}
           base={base} grid={grid} contours={contours} cctv={cctv} view3d={view3d} buildings={!!session.buildings} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
-          guideLine={navRoute ? null : guideLine} route={mapRoute} trail={screen === 'track' ? history : trailPts} positions={teamPositions} objects={mapObjects} fireOverlay={fireOverlay} now={now}
+          guideLine={navRoute ? null : guideLine} route={mapRoute} trail={screen === 'track' ? history : trailPts} positions={teamPositions} objects={mapObjects} fireOverlay={fireOverlay} fieldOverlay={fieldOverlay} now={now}
           draft={mode?.type === 'draw' ? { kind: mode.kind, pts: mode.pts } : mode?.type === 'uav' ? { kind: 'line', pts: mode.pts } : null} picking={picking}
           uavs={uavs}
           onPick={onPick}
@@ -922,6 +1122,17 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
             <div className={`fs-map-banner ${isDanger ? 'danger' : 'caution'}`} role="alert">
               <span className="fs-map-banner-tag">{isDanger ? '⚠ 화력 경고' : '⚠ 화력 주의'}</span>
               <span>{top.text}{fireWarnings.length > 1 ? ` 외 ${fireWarnings.length - 1}건` : ''}</span>
+            </div>
+          );
+        })()}
+        {geofenceEvents.length > 0 && (() => {
+          const top = geofenceEvents[0];
+          const danger = top.transition === 'enter';
+          return (
+            <div className={`gf-banner ${danger ? 'danger' : 'warn'}`} role="alert">
+              <span className="gf-banner-tag">{danger ? '⚠ 경계 침입' : '⚠ 경계 이탈'}</span>
+              <span>{top.message}{geofenceEvents.length > 1 ? ` 외 ${geofenceEvents.length - 1}건` : ''}</span>
+              <button type="button" className="btn" onClick={() => setGeofenceEvents([])}>확인</button>
             </div>
           );
         })()}
@@ -956,6 +1167,15 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
             onRequestAt={(type, t) => setSheet({ type: 'request', at: null, target: t, initial: type })}
             onOpenFire={() => openFire('cff', selected ? fireTargetOf(selected) : centerTarget())}
             onFireAt={t => openFire('cff', fireTargetOf(t))}
+            onOpenField={() => openFieldKit(fieldKitTab)}
+            onOpenMedevac={() => openMedevac(selfLL)}
+            bloodhoundId={bloodhound?.kind === 'target' ? bloodhound.id : null}
+            onBloodhound={t => toggleBloodhound('target', t.id)}
+            bloodhoundBadge={bhDest && bloodhoundInfo ? {
+              label: bhDest.label, bearingText: bloodhoundInfo.bearingText, distanceText: bloodhoundInfo.distanceText,
+              etaText: bloodhoundInfo.etaS != null ? `ETA ${bloodhoundInfo.etaText}` : bloodhoundInfo.closingMps < -0.05 ? '멀어짐' : '접근 없음',
+            } : null}
+            onBloodhoundOff={() => setBloodhound(null)}
             onTaskAt={t => setSheet({ type: 'task', targetId: t.id })}
             onOpenTask={openTask}
             onReportAt={reportAtTarget}
@@ -1009,6 +1229,14 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
               <button type="button" className={`mc-3d ${fireOpen ? 'on' : ''}`} onClick={() => openFire('cff', selected ? fireTargetOf(selected) : centerTarget())}
                 aria-pressed={fireOpen} aria-label="화력·유도" title="화력·유도: CFF·수정사격·유도(IP/Lead)·LOS·NFA/RFA">
                 <span>화력</span>
+              </button>
+              <button type="button" className={`mc-3d ${fieldKitOpen ? 'on' : ''}`} onClick={() => openFieldKit(fieldKitTab)}
+                aria-pressed={fieldKitOpen} aria-label="야전키트" title="야전키트: HLZ 경사도·Bloodhound 추적·Geofence 경계">
+                <span>야전</span>
+              </button>
+              <button type="button" className="mc-3d" onClick={() => openMedevac(selfLL)}
+                aria-label="9-Line 의무후송" title="9-Line MEDEVAC 의무후송 전문">
+                <span>9L</span>
               </button>
               <button
                 type="button"
@@ -1069,6 +1297,16 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
                 <span><b>화력·유도</b> · {FIRE_PICK_KO[mode.field]} 지점을 지도에서 누르세요</span>
                 {geo.fix && <button type="button" className="btn" onClick={() => onPick([geo.fix!.lon, geo.fix!.lat])}>내 위치</button>}
               </>
+            ) : mode.type === 'hlz-pick' ? (
+              <>
+                <span><b>야전키트 · HLZ 경사도</b> · 착륙지 후보 지점을 지도에서 누르세요 (반경 50m 판정)</span>
+                {geo.fix && <button type="button" className="btn" onClick={() => onPick([geo.fix!.lon, geo.fix!.lat])}>내 위치</button>}
+              </>
+            ) : mode.type === 'medevac-pick' ? (
+              <>
+                <span><b>9-Line MEDEVAC</b> · L1 픽업 지점을 지도에서 누르세요</span>
+                {geo.fix && <button type="button" className="btn" onClick={() => onPick([geo.fix!.lon, geo.fix!.lat])}>내 위치</button>}
+              </>
             ) : mode.type === 'relocate' ? (
               <>
                 <span>지도를 눌러 <b>{objects[mode.id]?.data.tn ? String(objects[mode.id].data.tn) : '표적'} 새 위치</b>를 정하세요 (재관측)</span>
@@ -1092,7 +1330,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
                 <button type="button" className="btn btn-primary" onClick={finishDraw}>완료</button>
               </>
             )}
-            <button type="button" className="btn" onClick={() => { const m = mode; setMode(null); if (m.type === 'fire-pick') setFireOpen(true); }}>취소</button>
+            <button type="button" className="btn" onClick={() => { const m = mode; setMode(null); if (m.type === 'fire-pick') setFireOpen(true); else if (m.type === 'hlz-pick') setFieldKitOpen(true); else if (m.type === 'medevac-pick') setMedevacOpen(true); }}>취소</button>
           </div>
         )}
 
@@ -1157,6 +1395,48 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           />
         )}
 
+        {fieldKitOpen && (
+          <FieldKitSheet
+            tab={fieldKitTab}
+            onTab={t => { setFieldKitTab(t); if (t !== 'geofence') setFocusAreaId(null); }}
+            onClose={() => { setFieldKitOpen(false); setFocusAreaId(null); }}
+            self={selfLL}
+            hlzPoint={hlzPoint}
+            onHlzPoint={pt => { setHlzPoint(pt); if (pt) map.current?.flyTo(pt.lon, pt.lat, Math.max(view.zoom, 15)); }}
+            hlz={fieldKitTab === 'hlz' ? hlzAssessment : null}
+            hlzLoading={fieldKitTab === 'hlz' && hlzLoading}
+            onRequestPick={() => { setFieldKitOpen(false); setMode({ type: 'hlz-pick' }); }}
+            onFocus={pt => map.current?.easeTo(pt.lon, pt.lat)}
+            onShareHlz={shareHlz}
+            onMedevac={pt => {
+              // 작성 중이던 9-Line 이 있으면 그 내용을 이어서 연다
+              if (medevac) { setMedevac({ ...medevac, pickup: pt ?? medevac.pickup }); setMedevacOpen(true); setFieldKitOpen(false); setMode(null); setScreen('map'); }
+              else openMedevac(pt);
+            }}
+            bloodhound={bloodhound}
+            bloodhoundName={bhDest?.label || ''}
+            bloodhoundInfo={bloodhoundInfo}
+            onBloodhound={(kind, id) => toggleBloodhound(kind, id)}
+            localRules={localGeofence}
+            rules={geofenceRules}
+            onGeofenceMode={setGeofenceMode}
+            onGeofenceSound={setGeofenceSound}
+            focusAreaId={focusAreaId}
+          />
+        )}
+        {medevac && medevacOpen && (
+          <MedevacSheet
+            state={medevac}
+            onChange={setMedevac}
+            onClose={() => setMedevacOpen(false)}
+            onRequestPick={() => { setMedevacOpen(false); setMode({ type: 'medevac-pick' }); }}
+            onFocus={pt => map.current?.easeTo(pt.lon, pt.lat)}
+            self={selfLL}
+            hlz={hlzAssessment}
+            hlzLoading={hlzLoading}
+            onOpenHlz={pt => { setFieldKitTab('hlz'); setHlzPoint(pt); map.current?.flyTo(pt.lon, pt.lat, Math.max(view.zoom, 15)); setFieldKitOpen(true); setMedevacOpen(false); }}
+          />
+        )}
         {radial && <RadialMenu {...radial} onClose={() => setRadial(null)} />}
         {sheet?.type === 'object' && <ObjectSheet draft={sheet.draft} onClose={() => setSheet(null)} />}
         {sheet?.type === 'request' && <RequestSheet at={sheet.at} target={sheet.target} initial={sheet.initial} mission={sheet.mission} onClose={() => setSheet(null)} />}
