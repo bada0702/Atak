@@ -737,10 +737,55 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 .ptt-incoming { flex-shrink: 0; font-size: 11px; padding: 4px 8px; border-radius: 4px; background: rgba(255, 159, 26, 0.12); color: #ffcf8a; }
 .ptt-incoming.tx { background: rgba(224, 36, 36, 0.14); color: #ff9a9a; }
 
-/* ── 지도 위 플로팅 PTT ── */
-.ptt-dock { position: absolute; z-index: 9; right: calc(var(--hud-r) + 58px); bottom: calc(var(--hud-b) + 54px); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none;
-  transition: right 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), bottom 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* ── 지도 위 접이식 미니 PTT ──
+   지도 좌측 FS '화력·유도' 알약 바로 아래에 작은 알약 하나만 둔다. 예전처럼 지도 한복판을
+   큰 원형 버튼과 채널 칩으로 가리지 않는다. 펼친 패널도 이 자리에서 아래로만 열린다.
+   (오른쪽 지도 조작 기둥·OWN 카드·세로 화면 SITREP 알약과 겹치지 않게 폭을 제한한다.) */
+.ptt-dock { position: absolute; z-index: 9; left: calc(var(--dial) + 4px); top: calc(var(--gap) + var(--safe-t) + 158px);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
 .ptt-dock > * { pointer-events: auto; }
+@media (orientation: portrait) {
+  /* 세로 화면: FS 알약 아래·SITREP 알약(y 148~180) 아래에서 시작해 가로로 겹치지 않는다 */
+  .ptt-dock { top: calc(var(--gap) + var(--safe-t) + 178px); }
+}
+.ptt-pill { display: inline-flex; align-items: center; gap: 5px; max-width: min(220px, calc(100vw - var(--dial) - 20px)); height: 34px; padding: 0 12px; border-radius: 17px;
+  font-family: var(--mono); font-size: 11px; line-height: 1; color: #fff; white-space: nowrap;
+  background: var(--hud-bg, rgba(10, 13, 16, 0.7)); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  border: 1px solid var(--line-strong); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.ptt-pill b { font-weight: 700; letter-spacing: 0.04em; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ptt-pill-net { min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: 0.9; }
+.ptt-pill-sub { flex: none; font-size: 10px; opacity: 0.85; }
+.ptt-pill-caret { flex: none; font-size: 9px; opacity: 0.7; }
+.ptt-pill.open { border-color: rgb(var(--accent-rgb) / 0.85); }
+.ptt-pill:active { filter: brightness(0.9); }
+.ptt-pill.tx { background: rgba(224, 36, 36, 0.85); border-color: #ff6b6b; animation: ptt-tx-pulse 1s infinite; }
+.ptt-pill.tx .ptt-pill-dot { color: #fff; animation: ptt-start-blink 0.8s infinite; }
+.ptt-pill.rx { background: rgba(255, 159, 26, 0.42); border-color: #ff9f1a; animation: ptt-rx-pulse 1s infinite; }
+.ptt-pill.rx b { max-width: 110px; }
+.ptt-pill.starting { border-color: #ffd23f; animation: ptt-start-blink 0.5s infinite; }
+
+/* 펼친 메뉴 패널 */
+.ptt-panel { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 8px; border-radius: 14px;
+  width: min(236px, calc(100vw - var(--dial) - 100px)); max-width: calc(100vw - var(--dial) - 20px);
+  background: var(--hud-bg, rgba(10, 13, 16, 0.72)); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  border: 1px solid var(--line-strong); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45); }
+.ptt-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px 0 4px; }
+.ptt-panel-title { min-width: 0; font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptt-panel-title em { font-style: normal; opacity: 0.75; }
+.ptt-collapse { flex: none; height: 24px; padding: 0 9px; border-radius: 12px; font-family: var(--mono); font-size: 10px; color: #fff;
+  background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line-strong); }
+.ptt-collapse:active { filter: brightness(0.85); }
+.ptt-panel .ptt-chips { max-width: 100%; }
+.ptt-panel .ptt-fab { width: 68px; height: 68px; }
+.ptt-panel .ptt-fab b { font-size: 16px; }
+.ptt-panel .ptt-fab small { max-width: 56px; }
+.ptt-panel .ptt-side { height: 40px; }
+.ptt-panel .ptt-controls { justify-content: center; }
+.ptt-panel .ptt-speaker { align-self: flex-start; max-width: 100%; overflow: hidden; }
+.ptt-panel .ptt-unlock { align-self: flex-start; }
+/* 가로 화면(높이 560px 이하): 펼친 패널이 왼쪽 아래 SOS 버튼·OWN 카드 위에서 끝나도록 촘촘히 접는다.
+   내용이 더 길어지면(수신 화자·스피커 잠금 버튼) SOS 를 덮지 않고 패널 안에서만 스크롤된다. */
 .ptt-controls { display: flex; align-items: center; gap: 8px; }
 .ptt-fab { width: 86px; height: 86px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 6px; flex-shrink: 0;
   font-family: var(--mono); color: #fff; background: var(--hud-bg, rgba(10, 13, 16, 0.7)); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
@@ -772,6 +817,17 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
   .ptt-fab b { font-size: 16px; }
   .ptt-fab small { max-width: 56px; }
   .ptt-side { height: 38px; }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .ptt-panel { gap: 4px; padding: 6px; max-height: calc(100vh - 256px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .ptt-collapse { height: 22px; padding: 0 8px; }
+  .ptt-chip { height: 26px; padding: 0 8px; }
+  .ptt-panel .ptt-fab { width: 48px; height: 48px; }
+  .ptt-panel .ptt-fab b { font-size: 13px; }
+  .ptt-panel .ptt-fab small { max-width: 40px; font-size: 8px; }
+  .ptt-panel .ptt-side { height: 34px; min-width: 38px; padding: 0 6px; font-size: 9px; }
+  .ptt-panel .ptt-speaker { padding: 3px 8px; font-size: 10px; }
+  .ptt-panel .ptt-unlock { min-height: 28px; padding: 0 10px; font-size: 10px; }
 }
 
 /* ── 요청·보고 ── */
