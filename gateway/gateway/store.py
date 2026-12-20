@@ -9,6 +9,7 @@
 import json
 import re
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -136,6 +137,11 @@ CREATE TABLE IF NOT EXISTS files (
     mime TEXT NOT NULL,
     size INTEGER NOT NULL,
     created_at TEXT NOT NULL
+);
+-- 토큰 회전(갱신)으로 폐기한 개별 토큰. 로그아웃·비밀번호 변경은 users.token_version 으로 전부 폐기한다.
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    jti TEXT PRIMARY KEY,
+    exp INTEGER NOT NULL
 );
 -- 사용자 교신망: 비밀번호로 참가, 교신은 참여자에게만 전달
 CREATE TABLE IF NOT EXISTS nets (
@@ -426,6 +432,21 @@ class Store:
         return self._update_user(username, 'UPDATE users SET token_version = token_version + 1, tokens_revoked_at=?'
                                            ' WHERE username=?', (now_iso(),))
 
+    def revoke_token(self, jti: str, exp: int) -> None:
+        """토큰 하나만 폐기한다 (갱신 회전). 만료된 기록은 함께 정리한다."""
+        if not jti:
+            return
+        now = int(time.time())
+        with self._conn() as c:
+            c.execute('INSERT OR REPLACE INTO revoked_tokens (jti, exp) VALUES (?,?)', (jti, int(exp or 0)))
+            c.execute('DELETE FROM revoked_tokens WHERE exp <= ?', (now,))
+
+    def is_token_revoked(self, jti: str | None) -> bool:
+        if not jti:
+            return False
+        with self._conn() as c:
+            return c.execute('SELECT 1 FROM revoked_tokens WHERE jti=? AND exp > ?', (jti, int(time.time()))).fetchone() is not None
+
     def mark_token_issued(self, user_id: str, ttl_s: int) -> None:
         """토큰 발급 기록. 만료 시각은 발급 때 정해지므로(유효기간 설정이 나중에 바뀌어도) 그때 값으로 남긴다."""
         now = datetime.now(timezone.utc)
@@ -649,16 +670,21 @@ class Store:
                 changed = True
         return self.get_object(obj_id), changed
 
-    def relay_object(self, actor: dict, obj_id: str, kind: str, data: dict, scope: str, author_id: str) -> tuple[dict, bool]:
+    def relay_object(self, actor: dict, obj_id: str, kind: str, data: dict, scope: str) -> tuple[dict, bool]:
         """근거리(블루투스 등)로 받은 팀원 표적을 대신 올린다.
-        원작성자가 나중에 접속해 고칠 수 있도록 작성자를 원래 사람으로 두고,
+
+        작성자는 언제나 인증된 토큰의 주체(actor)다. 요청 본문이 주장하는 author_id 는 믿지 않는다
+        (그 값을 믿으면 아무 대원이나 관리자·타 대대 명의로 보고를 만들 수 있다).
+        원래 올린 사람은 data.relay 에 남지만(서버가 강제로 기록) 신원 보증은 아니다.
         서버에 이미 있으면 (원작성자가 먼저 올렸거나 더 새 판이 있으므로) 덮어쓰지 않는다."""
         if kind not in RELAY_KINDS:
             raise StoreError(f'중계할 수 있는 종류는 {RELAY_KINDS} 입니다')
         _check_id(obj_id)
         if (cur := self.get_object(obj_id)) is not None:  # 흔한 경우를 먼저 거른다 (최종 판단은 트랜잭션 안에서)
+            if not self.visible(actor, cur):  # 남의 제대 전용 객체의 존재·내용을 중계 응답으로 흘리지 않는다
+                raise Forbidden('이 객체를 볼 수 없습니다')
             return cur, False
-        return self.put_object(self.get_user(author_id) or actor, obj_id, kind, data, scope, create_only=True, relayed_by=actor)
+        return self.put_object(actor, obj_id, kind, data, scope, create_only=True, relayed_by=actor)
 
     def delete_object(self, actor: dict, obj_id: str) -> dict | None:
         with self._conn() as c:
@@ -1046,6 +1072,19 @@ class Store:
         with self._conn() as c:
             row = c.execute('SELECT * FROM files WHERE id=?', (fid,)).fetchone()
         return dict(row) if row else None
+
+    def can_read_file(self, viewer: dict, fid: str) -> bool:
+        """첨부 접근: 올린 사람·관리자, 또는 이 파일을 참조하는 보이는 객체의 열람자만."""
+        rec = self.get_file(fid)
+        if not rec:
+            return False
+        if rec['author_id'] == viewer['id'] or viewer['role'] == 'admin':
+            return True
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM objects WHERE deleted=0 AND\n"
+                             " (json_extract(data, '$.file.id')=? OR json_extract(data, '$.file.url')=?)",
+                             (fid, f'/api/files/{fid}')).fetchall()
+        return any(self.visible(viewer, _obj(r)) for r in rows)
 
 
 def net_of(channel) -> str | None:

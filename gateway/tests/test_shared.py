@@ -1,7 +1,8 @@
 """팀 공유(위치·객체·요청·비상·교신), 첨부 파일, 권한."""
 import io
 
-from test_app import auth_header, env, login  # noqa: F401  (pytest 픽스처 재사용)
+from gateway.auth import hash_password
+from test_app import PASSWORD, auth_header, env, login  # noqa: F401  (pytest 픽스처 재사용)
 
 POINT = {'type': 'Point', 'coordinates': [125.95, 37.42]}
 
@@ -155,3 +156,27 @@ def test_team_management_permissions(env):
     assert env.delete(f"/api/team/members/{k3['id']}", headers=leader).status_code == 403
     assert env.post(f"/api/team/members/{added['id']}/revoke", headers=leader).status_code == 200
     assert env.delete(f"/api/team/members/{added['id']}", headers=leader).status_code == 200
+
+def test_file_access_requires_uploader_or_visible_reference(env):
+    """H4: 첨부는 올린 사람·관리자, 또는 이 파일을 참조하는 보이는 객체의 열람자만 받는다."""
+    k2, k3 = auth_header(env, 'k2'), auth_header(env, 'k3')
+    jpeg = b'\xff\xd8\xff\xe0' + b'0' * 64
+    up = env.post('/api/files', files={'file': ('a.jpg', io.BytesIO(jpeg), 'image/jpeg')}, headers=k2).json()
+    fid, url = up['id'], up['url']
+    assert env.get(url, headers=k2).status_code == 200   # 업로더 본인
+    assert env.get(url, headers=k3).status_code == 403   # 다른 제대
+    geom = {'type': 'Point', 'coordinates': [125.95, 37.42]}
+    # K2 전용 객체에만 참조된 파일은 k3 가 못 본다
+    env.put('/api/objects/m-k2file', headers=k2, json={'kind': 'marker', 'scope': 'unit', 'data': {'geom': geom, 'file': up}})
+    assert env.get(url, headers=k3).status_code == 403
+    # 전체 공개 객체가 참조하면 볼 수 있는 사람은 받는다
+    env.put('/api/objects/m-allfile', headers=k2, json={'kind': 'marker', 'scope': 'all', 'data': {'geom': geom, 'file': up}})
+    assert env.get(url, headers=k3).status_code == 200
+    # 참조 객체가 지워지면 다시 막힌다
+    env.delete('/api/objects/m-allfile', headers=k2)
+    assert env.get(url, headers=k3).status_code == 403
+    # 관리자는 받는다
+    env.store.add_user('boss', '관리자', 'FLAG', hash_password(PASSWORD), '지휘관', 'admin')
+    assert env.get(url, headers=auth_header(env, 'boss')).status_code == 200
+    # 없는 파일은 404 (권한 검사 전에)
+    assert env.get('/api/files/' + 'a' * 32, headers=k3).status_code == 404

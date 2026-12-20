@@ -13,9 +13,10 @@
 start.bat        # ATHENA Mobile 게이트웨이 및 브라우저 실행 (ATHENA v4 본체는 실행하지 않고 연동 대기)
 stop.bat         # ATHENA Mobile 게이트웨이 종료
 ```
-- **로그인 계정** (데모 편성 · 실제 운용 전 비밀번호를 바꾸세요: `python -m gateway.admin passwd --username admin`):
+- **로그인 계정** (기본 비밀번호 없음 — DB 를 처음 만들 때 `start.sh`/`start.bat` 이 무작위 16자 초기 비밀번호를 만들어 화면에 **한 번만** 표시합니다):
   - `admin` : 관리자 / 기함 지휘통제
   - `haesong`, `k2`, `k3` : 지휘자
+  - 로그인 후 반드시 비밀번호를 바꾸세요: `python -m gateway.admin passwd --username admin`
   - 역할 변경: `python -m gateway.admin set-role --username admin --role admin` (대원 member · 지휘자 leader · 관리자 admin)
 - 스마트폰 접속: `https://<PC_IP>:5101/` (GPS 연동을 위해 HTTPS. `start.sh` 가 게이트웨이 전용 CA 로 인증서를 자동 발급)
 - ATHENA v4 연동: `https://127.0.0.1:5001` (ATHENA v4 본체가 켜지면 자동으로 실시간 실제 데이터 수신)
@@ -24,7 +25,8 @@ stop.bat         # ATHENA Mobile 게이트웨이 종료
 ```bash
 cd gateway
 pip install -r requirements-dev.txt      # ATHENA venv 를 써도 됩니다
-python -m gateway.admin seed-demo         # 데모 편성(기함 해송·K-2·K-3·해병 수색소대·해안경계 중대)과 계정, 비밀번호 입력
+python -m gateway.admin seed-demo --random-password  # 데모 편성과 계정, 무작위 초기 비밀번호를 한 번만 출력
+python -m gateway.admin seed-demo         # (직접 정할 비밀번호는 8자 이상)
 # 또는 직접 편성
 python -m gateway.admin add-unit --id K2 --name "고속정 K-2" --echelon vessel --callsign "갈매기 1" --ao 37.40,125.97,30
 python -m gateway.admin add-user --username k2 --name "K-2 정장" --unit K2 --role leader
@@ -61,15 +63,16 @@ cd app && npm run dev                                          # http://localhos
 | `ATHENA_URL` | `https://127.0.0.1:5001` | ATHENA 본체 주소 |
 | `ATHENA_VERIFY_TLS` | `0` | ATHENA 인증서 검증 (자체 서명이면 0) |
 | `MOBILE_DATA_DIR` | `gateway/data` | 계정 DB, 서명 키, 타일 캐시 |
-| `MOBILE_TOKEN_TTL_HOURS` | `12` | 로그인 유지 시간 |
+| `MOBILE_TOKEN_TTL_HOURS` | `12` | 로그인 유지 시간 (관리자 설정 허용 범위 1~72시간, 갱신 때마다 이전 토큰 폐기) |
 | `MOBILE_TLS_CERT` / `MOBILE_TLS_KEY` | 없음 | HTTPS 인증서 |
-| `OLLAMA_URL` | `http://127.0.0.1:11434` | AI 참모가 묻는 Ollama 주소. 빈 값이면 AI 없이 상황 요약만 |
+| `OLLAMA_URL` | `http://127.0.0.1:11434` | AI 참모가 묻는 Ollama 주소. 빈 값이면 AI 없이 상황 요약만. `localhost`·로컬/사설 IP 만 허용 |
 | `MOBILE_AI_MODEL` | `OLLAMA_MODEL` 또는 `exaone3.5:2.4b` | AI 참모 모델. 자료가 밖으로 나가는 `*-cloud` 모델은 쓰지 마세요 |
 | `MOBILE_AI_TIMEOUT_S` | `90` | AI 답을 기다리는 최대 시간 |
 | `MOBILE_DEM_DIR` | `<ATHENA v4>/map/bathymetry` | 고도 격자 폴더. GEBCO `depth_i16.bin/.json`(약 460m) + `glo30/`(Copernicus 30m, 있으면 우선 — 등고선·3D) |
 | `MOBILE_BUILDINGS_FILE` | `<MOBILE_DEM_DIR>/buildings.mbtiles` | 3D 건물 타일(국가 건물 자료). 없으면 3D 건물은 OSM 자료로 그림 |
 | `MOBILE_TRAIL_DAYS` | `30` | 이동궤적을 게이트웨이 DB(`trail` 테이블)에 남겨 두는 기간(일) |
 | `ITS_API_KEY` | 없음 | 공공 CCTV(국가교통정보센터 오픈API) 인증키. `gateway/.env` 에 `ITS_API_KEY=...` 로 두어도 됨 (커밋 금지). 인터넷 필요 |
+| `MOBILE_ALLOW_EXTERNAL_APIS` | `0` | `1` 이면 기상(Open-Meteo)·CCTV(ITS) 외부 호출을 허용. 기본은 꺼짐(폐쇄망/OPSEC — 대원 위치 등이 외부로 나가지 않음) |
 
 ### 지형도 고도 자료 준비 (등고선)
 지형도 바탕의 등고선은 30m 고도 자료(Copernicus GLO-30)가 있어야 제대로 나옵니다. 없으면 GEBCO(약 460m)로 그려져 거의 평평합니다.
@@ -115,8 +118,10 @@ python -m gateway.admin disable --username k2   # 계정 정지
   - 서명 키(`~/.athena/athena-release.jks`)와 비밀번호는 따로 백업한다. 잃어버리면 설치된 앱을 업데이트할 수 없다.
 - 게이트웨이 주소: 앱을 처음 켤 때 입력한다. 접속이 안 되면 [다시 시도] / [주소 변경] 창이 뜨고, **설정 → 화면·통신 → 게이트웨이 주소** 에서도 바꿀 수 있다. 주소를 바꾸면 다시 로그인한다.
 - 게이트웨이 IP 가 바뀌면 `./start.sh` 로 다시 켜기만 하면 된다 (켤 때마다 지금 IP 로 인증서를 새로 발급). APK 는 다시 빌드하지 않는다.
+- APK 는 기본으로 WebView 접속 호스트가 인증서 SAN(IP·DNS)에 있고 저장된 게이트웨이 호스트와 같은지 검증한다. DDNS·도메인으로도 접속하려면 게이트웨이를 받을 때 `MOBILE_TLS_HOSTNAMES=atak.example.com ./start.sh` 처럼 DNS 이름을 넣어 인증서를 다시 발급하세요.
+- 꼭 필요한 경우에만 `GATEWAY_ALLOW_ANY_HOST=1 ./build_apk.sh` 로 호스트 이름 검증을 끌 수 있다 (권장하지 않음 — CA 키가 새면 어떤 주소의 위조 게이트웨이도 구별할 수 없다).
 - 주의
-  - 앱은 게이트웨이 PC 자신의 IP 로 접속해야 한다. 공유기 포트포워딩·공인 IP 처럼 인증서에 없는 주소로 접속하면 화면은 열리지만 화면이 꺼진 동안의 위치 보고가 실패한다.
+  - 앱은 게이트웨이 PC 자신의 IP 로 접속해야 한다. 공유기 포트포워딩·공인 IP 처럼 인증서에 없는 주소로 접속하면 화면이 차단되고, 화면이 꺼진 동안의 위치 보고도 실패한다.
   - CA 개인키(`gateway/data/certs/ca-key.pem`)가 새면 앱의 HTTPS 를 가로챌 수 있다. 게이트웨이 PC 의 권한 관리를 철저히 한다.
   - PC 브라우저의 인증서 경고를 없애려면 `ca.pem` 을 브라우저(또는 OS)의 신뢰할 수 있는 루트 인증서로 설치한다.
 

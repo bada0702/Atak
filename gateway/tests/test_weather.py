@@ -1,3 +1,6 @@
+import asyncio
+
+import httpx
 import pytest
 
 from gateway import weather
@@ -37,3 +40,27 @@ def test_coordinates_are_coarsened_before_leaving_gateway():
 @pytest.mark.parametrize('hs,state', [(0, 0), (0.05, 1), (0.4, 2), (1.0, 3), (2.0, 4), (3.5, 5), (5, 6), (8, 7), (12, 8)])
 def test_sea_state(hs, state):
     assert weather.sea_state(hs) == state
+
+def test_external_api_is_off_by_default():
+    """H8: 기본(MOBILE_ALLOW_EXTERNAL_APIS=0)에는 Open-Meteo 를 부르지 않고 위치를 밖으로 보내지 않는다."""
+    class Boom:
+        calls = 0
+
+        async def get(self, *a, **k):
+            Boom.calls += 1
+            raise AssertionError('외부 호출이 일어나면 안 된다')
+
+    got = asyncio.run(weather.Weather().get(Boom(), 37.5, 126.0))
+    assert got['live'] is False and 'MOBILE_ALLOW_EXTERNAL_APIS' in got['error'] and Boom.calls == 0
+
+
+def test_external_api_flag_allows_call():
+    class Fake:
+        calls = 0
+
+        async def get(self, *a, **k):
+            Fake.calls += 1
+            raise httpx.ConnectError('offline')
+
+    got = asyncio.run(weather.Weather(allow_external=True).get(Fake(), 37.5, 126.0))
+    assert Fake.calls == 2 and got['live'] is False

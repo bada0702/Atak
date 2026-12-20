@@ -3,6 +3,7 @@ package com.athena.mobile;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Build;
@@ -49,18 +50,28 @@ public class MainActivity extends BridgeActivity {
         bridge.getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
 
         // 게이트웨이는 전용 CA 가 발급한 인증서를 쓴다. WebView 는 network_security_config 를 따르지 않으므로 여기서 확인한다.
-        // 주소(호스트) 일치는 보지 않는다 — 주소는 사용자가 정하고, 인증서가 우리 CA 서명인지가 신뢰의 근거다.
+        // ① 우리 CA 서명·유효기간·serverAuth ② 접속 호스트가 저장된 게이트웨이 호스트와 같고
+        // ③ 그 호스트가 인증서 SAN(IP·DNS)에 있음을 모두 확인한다.
+        // 호스트 검증을 끄려면 빌드 때 GATEWAY_ALLOW_ANY_HOST=1 을 준 경우에만 허용한다(명시적 설정).
         ca = loadCa();
         bridge.setWebViewClient(new BridgeWebViewClient(bridge) {
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-                if (CaCheck.signedBy(x509(error.getCertificate()), ca, new Date())) {
+                X509Certificate leaf = x509(error.getCertificate());
+                String target = error.getUrl();
+                String host = target != null ? Uri.parse(target).getHost() : null;
+                String expected = url != null ? Uri.parse(url).getHost() : null;
+                boolean sameGateway = host != null && expected != null && host.equalsIgnoreCase(expected);
+                boolean certOk = allowAnyHost()
+                        ? CaCheck.signedBy(leaf, ca, new Date())
+                        : CaCheck.signedBy(leaf, ca, new Date(), host);
+                if (sameGateway && certOk) {
                     handler.proceed();
                     return;
                 }
                 handler.cancel();
-                if (url != null && error.getUrl() != null && error.getUrl().startsWith(url)) {
-                    showConnectError(url, "게이트웨이 인증서를 확인할 수 없습니다");
+                if (url != null && target != null && target.startsWith(url)) {
+                    showConnectError(url, "게이트웨이 인증서 또는 호스트 이름을 확인할 수 없습니다");
                 }
             }
 
@@ -150,6 +161,17 @@ public class MainActivity extends BridgeActivity {
             return (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(der));
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /** build_apk.sh 가 넣은 gateway_allow_any_host=1 이면 호스트 이름 검증을 끈다(기본은 켜짐). */
+    private boolean allowAnyHost() {
+        int id = getResources().getIdentifier("gateway_allow_any_host", "string", getPackageName());
+        if (id == 0) return false;
+        try {
+            return "1".equals(getString(id).trim());
+        } catch (Exception e) {
+            return false;
         }
     }
 

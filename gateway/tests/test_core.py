@@ -17,7 +17,10 @@ def test_password_hash_roundtrip():
 def test_token_rejects_tampering_and_expiry():
     signer = auth.TokenSigner(b'k' * 32, ttl_s=60)
     token = signer.issue('u1', 3, now=1000)
-    assert signer.verify(token, now=1030) == {'sub': 'u1', 'ver': 3, 'exp': 1060}
+    payload = signer.verify(token, now=1030)
+    assert payload['sub'] == 'u1' and payload['ver'] == 3 and payload['exp'] == 1060
+    assert isinstance(payload['jti'], str) and len(payload['jti']) >= 8  # 토큰마다 다른 식별자 (회전 폐기용)
+    assert signer.issue('u1', 3, now=1000) != token
     assert signer.verify(token, now=1061) is None
     body, sig = token.split('.')
     assert signer.verify(body + '.' + sig[:-1] + ('A' if sig[-1] != 'A' else 'B'), now=1030) is None
@@ -152,3 +155,35 @@ def test_target_first_seen_is_kept_while_target_stays():
     book.delete('a')
     book.replace_all([{'id': 'b', 'latitude': 2, 'longitude': 2}])
     assert 'a' not in book._first_seen  # 사라진 표적의 기록은 쌓아 두지 않는다
+
+# ── 설정 (H8) ──
+def test_external_apis_are_off_by_default(monkeypatch):
+    from gateway.config import load
+    monkeypatch.delenv('MOBILE_ALLOW_EXTERNAL_APIS', raising=False)
+    monkeypatch.setenv('MOBILE_DEM_DIR', '/tmp/dem')
+    assert load().allow_external_apis is False
+    monkeypatch.setenv('MOBILE_ALLOW_EXTERNAL_APIS', '1')
+    assert load().allow_external_apis is True
+
+
+def test_ai_url_must_be_local_or_private():
+    from gateway import athena_config
+    for ok in ('http://127.0.0.1:11434', 'http://localhost:11434', 'http://10.1.2.3:11434',
+               'http://172.16.0.5:11434', 'http://192.168.1.20:11434', 'http://[::1]:11434', ''):
+        assert athena_config.validate({'ollama_url': ok})['ollama_url'] == ok
+    for bad in ('http://8.8.8.8:11434', 'https://cloud.example.com', 'http://169.254.169.254',
+                'http://0.0.0.0:11434', 'http://100.64.0.1:11434', 'http://user:pw@127.0.0.1:11434'):
+        with pytest.raises(athena_config.ConfigError):
+            athena_config.validate({'ollama_url': bad})
+
+
+def test_admin_seed_demo_rejects_short_password_and_random_password_works(tmp_path, monkeypatch):
+    import io as _io
+    from gateway import admin
+    monkeypatch.setenv('MOBILE_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('MOBILE_DEM_DIR', str(tmp_path))
+    monkeypatch.setattr('sys.stdin', _io.StringIO('short\n'))
+    assert admin.main(['seed-demo', '--password-stdin']) == 1
+    monkeypatch.setattr('sys.stdin', _io.StringIO('long-enough-pw\n'))
+    assert admin.main(['seed-demo', '--password-stdin']) == 0
+    assert len(admin.random_password()) == 16 and admin.random_password() != admin.random_password()

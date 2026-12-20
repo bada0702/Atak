@@ -55,14 +55,17 @@ fi
 [ -d "$V4" ] && export ATHENA_V4_DIR="$V4"
 
 # 2. 모바일 게이트웨이 DB 및 admin 계정 확인
+GENERATED_PW=""
 if [ -f "$GW/data/mobile.db" ]; then
     echo "[2/4] 모바일 데이터베이스 확인 완료"
 else
     echo "[2/4] 모바일 데이터베이스가 없습니다. 계정을 초기화합니다..."
-    if (cd "$GW" && echo admin | "$PY" -m gateway.admin seed-demo --password-stdin >/dev/null 2>&1); then
-        echo "       계정 생성 완료 [admin / admin]"
+    # 기본 비밀번호(admin/admin)를 쓰지 않는다 — 무작위 16자 초기 비밀번호를 만들어 이 화면에 한 번만 보여 준다.
+    if INIT_OUT=$(cd "$GW" && "$PY" -m gateway.admin seed-demo --random-password 2>&1); then
+        GENERATED_PW=1
+        printf '%s\n' "$INIT_OUT" | sed 's/^/       /'
     else
-        echo "[오류] 계정 초기화 실패: cd gateway && $PY -m gateway.admin seed-demo"
+        echo "[오류] 계정 초기화 실패: cd gateway && $PY -m gateway.admin seed-demo --random-password"
         exit 1
     fi
 fi
@@ -132,8 +135,13 @@ echo "  - 모바일 기기 : $SCHEME://$IP:$PORT/"
 echo "  - 외부에서 접속이 안 되면 방화벽에서 $PORT/tcp 를 허용하세요 (예: sudo ufw allow $PORT/tcp)"
 echo
 echo " [로그인 계정 안내]"
-echo "  - 아이디 : admin   (비밀번호: admin)"
-echo "  - 기타   : haesong, k2, k3 (비밀번호: admin)"
+if [ -n "$GENERATED_PW" ]; then
+    echo "  - 아이디 : admin, haesong, k2, k3"
+    echo "  - 초기 비밀번호 : 위 [2/4]에 한 번만 표시된 무작위 값 (로그인 후 반드시 바꾸세요)"
+else
+    echo "  - 계정 초기화 때 화면에 표시된 임시 비밀번호를 사용하세요 (기본 비밀번호는 없습니다)"
+fi
+echo "  - 비밀번호 변경 : cd gateway && $PY -m gateway.admin passwd --username admin"
 echo
 echo " 로그 : $LOG_FILE"
 echo " 종료 : ./stop.sh"

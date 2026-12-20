@@ -145,7 +145,8 @@ export function TacProvider({ children, ctl, session, geo, link, now, targets, o
       applyLocal({ ...o, pending: true });
       outbox.enqueue({
         key: `relay:${o.id}`, method: 'PUT', path: `/api/objects/${encodeURIComponent(o.id)}/relay`,
-        body: { kind: o.kind, scope: o.scope, data: o.data, author_id: o.author_id },
+        // author_id 는 보내지 않는다 — 서버가 인증 토큰의 주체를 작성자로 강제하고, 중계자·시각을 data.relay 에 기록한다
+        body: { kind: o.kind, scope: o.scope, data: o.data },
         label: `팀원 수신 중계 · ${KIND_KO[o.kind]}${o.data.label ? ` · ${o.data.label}` : ''}`,
       });
       n++;

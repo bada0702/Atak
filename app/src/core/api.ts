@@ -56,11 +56,6 @@ export function useFileUrl(token: string, url: string | undefined | null): strin
 }
 
 /**
- * 첨부 파일 URL 에 인증 토큰을 덧붙여 <img src> 나 <video src> 에서 직접 스트리밍 가능하도록 변환.
+ * 첨부 파일 주소는 useFileUrl 의 blob URL 만 쓴다 — 토큰을 URL 쿼리(?token=)에 붙이지 않는다.
+ * (쿼리 토큰은 서버 access log·브라우저 방문기록에 평문으로 남는다)
  */
-export function fileUrlWithToken(token: string, url: string | undefined | null): string | null {
-  if (!url) return null;
-  if (url.startsWith('blob:') || url.startsWith('data:')) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}token=${encodeURIComponent(token)}`;
-}

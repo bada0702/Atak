@@ -39,9 +39,10 @@ if not errorlevel 1 (
 if exist "%PROJ%\gateway\data\mobile.db" goto db_ok
 echo [2/4] 모바일 데이터베이스가 없습니다. 계정을 초기화합니다...
 pushd "%PROJ%\gateway"
-echo admin| "%PY%" -m gateway.admin seed-demo --password-stdin >nul 2>&1
+"%PY%" -m gateway.admin seed-demo --random-password
+if errorlevel 1 echo [오류] 계정 초기화 실패: cd gateway ^&^& "%PY%" -m gateway.admin seed-demo --random-password
 popd
-echo        계정 생성 완료 [admin / admin]
+echo        계정 생성 완료 ^(초기 비밀번호는 위에 한 번만 표시됩니다^)
 goto db_done
 
 :db_ok
@@ -87,8 +88,9 @@ echo   - 모바일 기기  : %SCHEME%://192.168.0.32:5101/
 echo     (주의: 주소창에 반드시 "%SCHEME%://" 를 붙여서 입력하세요)
 echo.
 echo  [로그인 계정 안내]
-echo   - 아이디 : admin   (비밀번호: admin)
-echo   - 기타   : haesong, k2, k3 (비밀번호: admin)
+echo   - 아이디 : admin, haesong, k2, k3
+echo   - 초기 비밀번호 : 계정 초기화 때 화면에 한 번만 표시된 무작위 값 (기본 비밀번호 없음)
+echo   - 비밀번호 변경 : cd gateway ^&^& "%PY%" -m gateway.admin passwd --username admin
 echo.
 echo  [데이터 연동 상태]
 echo   - D:\개발\athena_v4 실제 데이터 100%% 연동 완료

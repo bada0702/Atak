@@ -211,10 +211,11 @@ def test_task_lifecycle_and_permissions(env):
 
 def test_password_net_create_join_kick_delete(env):
     flag, k2, k3 = auth_header(env, 'flag'), auth_header(env, 'k2'), auth_header(env, 'k3')
-    # 비밀번호 없이·짧게는 못 만든다
+    # 비밀번호 없이·짧게(8자 미만)는 못 만든다
     assert env.post('/api/nets', headers=flag, json={'name': '작전망'}).status_code == 422
     assert env.post('/api/nets', headers=flag, json={'name': '작전망', 'password': '12'}).status_code == 422
-    net_id = env.post('/api/nets', headers=flag, json={'name': '작전망', 'password': 'alpha-7'}).json()['id']
+    assert env.post('/api/nets', headers=flag, json={'name': '작전망', 'password': 'alpha-7'}).status_code == 422
+    net_id = env.post('/api/nets', headers=flag, json={'name': '작전망', 'password': 'alpha-7x'}).json()['id']
     listed = {n['id']: n for n in env.get('/api/nets', headers=k2).json()['nets']}
     assert listed[net_id]['joined'] is False and 'password_hash' not in listed[net_id]
 
@@ -222,7 +223,7 @@ def test_password_net_create_join_kick_delete(env):
     msg = {'kind': 'msg', 'data': {'channel': f'net:{net_id}', 'text': '감도 확인'}}
     assert env.put('/api/objects/m-x', headers=k2, json=msg).status_code == 403
     assert env.post(f'/api/nets/{net_id}/join', headers=k2, json={'password': 'nope'}).status_code == 403
-    assert env.post(f'/api/nets/{net_id}/join', headers=k2, json={'password': 'alpha-7'}).status_code == 200
+    assert env.post(f'/api/nets/{net_id}/join', headers=k2, json={'password': 'alpha-7x'}).status_code == 200
     assert env.put('/api/objects/m-1', headers=k2, json=msg).status_code == 200
 
     # 참여하지 않은 k3 에게는 교신이 가지 않는다
@@ -521,24 +522,24 @@ def test_weather_comes_from_open_meteo_not_athena(env, monkeypatch):
     assert asked[-1] == (37.5, 126.1)
 
 
-def test_relay_keeps_original_author_and_never_overwrites(env):
-    """블루투스로 받은 팀원 표적을 대신 올림: 원작성자를 유지하고, 서버에 이미 있으면 그대로 둔다."""
+def test_relay_uses_token_actor_and_never_overwrites(env):
+    """중계: 작성자는 요청 본문 author_id 가 아니라 인증된 토큰 주체로 강제되고, 서버에 이미 있으면 그대로 둔다."""
     k2, k2m = auth_header(env), auth_header(env, 'k2m')
     k2_id = env.store.get_user_by_username('k2')['id']
     k2m_id = env.store.get_user_by_username('k2m')['id']
     body = {'kind': 'marker', 'author_id': k2_id, 'data': {'label': '관측소', 'geom': {'type': 'Point', 'coordinates': [126.0, 37.4]}}}
     res = env.put('/api/objects/m-relay/relay', headers=k2m, json=body)
     assert res.status_code == 200
-    assert res.json()['author_id'] == k2_id and res.json()['data']['label'] == '관측소'
-    # 원작성자는 이어서 고칠 수 있다
-    newer = {'kind': 'marker', 'data': {'label': '관측소-수정', 'geom': {'type': 'Point', 'coordinates': [126.0, 37.4]}}}
-    assert env.put('/api/objects/m-relay', headers=k2, json=newer).status_code == 200
-    # 늦게 도착한 중계본은 최신판을 덮지 않는다
-    again = env.put('/api/objects/m-relay/relay', headers=k2m, json=body)
-    assert again.status_code == 200 and again.json()['data']['label'] == '관측소-수정'
+    assert res.json()['author_id'] == k2m_id and res.json()['author_id'] != k2_id
+    assert res.json()['data']['label'] == '관측소' and res.json()['unit_id'] == 'K2'
+    # 이미 있는 객체는 중계본이 덮지 않는다 (먼저 올린 원작성자 판 그대로)
+    env.put('/api/objects/m-direct', headers=k2, json={'kind': 'marker', 'data': {'label': '원판', 'geom': {'type': 'Point', 'coordinates': [126.0, 37.4]}}})
+    again = env.put('/api/objects/m-direct/relay', headers=k2m,
+                    json={'kind': 'marker', 'author_id': k2_id, 'data': {'label': '늦은 중계', 'geom': {'type': 'Point', 'coordinates': [126.0, 37.4]}}})
+    assert again.status_code == 200 and again.json()['data']['label'] == '원판' and again.json()['author_id'] == k2_id
     # 교신 등 표적이 아닌 종류는 중계할 수 없다
     assert env.put('/api/objects/x-relay/relay', headers=k2m, json={'kind': 'msg', 'author_id': k2_id, 'data': {'text': 'a'}}).status_code == 400
-    # 모르는 작성자면 올린 사람이 작성자가 된다
+    # 모르는 작성자를 적어 보내도 올린 사람이 작성자가 된다
     res = env.put('/api/objects/m-relay2/relay', headers=k2m, json={**body, 'author_id': 'nobody'})
     assert res.json()['author_id'] == k2m_id
 
@@ -573,29 +574,67 @@ def test_relay_does_not_overwrite_inside_transaction(env):
 
     store.get_object = racing_get
     try:
-        obj, _ = store.relay_object(k2m, 'm-race', 'marker', {'geom': geom, 'label': '옛판'}, 'all', k2['id'])
+        obj, _ = store.relay_object(k2m, 'm-race', 'marker', {'geom': geom, 'label': '옛판'}, 'all')
     finally:
         store.get_object = real_get
     assert real_get('m-race')['data']['label'] == '최신'
 
 
 def test_relay_records_who_relayed_and_it_cannot_be_forged(env):
-    """중계본엔 실제로 올린 사람(토큰의 사용자)이 남고, 클라이언트가 이 값을 넣거나 지울 수 없다."""
+    """중계본엔 실제로 올린 사람(토큰의 사용자)이 작성자·relay 로 강제로 남고, 클라이언트가 이 값을 넣거나 지울 수 없다."""
     k2, k2m = auth_header(env), auth_header(env, 'k2m')
-    k2_id = env.store.get_user_by_username('k2')['id']
     k2m_id = env.store.get_user_by_username('k2m')['id']
     geom = {'type': 'Point', 'coordinates': [126.0, 37.4]}
     fake = {'user_id': 'someone', 'name': '가짜', 'at': 'x'}
     res = env.put('/api/objects/m-r1/relay', headers=k2m,
-                  json={'kind': 'marker', 'author_id': k2_id, 'data': {'geom': geom, 'relay': fake}}).json()
-    assert res['author_id'] == k2_id
-    assert res['data']['relay']['user_id'] == k2m_id and res['data']['relay']['name'] == '갈매기 1-1'
-    # 원작성자가 고쳐도(relay 를 빼거나 바꿔 보내도) 기록은 남는다
-    res = env.put('/api/objects/m-r1', headers=k2, json={'kind': 'marker', 'data': {'geom': geom, 'label': '수정', 'relay': fake}}).json()
+                  json={'kind': 'marker', 'author_id': 'someone-else', 'data': {'geom': geom, 'relay': fake}}).json()
+    assert res['author_id'] == k2m_id
+    assert res['data']['relay']['user_id'] == k2m_id and res['data']['relay']['name'] == '갈매기 1-1' and res['data']['relay']['at']
+    # 작성자가 고쳐도(relay 를 빼거나 바꿔 보내도) 중계 기록은 남는다
+    res = env.put('/api/objects/m-r1', headers=k2m, json={'kind': 'marker', 'data': {'geom': geom, 'label': '수정', 'relay': fake}}).json()
     assert res['data']['label'] == '수정' and res['data']['relay']['user_id'] == k2m_id
     # 일반 저장으로는 중계 기록을 꾸며 넣을 수 없다
     res = env.put('/api/objects/m-r2', headers=k2, json={'kind': 'marker', 'data': {'geom': geom, 'relay': fake}}).json()
     assert 'relay' not in res['data']
+
+
+def test_relay_cannot_impersonate_another_user_or_other_unit(env):
+    """아무 대원이나 author_id=<관리자·타 대대> 를 적어 보내도 그 명의·제대로 저장되지 않는다."""
+    env.store.add_user('boss', '관리자', 'FLAG', hash_password(PASSWORD), '지휘관', 'admin')
+    boss_id = env.store.get_user_by_username('boss')['id']
+    k3, k2m = auth_header(env, 'k3'), auth_header(env, 'k2m')
+    geom = {'type': 'Point', 'coordinates': [126.0, 37.4]}
+    res = env.put('/api/objects/m-spoof/relay', headers=k3,
+                  json={'kind': 'contact', 'author_id': boss_id, 'data': {'geom': geom, 'label': '사칭 접촉', 'symbol': 'inf'}})
+    assert res.status_code == 200
+    o = res.json()
+    assert o['author_id'] != boss_id and o['author_id'] == env.store.get_user_by_username('k3')['id']
+    assert o['unit_id'] == 'K3' and o['unit_id'] != 'FLAG'
+    assert o['data']['relay']['user_id'] == o['author_id']
+    # 남의 제대 전용(unit) 객체는 중계 응답으로 존재·내용을 볼 수 없다
+    env.put('/api/objects/m-k2only', headers=k2m, json={'kind': 'marker', 'scope': 'unit', 'data': {'geom': geom, 'label': 'K2 전용'}})
+    hid = env.put('/api/objects/m-k2only/relay', headers=k3, json={'kind': 'marker', 'scope': 'all', 'data': {'geom': geom, 'label': '덮어쓰기'}})
+    assert hid.status_code == 403
+
+
+def test_query_and_cookie_tokens_are_not_accepted(env):
+    """H1: URL 쿼리(?token=)·쿠키 토큰은 받지 않는다 — Authorization: Bearer 헤더만."""
+    token = login(env).json()['token']
+    assert env.get(f'/api/me?token={token}').status_code == 401
+    assert env.get('/api/me', headers={'Authorization': f'Bearer {token}'}).status_code == 200
+    assert env.get('/api/me', headers={'Cookie': f'token={token}'}).status_code == 401
+    assert env.get(f'/api/files/{"a" * 32}?token={token}').status_code == 401
+
+
+def test_net_join_locks_after_repeated_wrong_passwords(env):
+    """H5: 교신망 참가 비밀번호를 연속으로 틀리면 잠시 잠긴다 (429)."""
+    flag, k2 = auth_header(env, 'flag'), auth_header(env, 'k2')
+    net_id = env.post('/api/nets', headers=flag, json={'name': '작전망', 'password': 'correct-horse'}).json()['id']
+    for _ in range(5):
+        assert env.post(f'/api/nets/{net_id}/join', headers=k2, json={'password': 'wrong-guess'}).status_code == 403
+    assert env.post(f'/api/nets/{net_id}/join', headers=k2, json={'password': 'correct-horse'}).status_code == 429
+    # 다른 대원은 잠금에 영향받지 않는다
+    assert env.post(f'/api/nets/{net_id}/join', headers=auth_header(env, 'k2m'), json={'password': 'correct-horse'}).status_code == 200
 
 
 def test_glyphs_placeholder_is_empty_and_public(env):

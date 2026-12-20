@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useRef, useState } from 'react';
-import { fileUrlWithToken, useFileUrl } from '../core/api';
+import { useFileUrl } from '../core/api';
 import { optimizeImageFile } from '../core/media';
 import { useTac } from '../core/tactical';
 import { bearingDeg, distanceNm, distKm, fmtNm, mgrs, pad3 } from '../geo';
@@ -72,7 +72,7 @@ export function ObjectSheet({ draft, onClose }: { draft: Draft; onClose(): void 
   const [equipment, setEquipment] = useState(String(d.equipment || ''));
   const [file, setFile] = useState<File | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const preview = useFileUrl(tac.token, file ? null : d.file?.url) || fileUrlWithToken(tac.token, file ? null : d.file?.url);
+  const preview = useFileUrl(tac.token, file ? null : d.file?.url);
   const localPreview = file ? URL.createObjectURL(file) : null;
 
   const handleFileChange = async (selected: File | null) => {
@@ -431,7 +431,7 @@ export function ObjectDetail({ id, onClose, onEdit, onGuide, onFocus, onTask }: 
 }) {
   const tac = useTac();
   const o = tac.objects[id];
-  const fileUrl = useFileUrl(tac.token, o?.data.file?.url) || fileUrlWithToken(tac.token, o?.data.file?.url);
+  const fileUrl = useFileUrl(tac.token, o?.data.file?.url);
   if (!o) return null;
   const d = o.data;
   const mine = o.author_id === tac.session.user.id;

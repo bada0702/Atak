@@ -45,4 +45,23 @@ public class CaCheckTest {
     public void 인증서가_없으면_거부() throws Exception {
         assertFalse(CaCheck.signedBy(null, load("ca.pem"), new Date()));
     }
+
+    @Test
+    public void SAN에_있는_호스트는_통과() throws Exception {
+        X509Certificate leaf = load("leaf.pem");
+        Date now = validTime(leaf);
+        assertTrue(CaCheck.signedBy(leaf, load("ca.pem"), now, "localhost"));
+        assertTrue(CaCheck.signedBy(leaf, load("ca.pem"), now, "LOCALHOST"));
+        assertTrue(CaCheck.signedBy(leaf, load("ca.pem"), now, "127.0.0.1"));
+        assertTrue(CaCheck.signedBy(leaf, load("ca.pem"), now, "192.0.2.10"));
+    }
+
+    @Test
+    public void SAN에_없는_호스트는_거부() throws Exception {
+        X509Certificate leaf = load("leaf.pem");
+        Date now = validTime(leaf);
+        assertFalse(CaCheck.signedBy(leaf, load("ca.pem"), now, "evil.example"));
+        assertFalse(CaCheck.signedBy(leaf, load("ca.pem"), now, "192.0.2.11"));
+        assertFalse(CaCheck.signedBy(leaf, load("ca.pem"), now, "sub.localhost"));
+    }
 }
