@@ -2308,6 +2308,9 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 .ai-page .page-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
 @media (orientation: portrait), (max-width: 760px) { .ai-page .page-body { grid-template-columns: 1fr !important; } }
 .ai-brief, .ai-chat { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+/* 상황 요약은 내용 높이를 지키고 패널 안에서 스크롤한다 (줄어들며 잘리지 않게) */
+.ai-brief { overflow-y: auto; scrollbar-width: thin; }
+.ai-brief > * { flex-shrink: 0; }
 .ai-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .ai-card { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 4px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); min-width: 0; }
 .ai-card.warn { border-color: rgba(245, 185, 74, 0.45); background: rgba(245, 185, 74, 0.07); }
@@ -2335,6 +2338,23 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 .ai-quick { display: flex; flex-wrap: wrap; gap: 4px; }
 .ai-input { display: flex; gap: 6px; }
 .ai-input .fld-input { flex: 1; min-width: 0; }
+
+/* 모바일 가로 등 높이가 낮은 화면: 질문 칸(입력창)이 화면 아래로 밀려 잘리지 않게
+   로그는 남는 높이만 쓰고, 빠른 질문은 한 줄 가로 스크롤, 질문 패널 전체도 스크롤 가능하게 */
+@media (max-height: 520px) {
+  .ai-page .ai-log { min-height: 56px; max-height: none; }
+  .ai-page .ai-quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
+  .ai-page .ai-quick::-webkit-scrollbar { display: none; }
+  .ai-page .ai-chip { flex: none; white-space: nowrap; }
+  .ai-page .ai-input { flex-shrink: 0; }
+  .ai-page .ai-chat { overflow-y: auto; }
+}
+/* 폭까지 좁은 가로 화면(한 열로 쌓이는 경우): 화면 전체가 스크롤되고 두 패널 모두 내용 높이를 지킨다 */
+@media (max-height: 520px) and (max-width: 760px) {
+  .ai-page .page-body { overflow-y: auto; grid-auto-rows: minmax(min-content, auto); align-content: start; }
+  .ai-page .ai-chat { overflow-y: visible; }
+  .ai-page .ai-log { max-height: 40vh; }
+}
 
 /* ── 오프라인 지도 (설정) ── */
 .offline-maps .om-progress { display: flex; flex-direction: column; gap: 8px; }
@@ -2489,6 +2509,8 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 .track-groups button { width: 100%; display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 4px; border: 1px solid transparent; background: rgba(255, 255, 255, 0.03); color: var(--text); font-size: 12px; text-align: left; }
 .track-groups button.on { border-color: #38bdf8; background: rgba(56, 189, 248, 0.14); }
 .track-groups small { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 경로추적 패널: 달력·요약·표가 줄어들며 찌그러지지 않게 내용 높이 고정 (남는 높이가 모자라면 패널이 스크롤) */
+.track-panel > * { flex-shrink: 0; }
 .track-live { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 .track-live-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; }
 .track-live-grid div { display: flex; flex-direction: column; min-width: 0; }
@@ -2506,10 +2528,29 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 .track-bar { display: block; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
 .track-bar > i { display: block; height: 100%; background: #38bdf8; }
 @media (orientation: portrait) {
-  /* 다이얼 원반(약 62px)을 덮지 않게 그 바깥에서 시작한다 */
-  .guide-bar.nav-panel.track-panel { max-height: 56vh; left: calc(var(--dial) + 26px); }
+  /* 다이얼 원반(약 62px)을 덮지 않게 그 바깥에서 시작한다 · 오른쪽 끝이 화면 밖으로 밀려 잘리지 않게 right 로 폭을 묶는다 */
+  .guide-bar.nav-panel.track-panel { max-height: 68vh; left: calc(var(--dial) + 26px); right: 6px; width: auto; max-width: none; }
 }
 /* 가로 화면: 경로추적 화면에서는 지도 조작 버튼·상황 요약이 숨으므로 그 자리를 비우지 않고 오른쪽 가장자리에 붙인다 */
 @media (orientation: landscape) {
   .guide-bar.nav-panel.track-panel { right: calc(var(--gap) * 2 + var(--safe-r)); }
+}
+/* 모바일 가로(높이 낮음): 상태 막대 바로 아래부터 화면 바닥 가까이까지 가용 높이를 모두 쓰고 내부 스크롤.
+   달력이 스크롤 없이 한눈에 들어오도록 실시간 위치 카드·요약·표는 달력 아래 순서로 보낸다. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .guide-bar.nav-panel.track-panel {
+    top: calc(var(--safe-t, 0px) + 48px); bottom: calc(var(--hud-b) + 4px); max-height: none;
+    gap: 4px; padding: 6px 10px;
+  }
+  .track-panel > .nav-head { order: 0; }
+  .track-panel > .track-modes { order: 1; }
+  .track-panel > .track-presets { order: 2; }
+  .track-panel > .track-cal { order: 3; }
+  .track-panel > .track-live { order: 4; }
+  .track-panel > .track-sum { order: 5; }
+  .track-panel > .track-points { order: 6; }
+  .track-panel > .track-groups { order: 7; }
+  .track-panel .track-cal-head button { height: 24px; }
+  .track-panel .track-cal-wd { padding: 0; }
+  .track-panel .track-cal-grid button { height: 30px; }
 }
