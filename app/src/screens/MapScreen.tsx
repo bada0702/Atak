@@ -12,6 +12,7 @@ import StatusBar from '../ui/StatusBar';
 import { fmtLength } from '../map/measure';
 import { OPEN_TASK, TASK_STATE } from '../features/TaskSheet';
 import { isTargetReport } from '../features/sheets';
+import { PttOverlay } from '../features/PttOverlay';
 
 /** 첨부 사진·영상은 Authorization 헤더로 받아 blob URL 로만 그린다 (토큰을 URL 쿼리에 붙이지 않는다). */
 function AuthedImage({ token, url, alt, loading }: { token: string; url?: string | null; alt: string; loading?: 'eager' | 'lazy' }) {
@@ -282,6 +283,7 @@ export default function MapScreen(p: Props) {
           </>
         )}
       </aside>
+      <PttOverlay />
     </div>
   );
 }

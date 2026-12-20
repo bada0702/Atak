@@ -3,6 +3,7 @@ import { kvGet, kvSet, outboxAll } from './core/idb';
 import type { LinkState, Position, Profile, SharedObject, Target, UavSortie } from './types';
 import { EMBED_ADMIN } from './session';
 import { isNative, postPosNative } from './native';
+import { emitPttEvent, isPttOp, type PttServerMsg } from './features/ptt';
 
 type Targets = Record<string, Target>;
 type Objects = Record<string, SharedObject>;
@@ -143,11 +144,13 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
         }
         retry = 0;
         setLink(l => ({ ...l, online: true, lastMessageAt: Date.now(), bytes: l.bytes + size }));
+        if (isPttOp(msg.op)) { emitPttEvent(msg as unknown as PttServerMsg); return; }
         switch (msg.op) {
           case 'hello':
             cacheReady.current!.then(() => {
               if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ op: 'sync', since: seqRef.current }));
             });
+            ws.send(JSON.stringify({ op: 'ptt_sync' }));
             break;
           case 'snapshot': {
             const all: Targets = {};
@@ -199,6 +202,7 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
         fullRef.current = null;
         setSyncing(false);
         setLink(l => ({ ...l, online: false }));
+        emitPttEvent({ op: 'ptt_disconnected' });
         if (stopped) return;
         if (ev.code === 4401) {
           unauthorized.current();
@@ -271,5 +275,15 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
     return true;
   }, []);
 
-  return { targets, objects, positions, uavs, link, setProfile, sendPos, applyLocal, resync, syncing };
+  /** 무전(PTT) 제어·음성 청크 전송. 연결이 없으면 false */
+  const sendPtt = useCallback((payload: Record<string, unknown>): boolean => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+      return true;
+    }
+    return false;
+  }, []);
+
+  return { targets, objects, positions, uavs, link, setProfile, sendPos, applyLocal, resync, syncing, sendPtt };
 }

@@ -641,6 +641,22 @@ export function Comms({ onClose }: { onClose?: () => void } = {}) {
     setRec(null);
   };
 
+  // ── 실시간 PTT (오프라인·미지원이면 위 녹음 전송으로 폴백) ──
+  const ptt = tac.ptt;
+  const pttTx = ptt.tx?.net_id === net.id;
+  const floor = ptt.floors[net.id];
+  const pttRx = !!floor && floor.speaker.user_id !== me.id;
+  const pttSec = ptt.tx ? Math.max(0, Math.floor((tac.now - ptt.tx.startedAt) / 1000)) : 0;
+  const onPttDown = (e: React.PointerEvent) => {
+    e.preventDefault();
+    if (net.athena) return;
+    if (tac.link.online && ptt.supported) ptt.start(net.id); else startRec();
+  };
+  const onPttUp = () => {
+    if (ptt.tx?.net_id === net.id || ptt.starting) ptt.stop();
+    if (rec) stopRec();
+  };
+
   const lockedNets = userNets.nets.filter(n => !n.joined);
 
   return (
@@ -722,13 +738,22 @@ export function Comms({ onClose }: { onClose?: () => void } = {}) {
             {net.athena && !hist.data?.history?.length && <Empty title={hist.error ? 'ATHENA 연결 안 됨' : '기록 없음'}>{hist.error}</Empty>}
           </div>
         )}
+        {!net.athena && pttRx && (
+          <div className="ptt-incoming">📻 <b>{floor.speaker.callsign || floor.speaker.display_name}</b>{floor.speaker.unit_name ? ` · ${floor.speaker.unit_name}` : ''} 송신 중 · {net.name}</div>
+        )}
+        {!net.athena && pttTx && <div className="ptt-incoming tx">● 송신 중 · {net.name} ({pttSec}s)</div>}
         {!net.athena && !(userNet && showMembers) && (
           <div className="composer">
-            <button type="button" className={`ptt-mini ${rec ? 'rec' : ''}`} aria-label="누르고 말하기"
-              onPointerDown={e => { e.preventDefault(); startRec(); }} onPointerUp={stopRec} onPointerLeave={() => rec && stopRec()} onPointerCancel={stopRec}
+            <button type="button" className={`ptt-mini ${pttTx || rec ? 'rec' : ''} ${pttRx ? 'rx' : ''}`} aria-label="누르고 말하기"
+              onPointerDown={onPttDown} onPointerUp={onPttUp} onPointerLeave={onPttUp} onPointerCancel={onPttUp}
               onContextMenu={e => e.preventDefault()}>
-              {rec ? `● ${Math.round((tac.now - rec.started) / 1000)}s` : 'PTT'}
+              {rec ? `● ${Math.round((tac.now - rec.started) / 1000)}s` : pttTx ? `● ${pttSec}s` : pttRx ? 'RX' : 'PTT'}
             </button>
+            <button type="button" className={`btn btn-sm ${ptt.record ? 'btn-on' : ''}`} title="무전을 교신 기록(WAV)으로 남깁니다"
+              onClick={() => ptt.setRecord(!ptt.record)}>기록</button>
+            <button type="button" className={`ptt-memo ${rec ? 'rec' : ''}`} title="녹음해서 음성메모 보내기 (1초 이상 누르세요)"
+              onPointerDown={e => { e.preventDefault(); if (!rec) startRec(); }} onPointerUp={stopRec} onPointerCancel={stopRec}
+              onPointerLeave={() => rec && stopRec()} onContextMenu={e => e.preventDefault()}>🎙</button>
             <form className="composer-form" onSubmit={e => { e.preventDefault(); send(); }}>
               <input className="fld-input" value={text} maxLength={500} onChange={e => setText(e.target.value)} placeholder={`${net.name}에 송신`} enterKeyHint="send" />
               <button type="button" className={`btn ${urgent ? 'btn-danger' : ''}`} onClick={() => setUrgent(u => !u)} title="긴급 표시">긴급</button>

@@ -223,3 +223,23 @@ export interface Cctv {
   url: string;
   road: 'ex' | 'its';
 }
+
+/** 무전(PTT) 송신자 */
+export interface PttSpeaker {
+  user_id: string;
+  username?: string;
+  display_name: string;
+  callsign: string;
+  role?: string;
+  unit_id?: string;
+  unit_name?: string | null;
+  unit_callsign?: string | null;
+}
+
+/** 교신망별 현재 송신 중인 화자 (ptt_floors) */
+export interface PttFloorItem {
+  net_id: string;
+  speaker: PttSpeaker;
+  started_at: number;
+  remaining_s: number;
+}

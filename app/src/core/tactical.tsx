@@ -6,6 +6,7 @@ import type { LinkState, ObjectKind, Position, Profile, SessionInfo, SharedObjec
 import { useToast, type Tone } from '../ui/Toast';
 import { newId } from './api';
 import type { OutboxApi } from './outbox';
+import { usePtt, type PttUi } from '../features/usePtt';
 
 export type Theme = 'dusk' | 'day' | 'night';
 
@@ -54,6 +55,8 @@ export interface Tac {
   unitName(unitId: string): string;
   /** 제대 편성을 다시 읽는다 (제대 추가·삭제 뒤). */
   reloadUnits(): void;
+  /** 실시간 무전(PTT) */
+  ptt: PttUi;
 }
 
 const Ctx = createContext<Tac | null>(null);
@@ -67,16 +70,18 @@ const KIND_KO: Record<ObjectKind, string> = {
   marker: '마커', line: '선', area: '구역', contact: '접촉 보고', request: '요청', sos: '비상 경보', msg: '교신', task: '임무', bda: '교전 결과', ready: '전투력 보고', alert: '긴급 알림',
 };
 
-export function TacProvider({ children, ctl, session, geo, link, now, targets, objects, positions, outbox, applyLocal }: {
+export function TacProvider({ children, ctl, session, geo, link, now, targets, objects, positions, outbox, applyLocal, sendPtt }: {
   children: ReactNode; ctl: Ctl; session: SessionInfo; geo: GeoState; link: LinkState; now: number;
   targets: Record<string, Target>; objects: Record<string, SharedObject>; positions: Record<string, Position>;
   outbox: OutboxApi; applyLocal(o: SharedObject | { id: string; deleted: true }): void;
+  sendPtt(payload: Record<string, unknown>): boolean;
 }) {
   const toast = useToast();
   const token = session.token;
   const user = session.user;
   const [unitsRev, setUnitsRev] = useState(0);
   const reloadUnits = useCallback(() => setUnitsRev(r => r + 1), []);
+  const ptt = usePtt({ send: sendPtt, online: link.online, me: user, toast });
   const unitsRes = useGateway<Units>(`/api/units?r=${unitsRev}`, token, link.profile, 300_000);
   const units = unitsRes.data;
 
@@ -191,7 +196,7 @@ export function TacProvider({ children, ctl, session, geo, link, now, targets, o
 
   const value: Tac = {
     ctl, session, token, geo, link, now, targets, objects, positions, units, outbox, toast,
-    put, del, receive, ack, setStatus, canEdit, canCommand, unitName, reloadUnits,
+    put, del, receive, ack, setStatus, canEdit, canCommand, unitName, reloadUnits, ptt,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
