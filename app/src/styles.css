@@ -2032,7 +2032,8 @@ button:disabled { cursor: default; }
    화력·유도 도구 (CFF · 수정사격 · 유도 · LOS · NFA/RFA)
    ========================================================================== */
 .fs-tag { font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0.1em; color: #ff8a1f; }
-.fire-open-pill { position: absolute; left: 0; top: 120px; z-index: 5; height: 32px; font-size: 11px; gap: 6px; color: #ffd28a;
+/* 좌상단 알약 줄(.hud-top-pills) 안에서 FS 알약 — 위치는 줄이 정한다 */
+.fire-open-pill { position: relative; flex: none; height: 32px; font-size: 11px; gap: 6px; color: #ffd28a;
   border: 1px solid rgba(255, 160, 80, 0.35); }
 .fire-open-pill:active { filter: brightness(0.85); }
 
@@ -2110,6 +2111,5 @@ button:disabled { cursor: default; }
 .fs-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 
 @media (orientation: portrait) {
-  .fire-open-pill { top: 112px; }
   .fs-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
