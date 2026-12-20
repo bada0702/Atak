@@ -2037,8 +2037,8 @@ button:disabled { cursor: default; }
   border: 1px solid rgba(255, 160, 80, 0.35); }
 .fire-open-pill:active { filter: brightness(0.85); }
 
-.fs-map-banner { position: absolute; top: calc(var(--gap, 5px) + var(--safe-t, 0px) + var(--hud-pills-b, 80px) + 11px); left: 50%; transform: translateX(-50%); z-index: 30;
-  display: flex; align-items: center; gap: 8px; max-width: min(92%, 680px); padding: 8px 12px; border-radius: 4px;
+.fs-map-banner { position: absolute; top: calc(var(--gap, 5px) + var(--safe-t, 0px) + var(--hud-pills-b, 80px) + 11px); left: calc((var(--dial) + 100% - var(--hud-r) - var(--ctl-w)) / 2); transform: translateX(-50%); z-index: 30;
+  display: flex; align-items: center; gap: 8px; max-width: min(92%, 680px, calc(100% - var(--dial) - var(--hud-r) - var(--ctl-w) - 24px)); padding: 8px 12px; border-radius: 4px;
   font-size: 12px; font-weight: 600; line-height: 1.35; pointer-events: none; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45); }
 .fs-map-banner.danger { background: rgba(196, 22, 22, 0.94); border: 1px solid rgba(255, 120, 120, 0.85); color: #fff; }
 .fs-map-banner.caution { background: rgba(120, 74, 8, 0.94); border: 1px solid rgba(245, 185, 74, 0.8); color: #ffe6b8; }
@@ -2123,15 +2123,16 @@ button:disabled { cursor: default; }
 .medevac-open-pill { color: #ffd0d0; border: 1px solid rgba(255, 90, 90, 0.42); }
 .medevac-open-pill .med-tag { color: #ff6b6b; }
 
-/* Bloodhound 추적 배지 — 알약 줄(.hud-top-pills) 안의 마지막 항목으로 흐른다. 자리가 모자라면 다음 줄로 접힌다 */
+/* Bloodhound 추적 배지 — 알약 줄(.hud-top-pills) 안의 마지막 항목으로 흐른다. 자리가 모자라면 다음 줄로 접히고, ✕ 는 오른쪽에 고정 */
 .bh-pill { position: relative; left: auto; top: auto; z-index: 6; flex: 0 1 auto; min-width: 0;
   display: flex; flex-wrap: wrap; align-items: center;
-  gap: 6px; max-width: min(74vw, 540px, 100%); height: auto; min-height: 30px; padding: 5px 8px; font-size: 11px;
+  gap: 4px 6px; max-width: min(540px, 100%); height: auto; min-height: 30px; padding: 5px 34px 5px 8px; font-size: 11px;
   color: #bfefff; border: 1px solid rgba(34, 227, 255, 0.5); }
+.bh-pill > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bh-pill b { color: #eafcff; }
-.bh-pill .bh-tag { color: #22e3ff; }
+.bh-pill .bh-tag { color: #22e3ff; flex: none; }
 .bh-pill .bh-eta { color: #33e39a; font-weight: 700; }
-.bh-x { margin-left: auto; border: 0; background: rgba(255, 255, 255, 0.08); color: #cfe9ff; width: 22px; height: 22px; border-radius: 4px; }
+.bh-x { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); border: 0; background: rgba(255, 255, 255, 0.08); color: #cfe9ff; width: 22px; height: 22px; border-radius: 4px; }
 
 .gf-banner { position: fixed; top: calc(var(--gap, 5px) + var(--safe-t, 0px) + var(--hud-pills-b, 80px) + 11px); left: 50%; transform: translateX(-50%); z-index: 200;
   display: flex; align-items: center; gap: 8px; max-width: min(94%, 720px); padding: 8px 12px; border-radius: 4px;

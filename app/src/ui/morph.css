@@ -644,9 +644,13 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
 .map-controls .mc-fold svg { width: 16px !important; height: 16px !important; }
 .map-controls.folded .mc-fold { height: 34px !important; color: var(--dim); }
 @media (max-height: 560px) {
-  .app .map-controls:not(.folded) { display: grid; grid-template-columns: repeat(2, 34px); gap: 2px !important; }
+  .app .map-controls:not(.folded) { display: grid; grid-template-columns: repeat(2, 34px); gap: 1px !important; }
   .app .map-controls:not(.folded) button { width: 34px !important; height: 34px !important; }
   .app .map-controls:not(.folded) .mc-fold { grid-column: 1 / -1; width: 100% !important; height: 20px !important; }
+  /* 낮은 가로 화면 + 상황 요약 펼침: 야전·9L 단추가 늘어 2열 기둥이 더 길어졌으므로 한 단계 더 줄여 상단 막대와 OWN 카드 사이에 앉힌다 */
+  .app:not(.aside-collapsed) .map-controls:not(.folded) { grid-template-columns: repeat(2, 32px); padding: 4px !important; }
+  .app:not(.aside-collapsed) .map-controls:not(.folded) button { width: 32px !important; height: 32px !important; }
+  .app:not(.aside-collapsed) .map-controls:not(.folded) .mc-fold { height: 18px !important; }
 }
 /* 가로 + 사이드바 접힘: 기둥을 화면 오른쪽 끝(4px)까지 붙이면 접힌 SITREP 손잡이 탭(y≈49~151)과 겹친다.
    한 줄 낮은 4열로 접어 손잡이 아래·OWN 카드 위에 앉힌다 (OWN 카드와 폭이 같아 오른쪽 끝에 깔끔히 정렬). */
