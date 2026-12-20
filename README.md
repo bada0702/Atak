@@ -111,6 +111,28 @@ python -m gateway.admin revoke --username k2    # 발급된 토큰 모두 무효
 python -m gateway.admin disable --username k2   # 계정 정지
 ```
 
+## 운영·복구
+
+### 관리자 계정 복구 (비밀번호 재설정 · 토큰 폐기)
+`admin` 비밀번호를 잊었거나 관리자 계정을 다시 잡아야 하면 서버의 게이트웨이 폴더에서 아래 명령을 실행합니다 (새 비밀번호는 두 번 입력, 8자 이상).
+```bash
+cd /var/www/html/atak/gateway
+.venv/bin/python -m gateway.admin passwd --username admin   # 비밀번호 재설정 · 기존 토큰 모두 무효
+.venv/bin/python -m gateway.admin revoke --username admin   # 토큰만 폐기 (비밀번호는 그대로)
+```
+- DB에 바로 쓰이고 게이트웨이가 요청마다 토큰 버전을 DB에서 확인하므로 **재기동 없이 즉시** 반영됩니다. 바꾸기 전에 발급된 토큰은 모두 무효가 되고, 접속 중인 단말은 30초 안에 끊깁니다.
+- `passwd` 는 비밀번호를 바꾸면서 기존 토큰도 함께 무효로 하고, `revoke` 는 비밀번호는 그대로 둔 채 발급된 토큰만 폐기합니다. 계정을 막으려면 `disable`, 풀려면 `enable` (`--username` 은 동일), 계정·제대 목록은 `python -m gateway.admin list` 로 봅니다.
+
+### DDNS 도메인 포함 인증서 SAN 재발급
+게이트웨이 IP 외에 DDNS 도메인(예: `your.ddns.domain`)으로도 접속하려면 그 이름을 인증서 SAN 에 넣어 다시 발급합니다. 기존 CA(`ca.pem`·`ca-key.pem`)는 그대로 두므로 이미 설치된 앱의 신뢰는 유지됩니다.
+```bash
+cd /var/www/html/atak
+MOBILE_TLS_HOSTNAMES=your.ddns.domain sh gateway/tools/issue_cert.sh gateway/data/certs
+./stop.sh && MOBILE_TLS_CERT=/var/www/html/atak/gateway/data/certs/cert.pem MOBILE_TLS_KEY=/var/www/html/atak/gateway/data/certs/key.pem sh ./start.sh
+```
+- `MOBILE_TLS_HOSTNAMES` 는 쉼표로 여러 개를 넣을 수 있고(`your.ddns.domain,atak.example.com`), `localhost`·`127.0.0.1` 과 `hostname -I` 의 현재 IP 는 자동으로 함께 들어갑니다. 필요한 이름이 이미 SAN 에 있고 30일 안에 만료되지 않으면 기존 인증서를 유지합니다.
+- `openssl x509 -in gateway/data/certs/cert.pem -noout -ext subjectAltName` 으로 DNS 이름이 들어갔는지 확인한 뒤, 단말에서 `https://your.ddns.domain:5101/` 로 접속합니다. APK 는 접속 호스트가 인증서 SAN 에 있어야 통과합니다.
+
 ## Android 앱 (APK)
 - 빌드: `ATHENA_KEYSTORE_PASS=<서명키 비밀번호> ./build_apk.sh` → `app/dist/athena-mobile.apk` (폰에서 `https://<게이트웨이>:5101/athena-mobile.apk` 로 받음)
   - 먼저 `./start.sh` 를 한 번 실행해 게이트웨이 전용 CA(`gateway/data/certs/ca.pem`)를 만들어야 한다. APK 에는 이 CA 만 들어간다.
