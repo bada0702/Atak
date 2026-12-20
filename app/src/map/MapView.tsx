@@ -19,6 +19,7 @@ import { iconKey, isLob, TARGET_ICON_PX } from './ntds';
 import { ensureImages, labelKey, RING_KEY, textKey, type ExtraImage } from './symbols';
 import { compassRoseSvg } from './compassRose';
 import { useCompass } from '../screens/Hud';
+import type { FireOverlay } from '../features/fireSupport';
 
 setWorkerUrl(workerUrl);
 
@@ -79,6 +80,8 @@ interface Props {
   positions: Position[];
   /** 지도에 그리는 공유 객체 (교신 제외) */
   objects: SharedObject[];
+  /** 화력·유도 도구 오버레이 (탄착·수정사격·유도 경로·LOS·통제구역) */
+  fireOverlay?: FireOverlay | null;
   /** 정찰 중인 드론 (시뮬레이션): 계획 경로 · 지나온 궤적 · 센서 범위 · 기체 */
   uavs?: UavSortie[];
   /** 그리는 중인 선·구역 */
@@ -260,7 +263,9 @@ function objectData(objects: SharedObject[]) {
       }
     } else if (g.type === 'Polygon') {
       const k = areaKind(String(o.data.icon || ''));
-      areas.push({ type: 'Feature', geometry: g, properties: { id: o.id, color: String(o.data.color || k.color), pending, op } });
+      // 사격금지(NFA) · 화력제한(RFA) 구역은 늘 빨강/주황으로 구분해 보여 준다
+      const fsColor = o.data.fsZone === 'nfa' ? '#ff4040' : o.data.fsZone === 'rfa' ? '#ffb020' : '';
+      areas.push({ type: 'Feature', geometry: g, properties: { id: o.id, color: fsColor || String(o.data.color || k.color), pending, op } });
       const ring = g.coordinates[0];
       const n = Math.max(1, ring.length - 1);
       const c: [number, number] = [ring.slice(0, n).reduce((s, p) => s + p[0], 0) / n, ring.slice(0, n).reduce((s, p) => s + p[1], 0) / n];
@@ -469,7 +474,7 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     map.on('load', () => {
       mediaVisibility();
       const empty = fc([]);
-      for (const id of ['ao', 'accuracy', 'leaders', 'targets', 'selected', 'measure', 'guide', 'route', 'trail', 'obj-area', 'obj-line', 'obj-arrow', 'draft-arrow', 'obj-pt', 'team', 'sos', 'draft', 'draft-label', 'predict', 'hist', 'uav-lines', 'uav', 'cctv']) {
+      for (const id of ['ao', 'accuracy', 'leaders', 'targets', 'selected', 'measure', 'guide', 'route', 'trail', 'obj-area', 'obj-line', 'obj-arrow', 'draft-arrow', 'obj-pt', 'team', 'sos', 'draft', 'draft-label', 'fire', 'predict', 'hist', 'uav-lines', 'uav', 'cctv']) {
         map.addSource(id, { type: 'geojson', data: empty });
       }
       map.addLayer({ id: 'ao', type: 'line', source: 'ao', paint: { 'line-color': '#22e3ff', 'line-opacity': 0.45, 'line-width': 1.2, 'line-dasharray': [4, 3] } });
@@ -595,6 +600,21 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
       map.addLayer({ id: 'draft-label', type: 'symbol', source: 'draft-label', layout: {
         'icon-image': ['get', 'label'], 'icon-anchor': 'bottom', 'icon-offset': [0, -10], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
       } });
+      // 화력·유도 도구 오버레이: 위험반경·통제구역(면), 사격선·유도경로·LOS 구간(선), 지점, 라벨
+      map.addLayer({ id: 'fire-fill', type: 'fill', source: 'fire', filter: ['==', ['get', 'fs'], 'area'],
+        paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.14 } });
+      map.addLayer({ id: 'fire-area-line', type: 'line', source: 'fire', filter: ['==', ['get', 'fs'], 'area'],
+        paint: { 'line-color': ['get', 'color'], 'line-width': 2, 'line-dasharray': [4, 2] } });
+      map.addLayer({ id: 'fire-line', type: 'line', source: 'fire', filter: ['all', ['==', ['get', 'fs'], 'line'], ['!=', ['get', 'dash'], true]],
+        layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 2.8 } });
+      map.addLayer({ id: 'fire-line-dash', type: 'line', source: 'fire', filter: ['all', ['==', ['get', 'fs'], 'line'], ['==', ['get', 'dash'], true]],
+        paint: { 'line-color': ['get', 'color'], 'line-width': 2.2, 'line-dasharray': [3, 2] } });
+      map.addLayer({ id: 'fire-pt', type: 'circle', source: 'fire', filter: ['==', ['get', 'fs'], 'pt'],
+        paint: { 'circle-radius': 6, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#04070b', 'circle-stroke-width': 2 } });
+      map.addLayer({ id: 'fire-label', type: 'symbol', source: 'fire', filter: ['==', ['get', 'fs'], 'label'], layout: {
+        'text-field': ['get', 'label'], 'text-font': [MAP_FONT], 'text-size': 11, 'text-anchor': 'bottom', 'text-offset': [0, -0.4],
+        'text-allow-overlap': true, 'text-ignore-placement': true },
+        paint: { 'text-color': ['coalesce', ['get', 'color'], '#ffffff'], 'text-halo-color': '#04070b', 'text-halo-width': 1.6 } });
       map.addLayer({ id: 'measure-line', type: 'line', source: 'measure', filter: ['==', ['geometry-type'], 'LineString'],
         paint: { 'line-color': '#f5b94a', 'line-width': 2, 'line-dasharray': [3, 2] } });
       map.addLayer({ id: 'measure-pt', type: 'circle', source: 'measure', filter: ['==', ['geometry-type'], 'Point'],
@@ -782,6 +802,12 @@ const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
     source('draft-arrow')?.setData(fc(d && d.kind === 'line' && d.pts.length >= 2
       ? arrowHeads(mapRef.current!, [{ type: 'Feature', geometry: { type: 'LineString', coordinates: d.pts }, properties: { color: '#22e3ff' } }]) : []));
   }, [ready, props.draft]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const feats = (props.fireOverlay?.features || []) as unknown as GeoJSON.Feature[];
+    source('fire')?.setData(fc(feats));
+  }, [ready, props.fireOverlay]);
 
   useEffect(() => {
     if (!ready) return;
