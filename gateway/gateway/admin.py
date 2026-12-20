@@ -3,12 +3,14 @@
   python -m gateway.admin add-unit --id K2 --name "고속정 K-2" --echelon vessel --parent HAESONG --callsign "갈매기 1"
   python -m gateway.admin add-user --username k2 --name "K-2 정장" --unit K2 --role leader   (비밀번호는 입력 요청)
   python -m gateway.admin revoke --username k2      # 단말 분실: 발급된 토큰 모두 무효
-  python -m gateway.admin seed-demo --password-stdin # 시안의 데모 편성(해송·K-2·K-3)
+  python -m gateway.admin seed-demo --password-stdin # 시안의 데모 편성(해송·K-2·K-3), 비밀번호는 8자 이상
   python -m gateway.admin set-role --username admin --role admin
   python -m gateway.admin list
 """
 import argparse
 import getpass
+import secrets
+import string
 import sys
 
 from .auth import hash_password
@@ -32,6 +34,12 @@ DEMO_USERS = [
 ]
 
 
+def random_password(length: int = 16) -> str:
+    """무작위 초기 비밀번호 (영문 대소문자+숫자 — 셸·배치에서 따옴표 문제 없이 출력 가능)."""
+    alphabet = string.ascii_letters + string.digits
+    return ''.join(secrets.choice(alphabet) for _ in range(length))
+
+
 def _password(args) -> str:
     if args.password_stdin:
         pw = sys.stdin.readline().rstrip('\r\n')
@@ -39,8 +47,8 @@ def _password(args) -> str:
         pw = getpass.getpass('비밀번호: ')
         if pw != getpass.getpass('비밀번호 확인: '):
             raise StoreError('비밀번호가 서로 다릅니다')
-    if len(pw) < 4:
-        raise StoreError('비밀번호는 4자 이상이어야 합니다')
+    if len(pw) < 8:
+        raise StoreError('비밀번호는 8자 이상이어야 합니다')
     return pw
 
 
@@ -88,8 +96,10 @@ def main(argv=None) -> int:
     p = sub.add_parser('passwd')
     p.add_argument('--username', required=True)
     p.add_argument('--password-stdin', action='store_true')
-    p = sub.add_parser('seed-demo', help='데모 편성과 계정 3개(haesong·k2·k3)를 같은 비밀번호로 만든다')
+    p = sub.add_parser('seed-demo', help='데모 편성과 계정 4개(admin·haesong·k2·k3)를 같은 비밀번호로 만든다')
     p.add_argument('--password-stdin', action='store_true')
+    p.add_argument('--random-password', action='store_true',
+                   help='무작위 16자 비밀번호를 만들어 한 번만 출력한다 (약한 기본 비밀번호 금지)')
     sub.add_parser('list')
 
     args = parser.parse_args(argv)
@@ -119,7 +129,8 @@ def main(argv=None) -> int:
             store.set_password(args.username, hash_password(_password(args)))
             print(f'{args.username}: 비밀번호를 바꾸고 기존 토큰을 무효로 했습니다')
         elif args.cmd == 'seed-demo':
-            pw_hash = hash_password(_password(args))
+            pw = random_password() if args.random_password else _password(args)
+            pw_hash = hash_password(pw)
             for unit in DEMO_UNITS:
                 if not store.get_unit(unit[0]):
                     store.add_unit(*unit)
@@ -127,6 +138,8 @@ def main(argv=None) -> int:
                 if not store.get_user_by_username(username):
                     store.add_user(username, name, unit_id, pw_hash, callsign, role)
             print('데모 편성: ' + ', '.join(u[0] for u in DEMO_UNITS) + ' · 계정: ' + ', '.join(u[0] for u in DEMO_USERS))
+            if args.random_password:
+                print(f'초기 비밀번호: {pw}  (지금 한 번만 표시됩니다 — 로그인 후 반드시 바꾸세요)')
         elif args.cmd == 'list':
             for u in store.list_units():
                 ao = f' AO {u["ao_lat"]},{u["ao_lon"]} r{u["ao_radius_nm"]}NM' if u['ao_radius_nm'] else ''

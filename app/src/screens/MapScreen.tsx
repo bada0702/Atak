@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { fileUrlWithToken } from '../core/api';
+import { useFileUrl } from '../core/api';
 import { optimizeImageFile } from '../core/media';
 import { useTac } from '../core/tactical';
 import { cpa, primaryThreat, type Reference } from '../estimate';
@@ -12,6 +12,19 @@ import StatusBar from '../ui/StatusBar';
 import { fmtLength } from '../map/measure';
 import { OPEN_TASK, TASK_STATE } from '../features/TaskSheet';
 import { isTargetReport } from '../features/sheets';
+
+/** 첨부 사진·영상은 Authorization 헤더로 받아 blob URL 로만 그린다 (토큰을 URL 쿼리에 붙이지 않는다). */
+function AuthedImage({ token, url, alt, loading }: { token: string; url?: string | null; alt: string; loading?: 'eager' | 'lazy' }) {
+  const src = useFileUrl(token, url);
+  if (!src) return <span className="small muted">불러오는 중…</span>;
+  return <img src={src} alt={alt} loading={loading} />;
+}
+
+function AuthedVideo({ token, url, controls, autoPlay, preload }: { token: string; url?: string | null; controls?: boolean; autoPlay?: boolean; preload?: 'none' | 'metadata' | 'auto' }) {
+  const src = useFileUrl(token, url);
+  if (!src) return <span className="small muted">불러오는 중…</span>;
+  return <video src={src} controls={controls} autoPlay={autoPlay} playsInline preload={preload} />;
+}
 
 export interface MapControls {
   zoomBy(d: number): void;
@@ -654,16 +667,15 @@ function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask
                 const f = m.data.file;
                 if (!f) return null;
                 const isVid = f.mime?.startsWith('video');
-                const src = fileUrlWithToken(tac.token, f.url) || f.url;
                 return (
                   <div key={m.id} className="media-thumb-card" onClick={() => setPreviewMedia(m)}>
                     {isVid ? (
                       <div className="video-thumb-wrap">
-                        {m.data.thumb ? <img src={m.data.thumb} alt="" /> : <video src={src} preload="none" />}
+                        {m.data.thumb ? <img src={m.data.thumb} alt="" /> : <AuthedVideo token={tac.token} url={f.url} preload="none" />}
                         <span className="play-badge">▶ 영상</span>
                       </div>
                     ) : (
-                      <img src={m.data.thumb || src} alt="현장 사진" loading="lazy" />
+                      m.data.thumb ? <img src={m.data.thumb} alt="현장 사진" loading="lazy" /> : <AuthedImage token={tac.token} url={f.url} alt="현장 사진" loading="lazy" />
                     )}
                     <div className="media-thumb-info">
                       <span className="thumb-author">{m.callsign || m.author_name}</span>
@@ -718,9 +730,9 @@ function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask
             </div>
             <div className="media-lightbox-body">
               {previewMedia.data.file?.mime?.startsWith('video') ? (
-                <video src={fileUrlWithToken(tac.token, previewMedia.data.file.url) || undefined} controls autoPlay playsInline />
+                <AuthedVideo token={tac.token} url={previewMedia.data.file.url} controls autoPlay />
               ) : (
-                <img src={fileUrlWithToken(tac.token, previewMedia.data.file?.url) || undefined} alt="현장 사진" />
+                <AuthedImage token={tac.token} url={previewMedia.data.file?.url} alt="현장 사진" />
               )}
             </div>
           </div>

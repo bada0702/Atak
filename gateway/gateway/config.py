@@ -32,6 +32,8 @@ class Settings:
     apollo_ws_url: str = 'wss://127.0.0.1:8443/ws/hud'
     # 공공 CCTV: 국가교통정보센터(ITS) 오픈API 인증키. 빈 값이면 CCTV 층이 비어 있다
     its_api_key: str = ''
+    # 외부 인터넷 API(Open-Meteo 기상, ITS CCTV) 호출 허용. 기본 0(폐쇄망/OPSEC 우선)
+    allow_external_apis: bool = False
 
     @property
     def tile_cache_dir(self) -> Path:
@@ -76,4 +78,5 @@ def load() -> Settings:
         trail_keep_days=float(os.environ.get('MOBILE_TRAIL_DAYS', '30')),
         apollo_ws_url=os.environ.get('APOLLO_WS_URL', 'wss://127.0.0.1:8443/ws/hud').strip(),
         its_api_key=os.environ.get('ITS_API_KEY', '').strip(),
+        allow_external_apis=os.environ.get('MOBILE_ALLOW_EXTERNAL_APIS', '0').strip() == '1',
     )

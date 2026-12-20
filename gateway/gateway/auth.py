@@ -50,7 +50,8 @@ class TokenSigner:
 
     def issue(self, user_id: str, token_version: int, now: float | None = None) -> str:
         now = time.time() if now is None else now
-        payload = {'sub': user_id, 'ver': token_version, 'exp': int(now + self.ttl_s)}
+        # jti: 토큰마다 다른 식별자 — 갱신(회전) 때 이전 토큰만 콕 집어 폐기할 수 있게 한다
+        payload = {'sub': user_id, 'ver': token_version, 'exp': int(now + self.ttl_s), 'jti': secrets.token_urlsafe(12)}
         body = _b64(json.dumps(payload, separators=(',', ':')).encode('utf-8'))
         return f'{body}.{self._sign(body)}'
 

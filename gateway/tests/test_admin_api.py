@@ -123,18 +123,20 @@ def test_urgent_alert_to_unit_and_ack(env, admin):  # noqa: F811
 
 
 def test_token_ttl_setting(env, admin):  # noqa: F811
-    """토큰 유효기간: 관리자가 1시간~30일로 바꾸고, 바꾼 뒤 발급한 토큰부터 적용되며, 만료 시각은 발급 때 값으로 남는다."""
-    assert env.get('/api/admin/settings/token', headers=admin).json()['ttl_hours'] == 12
+    """토큰 유효기간: 기본 12시간, 관리자 설정 허용 최대 72시간. 바꾼 뒤 발급한 토큰부터 적용되고, 만료 시각은 발급 때 값으로 남는다."""
+    cur = env.get('/api/admin/settings/token', headers=admin).json()
+    assert cur['ttl_hours'] == 12 and cur['max_hours'] == 72
     assert env.put('/api/admin/settings/token', headers=auth_header(env, 'k2'), json={'ttl_hours': 24}).status_code == 403
     assert env.put('/api/admin/settings/token', headers=admin, json={'ttl_hours': 0}).status_code == 422
+    assert env.put('/api/admin/settings/token', headers=admin, json={'ttl_hours': 73}).status_code == 422
     assert env.put('/api/admin/settings/token', headers=admin, json={'ttl_hours': 721}).status_code == 422
-    assert env.put('/api/admin/settings/token', headers=admin, json={'ttl_hours': 7 * 24}).json()['ttl_hours'] == 168
+    assert env.put('/api/admin/settings/token', headers=admin, json={'ttl_hours': 48}).json()['ttl_hours'] == 48
     res = env.post('/api/auth/login', json={'username': 'k2m', 'password': PASSWORD}).json()
-    assert res['expires_in'] == 7 * 24 * 3600
+    assert res['expires_in'] == 48 * 3600
     m = next(x for x in env.get('/api/team/members', headers=admin).json() if x['username'] == 'k2m')
     from datetime import datetime
     span = datetime.fromisoformat(m['token_expires_at']) - datetime.fromisoformat(m['token_issued_at'])
-    assert span.total_seconds() == 7 * 24 * 3600
+    assert span.total_seconds() == 48 * 3600
     # 설정을 바꿔도 이미 발급한 토큰의 만료 표시는 그대로
     env.put('/api/admin/settings/token', headers=admin, json={'ttl_hours': 1})
     m2 = next(x for x in env.get('/api/team/members', headers=admin).json() if x['username'] == 'k2m')
@@ -144,19 +146,54 @@ def test_token_ttl_setting(env, admin):  # noqa: F811
 
 
 def test_mobile_token_refresh(env, admin):  # noqa: F811
-    """단말 토큰 갱신: 유효한 토큰이면 지금 설정된 유효기간으로 새 토큰을 받고, 발급 기록이 남는다. 폐기된 토큰은 못 한다."""
+    """토큰 회전 갱신: 새 토큰을 받으면 이전 토큰은 즉시 무효, 다른 단말의 토큰은 유지된다. 폐기된 토큰은 못 한다."""
     env.put('/api/admin/settings/token', headers=admin, json={'ttl_hours': 48})
     old = env.post('/api/auth/login', json={'username': 'k2m', 'password': PASSWORD}).json()['token']
+    other = env.post('/api/auth/login', json={'username': 'k2m', 'password': PASSWORD}).json()['token']
     res = env.post('/api/auth/refresh', headers={'Authorization': f'Bearer {old}'})
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body['expires_in'] == 48 * 3600 and body['user']['username'] == 'k2m'
+    assert body['token'] != old and body['expires_in'] == 48 * 3600 and body['user']['username'] == 'k2m'
     assert env.get('/api/me', headers={'Authorization': f"Bearer {body['token']}"}).status_code == 200
+    # 회전으로 이전 토큰은 폐기되고, 다시 갱신에도 쓸 수 없다
+    assert env.get('/api/me', headers={'Authorization': f'Bearer {old}'}).status_code == 401
+    assert env.post('/api/auth/refresh', headers={'Authorization': f'Bearer {old}'}).status_code == 401
+    # 같은 사용자의 다른 토큰(다른 단말)은 영향받지 않는다
+    assert env.get('/api/me', headers={'Authorization': f'Bearer {other}'}).status_code == 200
+    # 두 번째 회전도 새 토큰 → 또 새 토큰
+    again = env.post('/api/auth/refresh', headers={'Authorization': f"Bearer {body['token']}"})
+    assert again.status_code == 200
+    assert env.get('/api/me', headers={'Authorization': f"Bearer {body['token']}"}).status_code == 401
     m = next(x for x in env.get('/api/team/members', headers=admin).json() if x['username'] == 'k2m')
     assert m['token_expires_at']
     env.post(f"/api/team/members/{m['id']}/revoke", headers=admin)
-    assert env.post('/api/auth/refresh', headers={'Authorization': f"Bearer {body['token']}"}).status_code == 401
+    assert env.post('/api/auth/refresh', headers={'Authorization': f"Bearer {again.json()['token']}"}).status_code == 401
     assert env.post('/api/auth/refresh').status_code == 401
+
+
+def test_logout_immediately_invalidates_tokens(env):
+    """로그아웃하면 서버 token_version 이 올라가 그 사용자의 토큰이 즉시 무효가 된다."""
+    k2m = auth_header(env, 'k2m')
+    other = auth_header(env, 'k2m')
+    assert env.get('/api/me', headers=k2m).status_code == 200
+    res = env.post('/api/auth/logout', headers=k2m)
+    assert res.status_code == 200 and res.json()['success'] is True
+    assert env.get('/api/me', headers=k2m).status_code == 401
+    assert env.get('/api/me', headers=other).status_code == 401
+    assert env.post('/api/auth/logout', headers=k2m).status_code == 401
+    assert env.post('/api/auth/logout').status_code == 401
+    # 다시 로그인하면 새 버전의 토큰으로 정상 동작
+    assert env.get('/api/me', headers=auth_header(env, 'k2m')).status_code == 200
+
+
+def test_old_saved_ttl_is_ignored_and_defaults_to_12h(env, admin):  # noqa: F811
+    """예전에 720시간(30일)으로 저장된 token.json 은 허용 범위를 벗어나므로 무시하고 기본 12시간을 쓴다."""
+    from gateway.admin_api import load_token_ttl
+    path = env.app.state.settings_dir / 'token.json'
+    path.write_text('{"ttl_hours": 720}', encoding='utf-8')
+    assert load_token_ttl(env.app.state.settings_dir, 12 * 3600) == 12 * 3600
+    path.write_text('{"ttl_hours": 72}', encoding='utf-8')
+    assert load_token_ttl(env.app.state.settings_dir, 12 * 3600) == 72 * 3600
 
 
 def test_admin_creates_and_edits_any_target_with_opacity(env, admin):  # noqa: F811
@@ -186,8 +223,15 @@ def test_athena_server_settings_apply_without_restart(env, admin):  # noqa: F811
     cur = env.get('/api/admin/settings/athena', headers=admin).json()
     assert cur['config']['athena_url'] == 'http://127.0.0.1:1' and cur['saved'] == []
     # 잘못된 주소는 거부
-    for bad in ({'athena_url': 'ftp://x'}, {'athena_url': 'http://'}, {'ai_timeout_s': 1}, {'ai_model': 'a b'}):
+    for bad in ({'athena_url': 'ftp://x'}, {'athena_url': 'http://'}, {'ai_timeout_s': 1}, {'ai_model': 'a b'},
+                {'ollama_url': 'http://8.8.8.8:11434'}, {'ollama_url': 'https://api.example.com'},
+                {'ollama_url': 'http://169.254.169.254'}, {'ollama_url': 'http://192.168.0.5@evil.example:80'}):
         assert env.put('/api/admin/settings/athena', headers=admin, json=bad).status_code == 400, bad
+    # 로컬·사설 주소는 받는다
+    for ok_url in ('http://127.0.0.1:11434', 'http://localhost:11434', 'http://192.168.0.5:11434', 'http://10.0.0.5:11434', ''):
+        r = env.put('/api/admin/settings/athena', headers=admin, json={'ollama_url': ok_url})
+        assert r.status_code == 200, (ok_url, r.text)
+    env.delete('/api/admin/settings/athena', headers=admin)
     # 저장하면 바로 적용되고 (본체 WebSocket 주소도 바뀐다) 파일에 남는다
     res = env.put('/api/admin/settings/athena', headers=admin, json={'athena_url': 'https://10.0.0.5:5001/', 'athena_verify_tls': True})
     assert res.status_code == 200, res.text
@@ -207,3 +251,5 @@ def test_athena_connection_test_reports_failure(env, admin):  # noqa: F811
     res = env.post('/api/admin/settings/athena/test', headers=admin, json={'athena_url': 'http://127.0.0.1:1'})
     assert res.status_code == 200 and res.json()['ok'] is False
     assert env.post('/api/admin/settings/athena/test', headers=admin, json={'athena_url': 'nope'}).status_code == 400
+    assert env.post('/api/admin/settings/athena/test', headers=admin,
+                    json={'athena_url': 'http://127.0.0.1:1', 'ollama_url': 'http://8.8.8.8:11434'}).status_code == 400

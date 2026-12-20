@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { login } from '../session';
+import { login, logoutRemote } from '../session';
 import type { SessionInfo } from '../types';
 import { activeSos } from '../core/tactical';
 import { SCREENS, ScreenIcon, type ScreenKey } from '../ui/NavDial';
@@ -61,7 +61,10 @@ function Clock() {
 export default function AdminApp() {
   const [session, setSession] = useState<SessionInfo | null>(loadAdmin);
   const [page, setPage] = useState<PageKey>('map');
-  const out = () => { saveAdmin(null); setSession(null); };
+  const out = () => {
+    if (session?.token) void logoutRemote(session.token);
+    saveAdmin(null); setSession(null);
+  };
   // ATAK(iframe)에서 로그아웃하면 대시보드도 로그아웃
   useEffect(() => {
     const on = (e: MessageEvent) => { if (e.origin === location.origin && e.data?.type === 'atak-logout') { saveAdmin(null); setSession(null); } };

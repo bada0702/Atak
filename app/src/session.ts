@@ -1,4 +1,5 @@
 import type { SessionInfo } from './types';
+import { kvDel, kvGet, kvSet, outboxAll, outboxDel } from './core/idb';
 
 const KEY = 'athena_mobile_session';
 
@@ -10,6 +11,7 @@ export const EMBED_ADMIN = typeof location !== 'undefined' && new URLSearchParam
 const ADMIN_KEY = 'athena_admin_session';
 
 export function loadSession(): SessionInfo | null {
+  purgeLegacyOffline();
   try {
     const raw = EMBED_ADMIN ? sessionStorage.getItem(ADMIN_KEY) : localStorage.getItem(KEY);
     return raw ? (JSON.parse(raw) as SessionInfo) : null;
@@ -29,17 +31,31 @@ export function saveSession(s: SessionInfo | null): void {
     if (s) localStorage.setItem(KEY, JSON.stringify(s));
     else localStorage.removeItem(KEY);
   } catch { /* 저장 불가 환경 — 이번 실행 동안만 유지 */ }
-  if (s) touchOffline(s);
+  if (s) void touchOffline(s);
+}
+
+/**
+ * 서버 로그아웃: 서버의 token_version 을 올려 발급된 토큰을 즉시 무효로 한다.
+ * 오프라인(통신 불가)이면 무시한다 — 토큰을 큐에 남기면 평문 토큰 보관이 되어 오히려 위험하다. 로컬은 호출 쪽에서 지운다.
+ */
+export async function logoutRemote(token: string): Promise<void> {
+  if (!token) return;
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true });
+  } catch { /* 오프라인: 서버 폐기는 다음 로그인·만료로 대신한다 */ }
 }
 
 /*
  * 오프라인 로그인: 온라인 로그인에 성공한 계정만, 이 단말에서 같은 아이디·비밀번호로 다시 들어올 수 있다.
- * 비밀번호는 저장하지 않고 PBKDF2 검증값(계정마다 다른 salt)만 둔다. 로그아웃해도 남긴다.
+ * 비밀번호는 저장하지 않고 PBKDF2 검증값(계정마다 다른 salt)만 둔다.
+ * 토큰은 평문으로 두지 않는다 — 이 단말에만 있는 추출 불가 AES-GCM 키(IndexedDB)로 잠근 값만 저장한다.
  * 서버가 세션을 거부(토큰 폐기·비밀번호 변경 등)하면 forgetOffline 으로 지운다.
  */
 const OFFLINE_KEY = 'athena_mobile_offline';
 const ITER = 150_000;
-type OfflineEntry = { salt: string; hash: string; session: SessionInfo };
+type Sealed = { iv: string; data: string };
+type OfflineSession = Omit<SessionInfo, 'token'>;
+type OfflineEntry = { salt: string; hash: string; token?: Sealed; session: OfflineSession };
 
 function offlineAll(): Record<string, OfflineEntry> {
   try { return JSON.parse(localStorage.getItem(OFFLINE_KEY) || '{}') || {}; } catch { return {}; }
@@ -55,37 +71,125 @@ async function derive(password: string, salt: Uint8Array<ArrayBuffer>): Promise<
   return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITER }, key, 256));
 }
 
+/* 이 단말의 토큰 잠금 키 (추출 불가, IndexedDB 보관). 평문 토큰 대신 암호문만 localStorage 에 둔다. */
+const DEVICE_KEY = 'device_token_key';
+let deviceKeyCache: CryptoKey | null = null;
+async function deviceKey(create: boolean): Promise<CryptoKey | null> {
+  if (deviceKeyCache) return deviceKeyCache;
+  if (!globalThis.crypto?.subtle) return null;
+  try {
+    let k = await kvGet<CryptoKey>(DEVICE_KEY);
+    if (!k && create) {
+      k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      await kvSet(DEVICE_KEY, k);
+    }
+    deviceKeyCache = k || null;
+    return deviceKeyCache;
+  } catch {
+    return null;
+  }
+}
+
+async function sealToken(token: string, create: boolean): Promise<Sealed | undefined> {
+  const key = await deviceKey(create);
+  if (!key || !token) return undefined;
+  try {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(token));
+    return { iv: b64(iv), data: b64(new Uint8Array(ct)) };
+  } catch {
+    return undefined;
+  }
+}
+
+async function openToken(sealed: Sealed | undefined): Promise<string | null> {
+  if (!sealed) return null;
+  const key = await deviceKey(false);
+  if (!key) return null;
+  try {
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(sealed.iv) }, key, unb64(sealed.data));
+    return new TextDecoder().decode(plain);
+  } catch {
+    return null;
+  }
+}
+
+/** 예전 버전이 athena_mobile_offline 에 평문 토큰(session.token)을 남긴 항목은 지운다 (다음 온라인 로그인에 다시 저장). */
+function purgeLegacyOffline(): void {
+  const all = offlineAll();
+  let changed = false;
+  for (const [k, e] of Object.entries(all)) {
+    if (!e || typeof e !== 'object' || !e.session || 'token' in (e.session as unknown as Record<string, unknown>)) {
+      delete all[k];
+      changed = true;
+    }
+  }
+  if (changed) offlineSave(all);
+}
+
 /** 온라인 로그인 성공 직후 부른다. 보안 연결(https)이 아니면 crypto.subtle 이 없어 기억하지 못한다. */
 export async function rememberOffline(username: string, password: string, s: SessionInfo): Promise<void> {
   if (!globalThis.crypto?.subtle) return;
-  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const salt = b64(saltBytes);
+  const hash = await derive(password, saltBytes);
+  const token = await sealToken(s.token, true);
+  const { token: _token, ...rest } = s;
   const all = offlineAll();
-  all[username.toLowerCase()] = { salt: b64(salt), hash: await derive(password, salt), session: s };
+  const entry: OfflineEntry = { salt, hash, session: rest };
+  if (token) entry.token = token;
+  all[username.toLowerCase()] = entry;
   offlineSave(all);
 }
 
-/** 오프라인 확인. 맞으면 마지막 세션, 아니면 오류 */
+/** 오프라인 확인. 맞으면 마지막 세션(토큰은 잠긴 값을 풀어서), 아니면 오류 */
 export async function offlineLogin(username: string, password: string): Promise<SessionInfo> {
   const e = offlineAll()[username.toLowerCase()];
   if (!e || !globalThis.crypto?.subtle) {
     throw new ApiError('서버에 연결할 수 없습니다. 오프라인에서는 이 단말에서 로그인한 적 있는 계정만 접속할 수 있습니다.', 0);
   }
   if (await derive(password, unb64(e.salt)) !== e.hash) throw new ApiError('아이디 또는 비밀번호가 틀립니다 (오프라인 확인)', 401);
-  return e.session;
+  const token = await openToken(e.token);
+  if (!token) throw new ApiError('이 단말의 오프라인 로그인 정보를 열 수 없습니다. 서버에 연결해 다시 로그인하세요.', 0);
+  return { ...e.session, token } as SessionInfo;
 }
 
 /** 서버가 세션을 거부하면 그 사용자의 오프라인 로그인을 지운다 */
 export function forgetOffline(userId: string): void {
   const all = offlineAll();
-  for (const [k, e] of Object.entries(all)) if (e.session.user.id === userId) delete all[k];
-  offlineSave(all);
+  let changed = false;
+  for (const [k, e] of Object.entries(all)) {
+    if (e?.session?.user?.id === userId) { delete all[k]; changed = true; }
+  }
+  if (changed) offlineSave(all);
 }
 
-/** 세션이 바뀌면(개인 정보 수정·새로 받은 정보) 보관한 세션도 최신으로 */
-function touchOffline(s: SessionInfo): void {
+/** 로그아웃: 로컬에 남은 오프라인 토큰·공유 캐시·보낼 함을 모두 지운다 (세션은 saveSession(null) 이 지운다) */
+export async function clearLocalData(userId: string): Promise<void> {
+  forgetOffline(userId);
+  try { await kvDel(`objs:${userId}`); } catch { /* 무시 */ }
+  try {
+    const all = await outboxAll<{ key: string; user?: string }>();
+    for (const e of all) if (e.user === userId) await outboxDel(e.key);
+  } catch { /* 무시 */ }
+}
+
+/** 세션이 바뀌면(개인 정보 수정·토큰 회전·새로 받은 정보) 보관한 세션과 잠긴 토큰도 최신으로 */
+async function touchOffline(s: SessionInfo): Promise<void> {
+  const targets = Object.entries(offlineAll()).filter(([, e]) => e?.session?.user?.id === s.user.id).map(([k]) => k);
+  if (!targets.length) return;
+  const sealed = await sealToken(s.token, false);
+  // 기다리는 사이 로그아웃으로 지워진 항목은 되살리지 않는다 — 쓰기 직전의 최신 내용을 다시 읽는다
   const all = offlineAll();
   let changed = false;
-  for (const e of Object.values(all)) if (e.session.user.id === s.user.id) { e.session = s; changed = true; }
+  for (const k of targets) {
+    const e = all[k];
+    if (!e?.session || e.session.user?.id !== s.user.id) continue;
+    const { token: _token, ...rest } = s;
+    e.session = rest;
+    if (sealed) e.token = sealed;
+    changed = true;
+  }
   if (changed) offlineSave(all);
 }
 
@@ -122,7 +226,7 @@ export function tokenExpiry(token: string): number | null {
   }
 }
 
-/** 토큰 갱신: 아직 유효한 토큰으로 서버에 설정된 유효기간의 새 토큰과 최신 세션 정보를 받는다 */
+/** 토큰 갱신(회전): 아직 유효한 토큰으로 새 토큰을 받는다. 서버가 이전 토큰을 즉시 폐기한다. */
 export async function refreshToken(token: string): Promise<SessionInfo> {
   let res: Response;
   try {

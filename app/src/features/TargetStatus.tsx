@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { api, fileUrlWithToken, useFileUrl } from '../core/api';
+import { api, useFileUrl } from '../core/api';
 import { useTac } from '../core/tactical';
 import { bearingDeg, destination, distKm, mdhm, mgrs } from '../geo';
 import { ECHELONS, LAND_IDS } from '../map/land';
@@ -67,7 +67,7 @@ export function TargetStatus({ id, targets, onEdit, onTask, onOpenTask, onShowOn
   const at = last.current;
 
   const d = report?.data || {};
-  const photo = useFileUrl(tac.token, d.file?.url) || fileUrlWithToken(tac.token, d.file?.url);
+  const photo = useFileUrl(tac.token, d.file?.url);
   const st = t ? statusOf(t) : STATUS[String(d.affiliation)] || { color: '#94a3b8', ko: '미분류' };
   const tn = t ? targetLabel(t) : own?.data.tn ? String(own.data.tn) : 'TN 대기';
   const title = t ? (t.name && t.name !== tn ? t.name : TYPE_KO[t.type || ''] || '표적') : own ? madeTargetName(own) : '사라진 표적';

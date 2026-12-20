@@ -30,7 +30,7 @@ import { TaskSheet } from './features/TaskSheet';
 import { CctvSheet } from './features/CctvSheet';
 import { UavHud } from './features/UavHud';
 import { api } from './core/api';
-import { EMBED_ADMIN, forgetOffline, loadSession, refreshSession, refreshToken, saveSession, tokenExpiry } from './session';
+import { clearLocalData, EMBED_ADMIN, forgetOffline, loadSession, logoutRemote, refreshSession, refreshToken, saveSession, tokenExpiry } from './session';
 import { isNative, postNative } from './native';
 import { apolloTwin, contactMotion, isOwnShip, statusOf, targetLabel, TYPE_KO, type SessionInfo, type SharedObject, type Target, type Cctv } from './types';
 import Login from './ui/Login';
@@ -83,6 +83,10 @@ export default function App() {
     setSession(s);
   };
   const signOut = useCallback(() => {
+    const s = loadSession();
+    // 서버에도 토큰 폐기를 알린다 (오프라인이면 무시). 로컬은 세션·오프라인 토큰·캐시·보낼 함을 모두 지운다
+    if (s?.token) void logoutRemote(s.token);
+    if (s?.user?.id) void clearLocalData(s.user.id);
     saveSession(null);
     setSession(null);
   }, []);

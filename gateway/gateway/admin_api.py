@@ -18,15 +18,18 @@ from .targets import TargetBook
 
 # 토큰 유효기간: 관리자가 바꾼 값은 데이터 폴더에 저장해 재시작해도 유지한다 (없으면 환경변수 기본값)
 TTL_FILE = 'token.json'
-TTL_MIN_H, TTL_MAX_H = 1, 30 * 24
+# 기본 12시간(config.token_ttl_s), 관리자 설정 허용 최대 72시간 (장기 토큰 탈취 피해를 줄인다)
+TTL_MIN_H, TTL_MAX_H = 1, 72
 log = logging.getLogger(__name__)
 
 
 def load_token_ttl(data_dir: Path, default_s: int) -> int:
+    """저장된 유효기간. 허용 범위(1~72시간)를 벗어난 옛 설정(예: 720시간)은 무시하고 기본값을 쓴다."""
     try:
         hours = float(json.loads((Path(data_dir) / TTL_FILE).read_text(encoding='utf-8'))['ttl_hours'])
         if TTL_MIN_H <= hours <= TTL_MAX_H:
             return int(hours * 3600)
+        log.warning('저장된 토큰 유효기간 %.0f시간이 허용 범위(%d~%d시간)를 벗어나 기본값을 씁니다', hours, TTL_MIN_H, TTL_MAX_H)
     except FileNotFoundError:
         pass
     except (ValueError, KeyError, TypeError, OSError) as e:
@@ -117,7 +120,10 @@ def register(app: FastAPI, store: Store, book: TargetBook, notify: Callable[[], 
     @app.put('/api/admin/settings/token')
     async def set_token_ttl(body: TokenTtlBody, user: dict = Depends(admin_user)):
         """새 유효기간은 이후 로그인부터 적용된다 (이미 발급한 토큰의 만료 시각은 토큰 안에 들어 있어 그대로)."""
-        (Path(data_dir) / TTL_FILE).write_text(json.dumps({'ttl_hours': body.ttl_hours}), encoding='utf-8')
+        path = Path(data_dir) / TTL_FILE
+        tmp = path.with_name(TTL_FILE + '.tmp')
+        tmp.write_text(json.dumps({'ttl_hours': body.ttl_hours}), encoding='utf-8')
+        tmp.replace(path)
         signer.ttl_s = body.ttl_hours * 3600
         return {'ttl_hours': body.ttl_hours, 'min_hours': TTL_MIN_H, 'max_hours': TTL_MAX_H}
 

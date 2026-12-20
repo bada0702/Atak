@@ -132,7 +132,7 @@ class ObjectBody(BaseModel):
 
 
 class RelayBody(ObjectBody):
-    author_id: str = ''
+    """중계 요청 본문. 클라이언트가 author_id 를 보내도 쓰지 않는다 (작성자는 토큰 주체로 강제)."""
 
 
 class UavBody(BaseModel):
@@ -156,7 +156,7 @@ class StatusBody(BaseModel):
 
 class NetBody(BaseModel):
     name: str = Field(min_length=1, max_length=40)
-    password: str = Field(min_length=4, max_length=64)
+    password: str = Field(min_length=8, max_length=64)
 
 
 class NetJoinBody(BaseModel):
@@ -408,9 +408,15 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         response.headers.setdefault('Referrer-Policy', 'no-referrer')
         return response
 
+    def bearer(request: Request) -> str:
+        header = request.headers.get('authorization', '')
+        return header[7:].strip() if header.lower().startswith('bearer ') else ''
+
     def authenticate(token) -> dict | None:
         payload = signer.verify(token)
         if not payload:
+            return None
+        if store.is_token_revoked(payload.get('jti')):
             return None
         user = store.get_user(payload.get('sub', ''))
         if not user or not user['active'] or user['token_version'] != payload.get('ver'):
@@ -418,11 +424,9 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         return user
 
     def current_user(request: Request) -> dict:
-        header = request.headers.get('authorization', '')
-        token = header[7:] if header.lower().startswith('bearer ') else ''
-        if not token:
-            token = request.query_params.get('token', '') or request.cookies.get('token', '')
-        user = authenticate(token)
+        # HTTP 인증은 Authorization: Bearer 헤더만 받는다. ?token= 쿼리·쿠키는 access log·방문기록에
+        # 토큰이 평문으로 남으므로 받지 않는다 (파일 미리보기는 useFileUrl 의 blob URL 사용).
+        user = authenticate(bearer(request))
         if not user:
             raise HTTPException(401, '로그인이 필요합니다')
         return user
@@ -459,11 +463,26 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                 'expires_in': signer.ttl_s, **session_info(user)}
 
     @app.post('/api/auth/refresh')
-    async def refresh_token(user: dict = Depends(current_user)):
-        """토큰 갱신: 아직 유효한 토큰으로 지금 설정된 유효기간의 새 토큰을 받는다 (비밀번호 없이).
-        폐기·만료된 토큰은 current_user 에서 401 이므로 다시 로그인해야 한다."""
+    async def refresh_token(request: Request, user: dict = Depends(current_user)):
+        """토큰 갱신(회전): 지금 쓰는 토큰을 즉시 폐기하고 새 토큰을 발급한다.
+        - 이전 토큰을 다시 쓸 수 없고, 같은 사용자의 다른 단말 토큰은 유지된다.
+        - 무효·폐기된 토큰은 current_user 에서 401 이므로 다시 로그인해야 한다."""
+        payload = signer.verify(bearer(request)) or {}
+        if payload.get('jti'):
+            store.revoke_token(payload['jti'], int(payload.get('exp', 0)))
+        else:  # jti 가 없는 옛 토큰은 버전을 올려 확실히 폐기한다
+            store.revoke_tokens(user['username'])
+            user = store.get_user(user['id']) or user
         store.mark_token_issued(user['id'], signer.ttl_s)
         return {'token': signer.issue(user['id'], user['token_version']), 'expires_in': signer.ttl_s, **session_info(user)}
+
+    @app.post('/api/auth/logout')
+    async def logout(user: dict = Depends(current_user)):
+        """로그아웃: 사용자의 token_version 을 올려 발급된 모든 토큰을 즉시 무효로 한다.
+        (접속 중인 WebSocket 은 30초 안의 토큰 재확인에서 4401 로 끊긴다.)"""
+        store.revoke_tokens(user['username'])
+        hub.notify()
+        return {'success': True}
 
     @app.get('/api/me')
     async def me(user: dict = Depends(current_user)):
@@ -625,9 +644,12 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     async def test_athena_settings(body: dict, user: dict = Depends(current_user)):
         """저장하기 전에 주소가 닿는지 본다: ATHENA 부호 목록(/api/v1/symbols)을 한 번 읽는다."""
         require_admin(user)
+        raw = {'athena_url': body.get('athena_url', settings.athena_url),
+               'athena_verify_tls': body.get('athena_verify_tls', settings.athena_verify_tls)}
+        if 'ollama_url' in body:  # 받은 경우에만 검증(로컬·사설망만 허용)
+            raw['ollama_url'] = body['ollama_url']
         try:
-            cfg = athena_config.validate({'athena_url': body.get('athena_url', settings.athena_url),
-                                          'athena_verify_tls': body.get('athena_verify_tls', settings.athena_verify_tls)})
+            cfg = athena_config.validate(raw)
         except athena_config.ConfigError as e:
             raise HTTPException(400, str(e)) from e
         t0 = time.monotonic()
@@ -706,7 +728,8 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
 
     @app.put('/api/objects/{obj_id}/relay')
     async def relay_object(obj_id: str, body: RelayBody, user: dict = Depends(current_user)):
-        obj, changed = guard(store.relay_object, user, obj_id, body.kind, body.data, body.scope, body.author_id)
+        # 작성자는 토큰 주체만 쓴다. 본문의 author_id 는 읽지 않는다
+        obj, changed = guard(store.relay_object, user, obj_id, body.kind, body.data, body.scope)
         if changed:
             hub.notify()
             object_changed(obj)
@@ -804,6 +827,8 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         path = files_dir / fid
         if not rec or not path.is_file():
             raise HTTPException(404, '없는 파일')
+        if not store.can_read_file(user, fid):
+            raise HTTPException(403, '이 파일을 볼 권한이 없습니다')
         return FileResponse(path, media_type=rec['mime'], headers={
             'Cache-Control': 'private, max-age=86400',
             'Content-Security-Policy': "default-src 'none'; sandbox",
@@ -947,10 +972,16 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         return {'id': net['id'], 'name': net['name']}
 
     @app.post('/api/nets/{net_id}/join')
-    async def join_net(net_id: str, body: NetJoinBody, user: dict = Depends(current_user)):
+    async def join_net(net_id: str, body: NetJoinBody, request: Request, user: dict = Depends(current_user)):
         net = net_or_404(net_id)
+        key = ('net-join', net_id, user['id'], request.client.host if request.client else '')
+        wait = throttle.locked_for(key)
+        if wait:
+            raise HTTPException(429, f'비밀번호를 여러 번 틀렸습니다. {int(wait) + 1}초 뒤 다시 시도하세요')
         if not await asyncio.to_thread(auth.verify_password, body.password, net['password_hash']):
+            throttle.failed(key)
             raise HTTPException(403, '교신망 비밀번호가 맞지 않습니다')
+        throttle.succeeded(key)
         guard(store.add_net_member, user, net_id, user['id'])
         hub.notify()
         return {'success': True}
@@ -1109,7 +1140,8 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         return await athena_get(f'/api/v1/vtc/history/{room_id}')
 
     # ── 기상 (Open-Meteo 직접 조회, ATHENA 를 거치지 않는다) ──
-    wx = Weather()
+    # 외부 인터넷 호출은 MOBILE_ALLOW_EXTERNAL_APIS=1 로 명시 허용한 경우에만 한다 (기본 폐쇄망/OPSEC).
+    wx = Weather(allow_external=settings.allow_external_apis)
 
     async def my_weather(user: dict, fix: dict | None = None) -> tuple[str, dict] | None:
         """기준 위치: 단말이 준 위치 → 마지막 위치 보고 → 소속 작전구역 중심"""
@@ -1133,7 +1165,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                 'points': [{'id': 'own', 'name': name, 'kind': 'own', 'env': env}]}
 
     # ── 공공 CCTV (ITS 직접 조회). 영상은 단말이 ITS 영상 서버에서 직접 받는다 ──
-    cams = Cctv(settings.its_api_key)
+    cams = Cctv(settings.its_api_key, allow_external=settings.allow_external_apis)
 
     @app.get('/api/cctv')
     async def cctv_list(bbox: str, user: dict = Depends(current_user)):

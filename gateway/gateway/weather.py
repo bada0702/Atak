@@ -3,6 +3,7 @@
 - 바다(파고·주기·수온)는 marine API, 대기(바람·기온·습도·시정)는 forecast API 에서 받는다.
 - 단말 위치가 그대로 밖으로 나가지 않도록 좌표를 0.01°(약 1km) 단위로 뭉개서 보낸다.
 - 인터넷이 필요하다. 폐쇄망에서는 live=False 와 오류 문구를 돌려준다.
+- 외부 호출은 MOBILE_ALLOW_EXTERNAL_APIS=1 로 허용한 경우에만 한다 (기본 꺼짐 — 위치 유출 방지/OPSEC).
 - 응답 모양은 ATHENA /api/v1/environment 의 env 와 같게 맞춰 단말·AI 참모를 그대로 쓴다.
 """
 import asyncio
@@ -97,10 +98,13 @@ def build_env(forecast: dict, marine: dict | None) -> dict:
 class Weather:
     """좌표(약 1km 칸)별로 10분 동안 기억한다. 받기에 실패하면 지난 값을 그대로 쓴다."""
 
-    def __init__(self):
+    def __init__(self, allow_external: bool = False):
+        self.allow_external = allow_external
         self._cache: dict[tuple[float, float], tuple[float, dict]] = {}
 
     async def get(self, http: httpx.AsyncClient, lat: float, lon: float) -> dict:
+        if not self.allow_external:
+            return {'live': False, 'error': '외부 기상 API가 꺼져 있습니다 (MOBILE_ALLOW_EXTERNAL_APIS=1 로 허용)'}
         key = coarse(lat, lon)
         hit = self._cache.get(key)
         if hit and time.time() - hit[0] < CACHE_TTL_S:

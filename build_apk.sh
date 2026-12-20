@@ -4,6 +4,7 @@
 # 사용법: ATHENA_KEYSTORE_PASS=<서명키 비밀번호> ./build_apk.sh
 #         GATEWAY_URL=https://<게이트웨이IP>:5101 ...   # 앱 첫 실행 때 주소 칸의 기본값 (선택)
 #         ATHENA_KEYSTORE=<경로>                        # 서명 키 위치 (기본: ~/.athena/athena-release.jks)
+#         GATEWAY_ALLOW_ANY_HOST=1                      # (권장하지 않음) 인증서 호스트 이름 검증을 끄는 명시적 설정
 #         서명 키가 없으면 새로 만든다. 키를 잃어버리면 설치된 앱을 업데이트할 수 없으니 따로 백업한다.
 # 권한  : 일반 사용자. JDK 21 과 Android SDK(ANDROID_HOME, 기본 /opt/android-sdk)가 필요하다.
 # 참고  : 최초 빌드 때 Gradle 이 의존성을 내려받는다 (네트워크 필요).
@@ -25,8 +26,18 @@ fi
 case $GATEWAY_URL in
     *[\'\"\\]*) echo "[오류] GATEWAY_URL 에 따옴표나 역슬래시를 넣을 수 없습니다: $GATEWAY_URL"; exit 1 ;;
 esac
+ALLOW_ANY_HOST=${GATEWAY_ALLOW_ANY_HOST:-0}
+case "$ALLOW_ANY_HOST" in
+    1|true|TRUE|yes) ALLOW_ANY_HOST=1 ;;
+    *) ALLOW_ANY_HOST=0 ;;
+esac
 echo "게이트웨이 CA : $CA"
 echo "기본 주소     : ${GATEWAY_URL:-(없음 — 앱 첫 실행 때 입력)}"
+if [ "$ALLOW_ANY_HOST" = 1 ]; then
+    echo "TLS 검증        : 경고 — 호스트 이름 검증을 끕니다 (GATEWAY_ALLOW_ANY_HOST=1)"
+else
+    echo "TLS 검증        : 호스트 이름 검증 켜짐 (서버 인증서 SAN 에 접속 IP·도메인이 있어야 함)"
+fi
 
 RES="$APP/android/app/src/main/res"
 mkdir -p "$RES/raw" "$RES/xml" "$RES/values" || exit 1
@@ -54,6 +65,7 @@ cat > "$RES/values/gateway.xml" <<EOF || exit 1
 <!-- build_apk.sh 가 생성한다 (내부망 주소가 들어가므로 커밋하지 않음) -->
 <resources>
     <string name="default_gateway_url" translatable="false">$DEF</string>
+    <string name="gateway_allow_any_host" translatable="false">$ALLOW_ANY_HOST</string>
 </resources>
 EOF
 

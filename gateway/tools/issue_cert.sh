@@ -3,6 +3,8 @@
 #         앱(APK)에는 CA 만 들어가므로, 게이트웨이 IP 가 바뀌어도 다시 켜기만 하면 앱이 그대로 접속한다.
 # 사용법: sh issue_cert.sh <인증서 폴더> [IP ...]
 #         IP 를 주지 않으면 hostname -I 의 IPv4 를 모두 넣는다 (localhost·127.0.0.1 은 항상 포함).
+#         DDNS·도메인으로도 접속한다면 MOBILE_TLS_HOSTNAMES="atak.example.com,host.iptime.org" 로 DNS 이름을 넣는다.
+#         (APK 의 WebView 는 기본으로 접속 호스트가 인증서 SAN 에 있어야 통과시킨다)
 # 권한  : 일반 사용자. 폴더에 쓰기 권한이 필요하다. 개인키는 600 으로 만든다.
 # 결과  : ca.pem · ca-key.pem (처음 한 번) · cert.pem · key.pem (IP 가 바뀌거나 만료 임박 때)
 
@@ -27,6 +29,15 @@ for A in "$@"; do
         *) SAN="$SAN,IP:$A" ;;
     esac
 done
+# 추가 DNS 이름 (예: DDNS 주소). openssl 설정에 그대로 들어가므로 허용 문자만 받는다
+if [ -n "${MOBILE_TLS_HOSTNAMES:-}" ]; then
+    for H in $(printf '%s' "$MOBILE_TLS_HOSTNAMES" | tr ',' ' '); do
+        case "$H" in
+            ''|*[!A-Za-z0-9._-]*) echo "잘못된 MOBILE_TLS_HOSTNAMES 항목: $H" >&2; exit 1 ;;
+            *) case ",$SAN," in *",DNS:$H,"*) ;; *) SAN="$SAN,DNS:$H" ;; esac ;;
+        esac
+    done
+fi
 
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT

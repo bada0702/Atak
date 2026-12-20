@@ -4,7 +4,8 @@
 - 전국 목록(고속도로 ex + 국도 its, 약 1만 대·3MB)을 한 번에 받아 몇 분 기억하고,
   단말이 보는 화면 범위만 잘라 준다. 범위마다 ITS 를 부르면 호출이 지도 이동 횟수만큼 늘기 때문이다.
 - 영상(HLS)은 단말이 ITS 영상 서버에서 직접 받는다 (CORS 허용). 게이트웨이 대역폭을 쓰지 않는다.
-- 인터넷이 필요하다. 폐쇄망·키 없음이면 live=False 와 이유를 돌려준다.
+- 인터넷이 필요하다. 폐쇄망·키 없음·외부 API 꺼짐이면 live=False 와 이유를 돌려준다.
+- 외부 호출은 MOBILE_ALLOW_EXTERNAL_APIS=1 로 허용한 경우에만 한다 (기본 꺼짐).
 """
 import asyncio
 import hashlib
@@ -38,8 +39,9 @@ def parse(payload: dict, road: str) -> list[dict]:
 class Cctv:
     """전국 목록을 CACHE_TTL_S 동안 기억한다. 받기에 실패하면 지난 목록을 그대로 쓴다."""
 
-    def __init__(self, key: str):
+    def __init__(self, key: str, allow_external: bool = False):
         self.key = key
+        self.allow_external = allow_external
         self._cams: list[dict] | None = None
         self._at = 0.0
         self._lock = asyncio.Lock()
@@ -55,6 +57,8 @@ class Cctv:
         self._at = time.time()
 
     async def get(self, http, bbox: tuple[float, float, float, float]) -> dict:
+        if not self.allow_external:
+            return {'live': False, 'error': '외부 CCTV API가 꺼져 있습니다 (MOBILE_ALLOW_EXTERNAL_APIS=1 로 허용)', 'cameras': []}
         if not self.key:
             return {'live': False, 'error': 'CCTV 인증키(ITS_API_KEY)가 설정되지 않았습니다', 'cameras': []}
         error = None
