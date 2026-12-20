@@ -504,10 +504,18 @@
 .app { --hud-r: calc(var(--aside) + 32px); --hud-b: calc(var(--gap) + var(--safe-b)); --ctl-w: 48px; --hud-pills-b: 80px; --hud-bar-gap: 60px; --hud-bh-b: 40px; }
 .app.aside-collapsed { --hud-r: calc(var(--safe-r) + 4px); }
 @media (orientation: portrait) {
-  .app { --hud-r: calc(var(--safe-r) + 4px); --hud-b: calc(45% + var(--gap) + 24px); --hud-bar-gap: 104px; }
-  .app:not(.aside-collapsed) { --ctl-w: 80px; } /* 펼쳤을 때는 조작 기둥이 2열 */
+  .app { --hud-r: calc(var(--safe-r) + 4px); --hud-b: calc(var(--aside-pct, 60%) + var(--gap) + 24px); --hud-bar-gap: 104px; }
+  .app:not(.aside-collapsed) { --ctl-w: 112px; } /* 펼쳤을 때는 조작 기둥이 3열 콤팩트 */
   /* 세로 화면 손잡이는 아래 패널 위쪽 가운데라 오른쪽을 비울 필요가 없다 — 지도 조작 버튼을 끝에 붙인다 */
   .app.aside-collapsed { --hud-r: calc(var(--safe-r) + 4px); --hud-b: calc(var(--gap) + var(--safe-b) + 30px); }
+  /* 세로 전체(82%) 펼침: 지도에 남는 띠가 좁아 OWN 카드·조작 기둥·날씨 띠가 패널·알약 줄과 겹치므로 잠시 접는다.
+     (기본 높이로 돌아오면 그대로 보인다 — 겹침 0)
+     `--hud-b·map-hud bottom` 은 morph.css 가 --aside-pct 로 계산한다. */
+  .app.aside-tall:not(.aside-collapsed) .own-card,
+  .app.aside-tall:not(.aside-collapsed) .map-hud .wx-pill,
+  .app.aside-tall:not(.aside-collapsed) .map-controls,
+  .app.aside-tall:not(.aside-collapsed) .pill-row,
+  .app.aside-tall:not(.aside-collapsed) .measure-pill { display: none; }
   /* 세로 휴대폰: FS·FK·9L·PTT 알약 줄(≈390px)이 한 줄에 안 들어가 두 줄로 접힌다 */
 }
 @media (orientation: portrait) and (max-width: 450px) {

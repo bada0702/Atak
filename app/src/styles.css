@@ -861,10 +861,20 @@ button:disabled { cursor: default; }
 /* ---------- 세로 화면: 상황 요약은 아래, 다른 화면은 위아래로 쌓는다 ---------- */
 @media (orientation: portrait) {
   :root { --aside: auto; }
-  .map-hud { right: calc(var(--gap) + var(--safe-r)); bottom: calc(45% + var(--gap)); }
+  /* 세로 SITREP 높이: 기본 60% (58~62vh) · '전체 보기' 확장 82% — CONTACTS 목록을 넉넉히 스크롤한다 */
+  .app { --aside-pct: 60%; }
+  .app.aside-tall { --aside-pct: 82%; }
+  .map-hud { right: calc(var(--gap) + var(--safe-r)); bottom: calc(var(--aside-pct) + var(--gap)); }
   .app.aside-collapsed .map-hud { bottom: calc(var(--gap) + var(--safe-b)); }
   .wx-pill { max-width: calc(100% - 190px); font-size: 9px; gap: 6px; padding: 0 6px; }
-  .aside { left: var(--dial); width: auto; top: auto; height: 45%; padding: 6px 8px; gap: 4px; }
+  .aside {
+    left: var(--dial); width: auto; top: auto; height: var(--aside-pct); max-height: calc(100% - var(--safe-t) - 84px);
+    min-height: 0; padding: 6px 8px; gap: 4px; overflow: hidden;
+    transition: height 0.24s ease, transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.24s ease;
+  }
+  /* 세로 SITREP 내부 스크롤 체인: 머리·흐름 막대·추정 카드는 고정, CONTACTS 목록만 남는 높이를 채워 스크롤 */
+  .aside > .aside-head, .aside > .ops-flow-bar, .aside > .aside-expand-btn, .aside > .eyebrow-row, .aside > .est-card { flex-shrink: 0; }
+  .aside > .contacts { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
   .aside.collapsed {
     transform: translateY(calc(100% + var(--gap) + var(--safe-b) + 6px));
   }
@@ -880,6 +890,8 @@ button:disabled { cursor: default; }
     flex-direction: row;
     gap: 6px;
   }
+  /* 세로 전체(82%) 펼침: 패널 위 손잡이가 알약 줄에 닿지 않게 살짝 낮춘다 */
+  .app.aside-tall .aside-edge-toggle { top: -28px; min-height: 28px; }
   .aside-edge-toggle .toggle-label {
     writing-mode: horizontal-tb;
   }
@@ -2243,3 +2255,192 @@ button:disabled { cursor: default; }
 .gf-modes button.on { color: #fff; border-color: var(--gf, #fff); background: rgba(255, 255, 255, 0.12); }
 .gf-modes button.hot.on { border-color: #ff6b6b; background: rgba(220, 40, 40, 0.28); }
 .gf-sound .btn { min-height: 28px; padding: 0 8px; font-size: 10.5px; }
+
+/* ==========================================================================
+   4단계 작전 흐름 통합 (① 상황 → ② 임무 → ③ 요청·실행 → ④ 보고완료)
+   ========================================================================== */
+
+/* ── 흐름 막대 (SITREP · 임무 · 현황이 같은 막대를 쓴다) ── */
+.ops-flow-wrap { grid-column: 1 / -1; pointer-events: auto; }
+.ops-flow-bar { display: flex; align-items: stretch; gap: 4px; }
+.ops-flow-step {
+  position: relative; flex: 1 1 0; min-width: 0; min-height: 30px; display: flex; align-items: center; gap: 5px;
+  padding: 4px 7px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line);
+  font-size: 11px; font-weight: 600; color: var(--dim); text-align: left; white-space: nowrap;
+}
+.ops-flow-step .ops-no {
+  flex: none; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center;
+  font-family: var(--mono); font-size: 9.5px; font-weight: 700; background: rgba(255, 255, 255, 0.12); color: var(--text);
+}
+.ops-flow-step .ops-ko { overflow: hidden; text-overflow: ellipsis; }
+.ops-flow-step .ops-count { margin-left: auto; font-style: normal; font-size: 10.5px; color: var(--cyan); }
+.ops-flow-step .ops-arrow {
+  position: absolute; right: -7px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--faint); font-size: 12px; z-index: 1;
+}
+.ops-flow-step:last-child .ops-arrow { display: none; }
+.ops-flow-step.on { border-color: rgb(var(--accent-rgb) / 0.7); background: var(--accent-soft); color: var(--text); }
+.ops-flow-step.on .ops-no { background: var(--accent); color: #fff; }
+.ops-flow-step:disabled { opacity: 0.85; }
+.ops-flow-step:active { filter: brightness(0.9); }
+.ops-flow-bar.compact .ops-flow-step { padding: 4px 5px; font-size: 10.5px; gap: 4px; min-height: 28px; }
+.ops-flow-bar.compact .ops-flow-step .ops-no { width: 14px; height: 14px; font-size: 9px; }
+.ops-flow-bar.compact .ops-flow-step .ops-count { font-size: 10px; }
+
+/* ── ② 임무 타임라인 허브: 4단계 진행 바 + 연결된 요청·화력·후송·보고 ── */
+.ops-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; flex-shrink: 0; }
+.ops-steps li {
+  display: flex; align-items: center; gap: 5px; padding: 4px 6px; border-radius: 5px; min-width: 0;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); font-size: 10.5px; color: var(--faint); white-space: nowrap; overflow: hidden;
+}
+.ops-steps li b {
+  flex: none; width: 15px; height: 15px; border-radius: 50%; display: grid; place-items: center;
+  font-family: var(--mono); font-size: 9px; background: rgba(255, 255, 255, 0.08); color: var(--dim);
+}
+.ops-steps li.done { color: var(--dim); border-color: rgba(16, 217, 138, 0.45); }
+.ops-steps li.done b { background: var(--ok); color: #04140d; }
+.ops-steps li.now { color: var(--accent-hi); border-color: rgb(var(--accent-rgb) / 0.7); background: var(--accent-soft); font-weight: 700; }
+.ops-steps li.now b { background: var(--accent); color: #fff; }
+
+.ops-hub-block {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--r-in);
+  background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); flex-shrink: 0;
+}
+.ops-hub-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.ops-add-row { display: flex; gap: 4px; flex-wrap: wrap; }
+.ops-add-row .btn { flex: none; height: 28px; padding: 0 8px; font-size: 10.5px; }
+.ops-report-block { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+.ops-report-card {
+  display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: var(--r-in);
+  background: rgba(16, 217, 138, 0.08); border: 1px solid rgba(16, 217, 138, 0.3);
+}
+.ops-report-card b { font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
+.ops-report-card small { font-size: 10px; }
+
+/* ── ① SITREP 빠른 액션 (② 임무 생성 · ③ 화력·유도 · ③ 9L 후송 · ① 추적) ── */
+.quick-ops { display: flex; gap: 4px; flex-wrap: wrap; }
+.quick-op {
+  flex: 1 1 auto; min-height: 30px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  border-radius: 5px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line);
+  font-size: 10.5px; font-weight: 600; color: var(--text); white-space: nowrap;
+}
+.quick-op b {
+  width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center;
+  font-family: var(--mono); font-size: 8.5px; background: rgba(255, 255, 255, 0.14); color: var(--text);
+}
+.quick-op.task { border-color: rgb(var(--accent-rgb) / 0.5); }
+.quick-op.task b { background: var(--accent); color: #fff; }
+.quick-op.fire { color: #ffd28a; border-color: rgba(255, 160, 80, 0.42); }
+.quick-op.medevac { color: #ffb0b0; border-color: rgba(255, 90, 90, 0.45); }
+.quick-op.track b { background: rgba(34, 227, 255, 0.22); color: var(--cyan); }
+.quick-op.on { border-color: var(--cyan); color: var(--cyan); }
+.quick-op:active { filter: brightness(0.88); }
+.quick-op:disabled { opacity: 0.4; }
+
+/* 세로 SITREP 확장 토글 (기본 60% ↔ 전체 82%) — 가로에서는 숨김 */
+.aside-expand-btn { display: none; }
+@media (orientation: portrait) {
+  .aside-expand-btn {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 26px; padding: 0 8px;
+    border-radius: 5px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line-strong);
+    color: var(--accent-hi); font-size: 10.5px; font-weight: 600;
+  }
+  .aside-expand-btn em { font-style: normal; font-size: 9.5px; color: var(--dim); }
+  .aside-expand-btn::after { content: '↕'; margin-left: auto; color: var(--cyan); }
+  .aside .quick-ops { margin-top: 2px; }
+}
+
+/* ── ③ 요청·보고 통합 타임라인 (요청 · CFF · 9-Line 공통 행/배지) ── */
+.ops-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.ops-item {
+  display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px; border-radius: var(--r-in); flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); border-left: 3px solid var(--line-strong);
+}
+.ops-item.order { border-left-color: var(--warn); }
+.ops-item.live { border-left-color: var(--accent); }
+.ops-item.done { border-left-color: var(--ok); opacity: 0.82; }
+.ops-item.off { border-left-color: var(--faint); opacity: 0.6; }
+.ops-item.pending { opacity: 0.7; }
+.ops-item-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.ops-item-head { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; text-align: left; min-width: 0; }
+.ops-item-head b { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ops-src { flex: none; font-family: var(--mono); font-size: 8.5px; font-weight: 700; padding: 1px 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.ops-src.cff { background: rgba(255, 160, 80, 0.25); color: #ffd28a; }
+.ops-src.medevac { background: rgba(255, 77, 77, 0.25); color: #ffb0b0; }
+.ops-src.request { background: rgb(var(--accent-rgb) / 0.25); color: #cfe4ff; }
+.ops-urgent { flex: none; font-size: 9px; font-weight: 700; padding: 0 4px; border-radius: 3px; background: rgba(255, 77, 77, 0.25); color: #ff9a9a; }
+.ops-time { font-size: 9.5px; margin-left: auto; }
+.ops-item-sub { display: flex; gap: 6px; flex-wrap: wrap; font-size: 10.5px; color: #c8d0dc; min-width: 0; }
+.ops-links { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; font-size: 10px; }
+.ops-link {
+  padding: 1px 5px; border-radius: 3px; background: rgb(var(--accent-rgb) / 0.16); border: 1px solid rgb(var(--accent-rgb) / 0.4);
+  color: var(--accent-hi); font-size: 10px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ops-target { font-size: 10px; }
+.ops-item-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.ops-badge {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 10px; font-size: 10px; font-weight: 700;
+  white-space: nowrap; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line);
+}
+.ops-badge.order { color: var(--warn); border-color: rgba(245, 185, 74, 0.5); }
+.ops-badge.live { color: var(--accent-hi); border-color: rgb(var(--accent-rgb) / 0.6); background: var(--accent-soft); }
+.ops-badge.done { color: var(--ok); border-color: rgba(16, 217, 138, 0.5); }
+.ops-badge.off { color: var(--faint); }
+.ops-item-btns { display: flex; gap: 3px; }
+.ops-mini {
+  height: 24px; padding: 0 7px; border-radius: 4px; font-size: 10px; font-weight: 600;
+  background: rgba(255, 255, 255, 0.07); border: 1px solid var(--line); color: var(--text); white-space: nowrap;
+}
+.ops-mini.primary { border-color: rgb(var(--accent-rgb) / 0.6); color: var(--accent-hi); }
+.ops-empty { padding: 8px 4px; }
+.ops-timeline.compact { gap: 4px; }
+.ops-timeline.compact .ops-item { padding: 6px 7px; }
+.ops-detail-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ops-label { font-size: 10.5px; color: var(--dim); }
+.ops-detail-row .btn { flex: none; }
+
+/* ── ④ 현황 → 4단계 작전 보드 ── */
+.ops-board { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); pointer-events: auto; }
+.ops-card {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start; text-align: left; min-width: 0; padding: 8px 10px;
+  border-radius: var(--r-in); background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line);
+}
+.ops-card-top { display: flex; align-items: center; gap: 5px; width: 100%; font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+.ops-card-top .ops-no {
+  flex: none; width: 15px; height: 15px; border-radius: 50%; display: grid; place-items: center;
+  font-family: var(--mono); font-size: 9px; background: rgba(255, 255, 255, 0.12); color: var(--text);
+}
+.ops-card-go { margin-left: auto; font-style: normal; font-size: 9.5px; color: var(--accent-hi); }
+.ops-card-val { font-size: 20px; font-weight: 600; line-height: 1.15; color: var(--text); }
+.ops-card-val small { font-size: 12px; color: var(--dim); font-weight: 400; }
+.ops-card-sub { font-size: 10px; color: var(--dim); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ops-card.hot { border-color: rgba(255, 77, 77, 0.45); }
+.ops-card.hot .ops-card-val { color: #ff8080; }
+.ops-card.live { border-color: rgb(var(--accent-rgb) / 0.5); }
+.ops-card.warn .ops-card-val { color: var(--warn); }
+.ops-card.calm .ops-card-val { color: var(--dim); }
+.ops-card:active { filter: brightness(0.9); }
+.status .page-body { grid-template-rows: auto auto minmax(0, 1fr); }
+@media (orientation: landscape) and (max-height: 520px) {
+  .ops-card { padding: 5px 8px; }
+  .ops-card-val { font-size: 16px; }
+  .ops-card-sub { display: none; }
+}
+@media (orientation: portrait) {
+  .ops-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ops-card-val { font-size: 18px; }
+  .status .page-body { grid-template-rows: none; }
+  .ops-steps li { font-size: 9.5px; padding: 4px 4px; gap: 3px; }
+}
+
+/* 경계 경보 배너의 다음 단계 빠른 액션 */
+.gf-banner { flex-wrap: wrap; }
+.gf-banner-ops { display: inline-flex; gap: 4px; flex: none; }
+.gf-banner-ops .btn { min-height: 26px; padding: 0 6px; font-size: 10px; }
+
+/* 좁은 세로 화면: 4단계 이름이 잘리지 않게 조금 더 촘촘히 */
+@media (max-width: 450px) {
+  .ops-flow-wrap .ops-flow-step { padding: 4px 4px; gap: 3px; font-size: 10px; }
+  .ops-flow-wrap .ops-flow-step .ops-no { width: 14px; height: 14px; font-size: 8.5px; }
+  .ops-flow-wrap .ops-flow-step .ops-count { font-size: 9.5px; }
+}
+.ops-card-sub { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }

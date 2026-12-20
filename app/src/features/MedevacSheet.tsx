@@ -23,6 +23,8 @@ export interface MedevacSheetProps {
   hlzLoading: boolean;
   /** HLZ 탭을 열어 상세히 본다 */
   onOpenHlz(pt: { lat: number; lon: number }): void;
+  /** 임무 화면에서 열었으면 그 임무에 연결한다 (요청·보고 타임라인·임무 허브에 함께 모인다) */
+  mission?: { id: string; title: string; targetId?: string; targetName?: string } | null;
 }
 
 const clampCount = (v: number) => Math.max(0, Math.min(999, Math.round(Number(v) || 0)));
@@ -65,7 +67,7 @@ function CountStepper({ value, onChange, min = 0, max = 999, ariaLabel }: {
  * 9-Line MEDEVAC 의무후송 전문 시트.
  * 표준 1~9줄을 채우고 1탭으로 팀에 request(긴급/우선/통상) + HLZ 착륙지 marker 를 함께 올린다.
  */
-export default function MedevacSheet({ state, onChange, onClose, onRequestPick, onFocus, self, hlz, hlzLoading, onOpenHlz }: MedevacSheetProps) {
+export default function MedevacSheet({ state, onChange, onClose, onRequestPick, onFocus, self, hlz, hlzLoading, onOpenHlz, mission }: MedevacSheetProps) {
   const tac = useTac();
   const p = state.pickup;
   const patch = (x: Partial<MedevacState>) => onChange({ ...state, ...x });
@@ -100,8 +102,9 @@ export default function MedevacSheet({ state, onChange, onClose, onRequestPick, 
 
   const submit = () => {
     if (!p) { tac.toast('L1 픽업 지점을 먼저 지정하세요', 'warn'); return; }
-    const data = medevacRequestData(state, { mgrs: m });
+    const data = medevacRequestData(state, { mgrs: m, ...(mission ? { mission: { id: mission.id, title: mission.title } } : {}) });
     if (!data) return;
+    if (mission?.targetId) { data.target_id = mission.targetId; data.target_name = mission.targetName; }
     tac.put('request', data, { scope: 'all', label: data.label });
     const marker = hlzMarkerData(p, { mgrs: m, assessment: hlz });
     tac.put('marker', marker, { scope: 'all', label: marker.label });

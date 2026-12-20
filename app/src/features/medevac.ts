@@ -117,6 +117,8 @@ export function medevacPriority(s: Pick<MedevacState, 'urgency'>): MedevacPriori
 export interface MedevacFormatContext {
   /** L1 에 함께 표시할 MGRS (UI 에서 mgrs(lat, lon, 5) 로 채운다) */
   mgrs?: string;
+  /** 임무 화면에서 연 9-Line 이면 그 임무에 연결한다 (② 임무 타임라인 허브) */
+  mission?: { id: string; title: string };
 }
 
 export interface MedevacLines {
@@ -209,6 +211,10 @@ export type MedevacRequestData = {
     mgrs?: string;
     line1: string;
   };
+  mission_id?: string;
+  mission_title?: string;
+  target_id?: string;
+  target_name?: string;
 };
 
 /** 기존 공유 객체(request) 스키마와 호환되는 9-Line 요청 데이터. 픽업지가 없으면 null */
@@ -230,6 +236,7 @@ export function medevacRequestData(s: MedevacState, ctx: MedevacFormatContext = 
       nationality: s.nationality.trim(), remarks: s.remarks.trim(), radio: s.radio.trim(),
       pickup: { lat: p.lat, lon: p.lon }, ...(ctx.mgrs ? { mgrs: ctx.mgrs } : {}), line1: l.line1,
     },
+    ...(ctx.mission ? { mission_id: ctx.mission.id, mission_title: ctx.mission.title } : {}),
   };
 }
 

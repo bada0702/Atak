@@ -31,6 +31,7 @@ import { CctvSheet } from './features/CctvSheet';
 import FireSupportSheet from './features/FireSupportSheet';
 import FieldKitSheet, { type BloodhoundTarget, type FieldKitTab } from './features/FieldKitSheet';
 import MedevacSheet from './features/MedevacSheet';
+import { opsCounts, type OpsStepKey } from './features/opsFlow';
 import { hlzMarkerData, makeMedevacState, type MedevacState } from './features/medevac';
 import { analyzeHlzElevations, hlzOverlayFeatures, sampleHlz, type HlzAssessment } from './map/hlz';
 import {
@@ -345,6 +346,13 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const [trail, setTrail] = useState<{ key: string; label: string } | null>(null);
   const [history, setHistory] = useState<TrailPt[] | null>(null); // 경로추적 화면에서 고른 지난 궤적
   const [asideCollapsed, setAsideCollapsed] = useState(() => window.innerHeight > window.innerWidth);
+  // 세로 모드에서 SITREP 패널을 기본(약 60%)보다 넓게 펼침(약 82%) — CONTACTS 목록을 시원하게 본다
+  const [asideTall, setAsideTall] = useState(false);
+  // 임무 화면의 탭 (다른 화면의 4단계 흐름 막대에서 '요청·보고' 탭으로 바로 이동)
+  const [taskTab, setTaskTab] = useState<'tasks' | 'reports'>('tasks');
+  // 임무 화면(② 임무 타임라인 허브)에서 연 화력(CFF)·9-Line 후송을 그 임무에 연결한다
+  const [fireMission, setFireMission] = useState<{ id: string; title: string; targetId?: string; targetName?: string } | null>(null);
+  const [medevacMission, setMedevacMission] = useState<{ id: string; title: string; targetId?: string; targetName?: string } | null>(null);
 
   const list = useMemo(() => Object.values(targets), [targets]);
   const own = list.find(isOwnShip);
@@ -419,9 +427,10 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
   const pointTarget = (pt: LngLat): TargetPoint => ({ lat: pt[1], lon: pt[0], label: `지점 ${mgrs(pt[1], pt[0], 4)}` });
   const fireTargetOf = (t: Target): TargetPoint => ({ lat: t.latitude, lon: t.longitude, label: targetLabel(t), targetId: t.id, speedKn: t.speed ?? 0, headingDeg: t.heading ?? undefined });
-  const openFire = (tab: FireTab, target?: TargetPoint | null, patch?: Partial<FireState>) => {
+  const openFire = (tab: FireTab, target?: TargetPoint | null, patch?: Partial<FireState>, mission?: { id: string; title: string; targetId?: string; targetName?: string } | null) => {
     const base = makeFireState(tab, { self: selfLL, target: target ?? null });
     setFire({ ...base, ...patch });
+    setFireMission(mission ?? null);
     setFireOpen(true);
     setMode(null);
     setScreen('map');
@@ -429,6 +438,28 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const centerTarget = (): TargetPoint | null => {
     const c = map.current?.center();
     return c ? pointTarget(c) : null;
+  };
+  /** 4단계 작전 흐름 막대에서 단계 화면으로 이동 */
+  const goStep = (k: OpsStepKey) => {
+    if (k === 'sitrep') { setScreen('map'); return; }
+    if (k === 'mission') { setTaskTab('tasks'); setScreen('tasks'); return; }
+    if (k === 'execute') { setTaskTab('reports'); setScreen('tasks'); return; }
+    setScreen('status');
+  };
+  /** 임무 화면에서 연 요청의 임무·표적 문맥 (대상은 대상 목록에 없고 접촉 보고로만 있어도 좌표를 찾는다) */
+  const missionCtx = (m?: { mission?: { id: string; title: string }; target?: Target | null }) => {
+    if (!m?.mission?.id) return { mission: null, target: null as Target | null, point: null as { lat: number; lon: number } | null };
+    const task = objects[m.mission.id];
+    const tid = String(task?.data.target_id || m.target?.id || '');
+    const t = m.target || (tid ? targets[tid] || null : null);
+    const o = tid && !t ? objects[tid] : null;
+    const g = o?.data.geom?.type === 'Point' ? o.data.geom.coordinates : null;
+    const tn = t ? targetLabel(t) : task?.data.target_name ? String(task.data.target_name) : undefined;
+    return {
+      mission: { id: m.mission.id, title: m.mission.title, targetId: tid || undefined, targetName: tn },
+      target: t,
+      point: t ? { lat: t.latitude, lon: t.longitude } : g ? { lat: g[1], lon: g[0] } : null,
+    };
   };
   const applyFirePick = (field: FirePickField, pt: LngLat) => {
     const picked = { lat: pt[1], lon: pt[0] };
@@ -458,9 +489,10 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     setMode(null);
     setScreen('map');
   };
-  const openMedevac = (pickup?: { lat: number; lon: number } | null) => {
+  const openMedevac = (pickup?: { lat: number; lon: number } | null, mission?: { id: string; title: string; targetId?: string; targetName?: string } | null) => {
     const pt = pickup ?? (geo.fix ? { lat: geo.fix.lat, lon: geo.fix.lon } : own ? { lat: own.latitude, lon: own.longitude } : null);
     setMedevac(makeMedevacState({ pickup: pt, radio: '' }));
+    setMedevacMission(mission ?? null);
     setMedevacOpen(true);
     setFieldKitOpen(false);
     setMode(null);
@@ -1044,7 +1076,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     : asideCollapsed
       ? { left: DIAL_W + (portrait ? 0 : 20), right: portrait ? 0 : 56, top: 90, bottom: portrait ? 20 : 0 }
       : portrait
-        ? { left: DIAL_W, right: 0, top: 90, bottom: Math.round(vp.h * 0.46) }
+        ? { left: DIAL_W, right: 0, top: 90, bottom: Math.round(vp.h * (asideTall ? 0.84 : 0.61)) }
         : { left: DIAL_W + 60, right: asideW + GAP * 2, top: 90, bottom: 0 };
   // 경로 안내 패널(오른쪽 · 세로 화면은 위)이 열려 있으면 그만큼 비워 두고 경로를 맞춘다 (패널에 가려지지 않게)
   const navOpen = !!guideTo && screen === 'map';
@@ -1063,6 +1095,13 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     && !(o.kind === 'request' && ['done', 'cancelled', 'denied'].includes(String(o.data.status)))
     // 아폴로 적 접촉 보고는 실시간 표적이 살아 있는 동안 숨긴다 (같은 적이 두 번 그려지지 않게)
     && !(apolloTwin(o) && targets[apolloTwin(o)!])), [objects, targets]);
+
+  // 4단계 흐름 막대·현황 보드에 쓰는 수치 (공유 객체가 바뀔 때만 계산)
+  const flow = useMemo(() => opsCounts(objects), [objects]);
+  // 경계 경보 배너에서 바로 다음 단계로 잇는 대상 (표적 t:<id> · 팀원 f:<id>)
+  const gfTop = geofenceEvents[0] || null;
+  const gfTarget = gfTop?.entityKey.startsWith('t:') ? targets[gfTop.entityKey.slice(2)] || null : null;
+  const gfPos = gfTop?.entityKey.startsWith('f:') ? positions[gfTop.entityKey.slice(2)] || null : null;
 
   const picking = !!mode;
 
@@ -1090,7 +1129,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     <TacProvider ctl={ctl} session={session} geo={geo} link={link} now={now} targets={targets} objects={objects}
       positions={positions} outbox={outbox} applyLocal={applyLocal} sendPtt={sendPtt}>
       <TacBridge onPut={fn => { tacPut.current = fn; }} />
-      <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''} ${EMBED_ADMIN ? 'embed-admin' : ''}`}>
+      <div className={`app theme-${theme} ${asideCollapsed ? 'aside-collapsed' : ''} ${asideTall ? 'aside-tall' : ''} ${picking ? 'picking' : ''} ${screen !== 'map' ? 'on-page' : ''} ${EMBED_ADMIN ? 'embed-admin' : ''}`}>
         <MapView ref={map} token={session.token} targets={tacticalList} me={geo.fix} compass={compass} ao={tacticalAo} selectedId={selectedId}
           base={base} grid={grid} contours={contours} cctv={cctv} view3d={view3d} buildings={!!session.buildings} padding={mapPadding} measuring={measuring} measure={measure} symbolsVersion={symbolsVersion}
           guideLine={navRoute ? null : guideLine} route={mapRoute} trail={screen === 'track' ? history : trailPts} positions={teamPositions} objects={mapObjects} fireOverlay={fireOverlay} fieldOverlay={fieldOverlay} now={now}
@@ -1132,6 +1171,16 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
             <div className={`gf-banner ${danger ? 'danger' : 'warn'}`} role="alert">
               <span className="gf-banner-tag">{danger ? '⚠ 경계 침입' : '⚠ 경계 이탈'}</span>
               <span>{top.message}{geofenceEvents.length > 1 ? ` 외 ${geofenceEvents.length - 1}건` : ''}</span>
+              {gfTarget && (
+                <span className="gf-banner-ops">
+                  <button type="button" className="btn" title="이 표적으로 임무 생성 (② 임무 하달)" onClick={() => setSheet({ type: 'task', targetId: gfTarget.id })}>② 임무</button>
+                  <button type="button" className="btn" title="이 표적으로 화력·유도 (③ 요청·실행)" onClick={() => openFire('cff', fireTargetOf(gfTarget))}>③ 화력</button>
+                  <button type="button" className="btn" title="이 위치로 9-Line 의무후송 (③ 요청·실행)" onClick={() => openMedevac({ lat: gfTarget.latitude, lon: gfTarget.longitude })}>③ 9L</button>
+                </span>
+              )}
+              {gfPos && (
+                <button type="button" className="btn" title="이 위치로 9-Line 의무후송 (③ 요청·실행)" onClick={() => openMedevac({ lat: gfPos.lat, lon: gfPos.lon })}>③ 9L 후송</button>
+              )}
               <button type="button" className="btn" onClick={() => setGeofenceEvents([])}>확인</button>
             </div>
           );
@@ -1169,6 +1218,10 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
             onFireAt={t => openFire('cff', fireTargetOf(t))}
             onOpenField={() => openFieldKit(fieldKitTab)}
             onOpenMedevac={() => openMedevac(selfLL)}
+            onOpenMedevacAt={t => openMedevac({ lat: t.latitude, lon: t.longitude })}
+            onTrackTarget={t => setFollow(f => (f?.kind === 'target' && f.id === t.id ? null : { kind: 'target', id: t.id }))}
+            onGoStep={goStep}
+            flowCounts={{ contacts: summaryList.length, missions: flow.missions, ops: flow.pendingOps, done: flow.doneOps }}
             bloodhoundId={bloodhound?.kind === 'target' ? bloodhound.id : null}
             onBloodhound={t => toggleBloodhound('target', t.id)}
             bloodhoundBadge={bhDest && bloodhoundInfo ? {
@@ -1182,7 +1235,9 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
             onShareTarget={t => shareText(targetSummary(t), [t.longitude, t.latitude])}
             onGuide={t => setGuide({ kind: 'target', id: t.id })}
             asideCollapsed={asideCollapsed}
-            onToggleAside={() => setAsideCollapsed(c => !c)} />
+            asideTall={asideTall}
+            onToggleAside={() => setAsideCollapsed(c => !c)}
+            onToggleAsideTall={() => setAsideTall(t => !t)} />
         )}
 
         {screen === 'map' && (
@@ -1367,11 +1422,19 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
         {screen === 'team' && <Team onShowPosition={showPosition} onClose={() => setScreen('map')} />}
         {screen === 'radio' && <Comms onClose={() => setScreen('map')} />}
         {screen === 'tasks' && (
-          <Tasks {...pageProps} focusId={taskFocus} onOpen={id => setSheet({ type: 'detail', id })}
-            onNewRequest={m => setSheet({ type: 'request', at: myLngLat(), target: m?.target, initial: m?.initial, mission: m?.mission })} />
+          <Tasks {...pageProps} tab={taskTab} onTab={setTaskTab} focusId={taskFocus} onOpen={id => setSheet({ type: 'detail', id })}
+            onNewRequest={m => setSheet({ type: 'request', at: myLngLat(), target: m?.target, initial: m?.initial, mission: m?.mission })}
+            onNewFire={m => {
+              const c = missionCtx(m);
+              openFire('cff', c.target ? fireTargetOf(c.target) : c.point ? pointTarget([c.point.lon, c.point.lat]) : null, undefined, c.mission);
+            }}
+            onNewMedevac={m => { const c = missionCtx(m); openMedevac(c.point, c.mission); }}
+            onMapObject={id => focusObject(id)}
+            onGoStep={goStep} />
         )}
         {screen === 'status' && <Status {...pageProps} onEdit={draft => setSheet({ type: 'object', draft })}
           onTask={id => setSheet({ type: 'task', targetId: id })} onOpenTask={openTask}
+          onGoStep={goStep} onOpenTeam={() => setScreen('team')}
           onRelocate={id => { focusObject(id); setMode({ type: 'relocate', id }); }} />}
         {screen === 'sync' && <Sync onClose={() => setScreen('map')} />}
         {screen === 'track' && (
@@ -1385,7 +1448,8 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           <FireSupportSheet
             state={fire}
             onChange={next => setFire(next)}
-            onClose={() => setFireOpen(false)}
+            onClose={() => { setFireOpen(false); setFireMission(null); }}
+            mission={fireMission}
             onRequestPick={field => { setFireOpen(false); setMode({ type: 'fire-pick', field }); }}
             onFocus={pt => map.current?.easeTo(pt.lon, pt.lat)}
             picture={firePicture}
@@ -1428,7 +1492,8 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
           <MedevacSheet
             state={medevac}
             onChange={setMedevac}
-            onClose={() => setMedevacOpen(false)}
+            onClose={() => { setMedevacOpen(false); setMedevacMission(null); }}
+            mission={medevacMission}
             onRequestPick={() => { setMedevacOpen(false); setMode({ type: 'medevac-pick' }); }}
             onFocus={pt => map.current?.easeTo(pt.lon, pt.lat)}
             self={selfLL}

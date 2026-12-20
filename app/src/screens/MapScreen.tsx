@@ -13,6 +13,8 @@ import { fmtLength } from '../map/measure';
 import { OPEN_TASK, TASK_STATE } from '../features/TaskSheet';
 import { isTargetReport } from '../features/sheets';
 import { PttOverlay } from '../features/PttOverlay';
+import { OpsFlowBar, QuickOpsRow, type FlowCounts } from '../features/OpsFlow';
+import type { OpsStepKey } from '../features/opsFlow';
 
 /** 첨부 사진·영상은 Authorization 헤더로 받아 blob URL 로만 그린다 (토큰을 URL 쿼리에 붙이지 않는다). */
 function AuthedImage({ token, url, alt, loading }: { token: string; url?: string | null; alt: string; loading?: 'eager' | 'lazy' }) {
@@ -64,6 +66,13 @@ interface Props {
   onOpenField(): void;
   /** 9-Line MEDEVAC 의무후송 시트를 연다 */
   onOpenMedevac(): void;
+  /** 이 표적 위치로 9-Line 의무후송을 연다 (① SITREP → ③ 실행) */
+  onOpenMedevacAt?(t: Target): void;
+  /** 이 표적을 지도에서 추적 고정한다 */
+  onTrackTarget?(t: Target): void;
+  /** 4단계 작전 흐름 막대 · 단계 이동 */
+  onGoStep?(k: OpsStepKey): void;
+  flowCounts?: FlowCounts;
   /** Bloodhound 추적 중인 표적 id */
   bloodhoundId: string | null;
   /** 선택 표적의 Bloodhound 추적 켜기/끄기 */
@@ -82,6 +91,9 @@ interface Props {
   onGuide(t: Target): void;
   asideCollapsed?: boolean;
   onToggleAside?(): void;
+  /** 세로 모드 SITREP 패널 확장 (기본 60% ↔ 전체 82%) */
+  asideTall?: boolean;
+  onToggleAsideTall?(): void;
 }
 
 const STATUS_RANK: Record<string, number> = { enemy: 0, danger: 1, unidentified: 2, neutral: 3, friendly: 4 };
@@ -264,6 +276,7 @@ export default function MapScreen(p: Props) {
             onShare={() => p.onShareTarget(p.selected!)}
             onGuide={() => p.onGuide(p.selected!)}
             onFire={() => p.onFireAt(p.selected!)}
+            onMedevac={() => p.onOpenMedevacAt?.(p.selected!)}
             bloodhoundOn={p.bloodhoundId === p.selected.id}
             onBloodhound={() => p.onBloodhound(p.selected!)}
             onToggleAside={p.onToggleAside}
@@ -291,8 +304,22 @@ export default function MapScreen(p: Props) {
                 </button>
               )}
             </div>
+            {/* 4단계 작전 흐름: ① 상황(지금) → ② 임무 → ③ 요청·실행 → ④ 현황 */}
+            <OpsFlowBar compact active="sitrep" counts={p.flowCounts} onGo={p.onGoStep} />
+            {/* 세로 모드: 기본 높이(약 60%) ↔ 전체(약 82%) 확장 토글 */}
+            {p.onToggleAsideTall && (
+              <button type="button" className="aside-expand-btn" onClick={p.onToggleAsideTall}
+                aria-expanded={!!p.asideTall} aria-label={p.asideTall ? '상황 요약 기본 높이로' : '상황 요약 전체 높이로'}
+                title={p.asideTall ? '기본 높이로 (약 60%)' : '전체 높이로 펼치기 (약 82%)'}>
+                <span>{p.asideTall ? '▼ 기본 높이' : '▲ 전체 보기'}</span>
+                <em className="mono">{p.asideTall ? '60%' : '82%'}</em>
+              </button>
+            )}
             <EstimateCard threat={threat} reference={p.reference} dismissed={dismissed}
-              onDetail={id => p.onSelect(id)} onDismiss={id => setDismissed(id)} />
+              onDetail={id => p.onSelect(id)} onDismiss={id => setDismissed(id)}
+              onTask={t => p.onTaskAt(t)} onFire={t => p.onFireAt(t)}
+              onMedevac={t => p.onOpenMedevacAt?.(t)} onTrack={t => p.onTrackTarget?.(t)}
+              following={p.followingTarget} />
             <Eyebrow right={<span className="mono">{p.reference ? `작전구역 · ${p.reference.label} 가까운 순` : '작전구역'} · {String(rows.length).padStart(2, '0')}</span>}>CONTACTS</Eyebrow>
             <ul className="contacts">
               {rows.map(t => {
@@ -330,9 +357,11 @@ export default function MapScreen(p: Props) {
   );
 }
 
-function EstimateCard({ threat, reference, dismissed, onDetail, onDismiss }: {
+function EstimateCard({ threat, reference, dismissed, onDetail, onDismiss, onTask, onFire, onMedevac, onTrack, following }: {
   threat: ReturnType<typeof primaryThreat>; reference: Reference | null; dismissed: string | null;
   onDetail(id: string): void; onDismiss(id: string): void;
+  onTask?(t: import('../types').Target): void; onFire?(t: import('../types').Target): void;
+  onMedevac?(t: import('../types').Target): void; onTrack?(t: import('../types').Target): void; following?: boolean;
 }) {
   if (!reference) {
     return <div className="est-card"><div className="est-head"><span className="est-tag">추정</span></div>
@@ -354,16 +383,18 @@ function EstimateCard({ threat, reference, dismissed, onDetail, onDismiss }: {
         <button type="button" className="btn btn-est" onClick={() => onDetail(threat.t.id)}>표적 상세</button>
         <button type="button" className="btn btn-ghost" onClick={() => onDismiss(threat.t.id)}>확인</button>
       </div>
+      <QuickOpsRow onTask={() => onTask?.(threat.t)} onFire={() => onFire?.(threat.t)}
+        onMedevac={() => onMedevac?.(threat.t)} onTrack={() => onTrack?.(threat.t)} following={following} />
     </div>
   );
 }
 
 type DetailTab = 'tactics' | 'specs' | 'predict' | 'media';
 
-function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask, onOpenTask, onReport, onShare, onGuide, onFire, bloodhoundOn, onBloodhound, onToggleAside }: {
+function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask, onOpenTask, onReport, onShare, onGuide, onFire, onMedevac, bloodhoundOn, onBloodhound, onToggleAside }: {
   t: Target; reference: Reference | null; now: number; following: boolean; onFollow(): void;
   onRequest(type: 'isr' | 'fires'): void; onTask(): void; onOpenTask(id: string): void;
-  onReport(): void; onShare(): void; onGuide(): void; onFire(): void; bloodhoundOn: boolean; onBloodhound(): void; onToggleAside?(): void;
+  onReport(): void; onShare(): void; onGuide(): void; onFire(): void; onMedevac?(): void; bloodhoundOn: boolean; onBloodhound(): void; onToggleAside?(): void;
 }) {
   const tac = useTac();
   // 이 표적에 걸린 진행 중인 임무
@@ -489,6 +520,9 @@ function TargetPanel({ t, reference, now, following, onFollow, onRequest, onTask
           )}
         </div>
       </div>
+
+      {/* ① 상황 → ② 임무 · ③ 화력/후송 · ① 추적 빠른 액션 */}
+      {!isOwnShip(t) && <QuickOpsRow onTask={onTask} onFire={onFire} onMedevac={onMedevac} onTrack={onFollow} following={following} />}
 
       {/* 위협도 & NLL 상태 배지 */}
       <div className="tp-threat-bar">

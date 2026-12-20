@@ -19,6 +19,8 @@ export interface FireSupportSheetProps {
   los: LosProfile | null;
   losLoading: boolean;
   self: { lat: number; lon: number } | null;
+  /** 임무 화면에서 열었으면 화력요청(CFF)을 그 임무에 연결한다 (② 임무 타임라인 허브) */
+  mission?: { id: string; title: string; targetId?: string; targetName?: string } | null;
 }
 
 const num = (v: string) => {
@@ -116,7 +118,7 @@ function LosChart({ profile, observerHeightM, targetHeightM }: { profile: LosPro
  * - CFF(탄착 계산) · 수정사격(Shift) · 미사일 유도(IP/Waypoint/Lead) · LOS(가시선) · NFA/RFA 통제구역
  * 계산은 App 의 computeFirePicture 가 하고, 이 시트는 표시·입력·팀 공유를 맡는다.
  */
-export default function FireSupportSheet({ state, onChange, onClose, onRequestPick, onFocus, picture, los, losLoading, self }: FireSupportSheetProps) {
+export default function FireSupportSheet({ state, onChange, onClose, onRequestPick, onFocus, picture, los, losLoading, self, mission }: FireSupportSheetProps) {
   const tac = useTac();
   const patch = (p: Partial<FireState>) => onChange({ ...state, ...p });
   const danger = picture.warnings.some(w => w.level === 'danger');
@@ -129,13 +131,18 @@ export default function FireSupportSheet({ state, onChange, onClose, onRequestPi
     const t = state.target;
     if (!sol || !t) return;
     const m = mgrs(t.lat, t.lon, 5);
+    const targetId = t.targetId || mission?.targetId;
+    const targetName = t.label || mission?.targetName;
     tac.put('marker', {
       geom: { type: 'Point', coordinates: [t.lon, t.lat] as [number, number] },
       icon: 'obj', color: FS_COLORS.target,
       label: `화력요청 CFF · ${sol.weapon.short} · ${padBearing(sol.bearingDeg)}°`.slice(0, 40),
       note: `CFF ${sol.weapon.ko} · BRG ${padBearing(sol.bearingDeg)}° / ${padMil(sol.mil)}mil · RNG ${Math.round(sol.rangeM)}m · Δh ${sol.deltaH == null ? '-' : signed(sol.deltaH)} · 고각 ${sol.angleDeg == null ? '-' : `${sol.angleDeg.toFixed(1)}°`} · TOF ${sol.tofS == null ? '-' : `${sol.tofS.toFixed(1)}s`} · DC ${Math.round(sol.dangerCloseM)}m`,
+      ...(targetId ? { target_id: targetId } : {}),
+      ...(targetName ? { target_name: targetName } : {}),
+      ...(mission ? { mission_id: mission.id, mission_title: mission.title } : {}),
       fs: {
-        kind: 'cff', weapon: sol.weapon.id, bearingDeg: Math.round(sol.bearingDeg * 10) / 10, mil: sol.mil,
+        kind: 'cff', opsStage: 'wait', weapon: sol.weapon.id, bearingDeg: Math.round(sol.bearingDeg * 10) / 10, mil: sol.mil,
         rangeM: Math.round(sol.rangeM), deltaH: sol.deltaH, angleDeg: sol.angleDeg, tofS: sol.tofS,
         dangerCloseM: sol.dangerCloseM, fireMode: sol.fireMode, origin: state.origin,
         target: { lat: t.lat, lon: t.lon }, mgrs: m,

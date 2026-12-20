@@ -669,11 +669,12 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
 @media (orientation: landscape) and (min-height: 561px) {
   :root { --aside: clamp(280px, 26vw, 330px); }
 }
-/* 세로 화면에서 상황 요약을 펼치면 지도 칸이 낮아지므로 조작 기둥을 두 줄로 */
+/* 세로 화면에서 상황 요약을 펼치면(기본 60% · 전체 82%) 지도 칸이 낮아지므로 조작 기둥을 3열 콤팩트로 접는다 */
 @media (orientation: portrait) {
-  .app:not(.aside-collapsed) .map-controls:not(.folded) { display: grid; grid-template-columns: repeat(2, 34px); gap: 2px !important; }
-  .app:not(.aside-collapsed) .map-controls:not(.folded) button { width: 34px !important; height: 34px !important; }
-  .app:not(.aside-collapsed) .map-controls:not(.folded) .mc-fold { grid-column: 1 / -1; width: 100% !important; height: 20px !important; }
+  .app:not(.aside-collapsed) .map-controls:not(.folded) { display: grid; grid-template-columns: repeat(3, 30px); gap: 2px !important; padding: 4px 3px !important; }
+  .app:not(.aside-collapsed) .map-controls:not(.folded) button { width: 30px !important; height: 30px !important; }
+  .app:not(.aside-collapsed) .map-controls:not(.folded) button svg { width: 15px !important; height: 15px !important; }
+  .app:not(.aside-collapsed) .map-controls:not(.folded) .mc-fold { grid-column: 1 / -1; width: 100% !important; height: 18px !important; }
 }
 
 /* 상황 요약 표적 행: TN + 이름을 두 줄까지 감싸 보이고, 상태는 그 아래 작은 글씨로 */
@@ -692,8 +693,12 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
 
 /* 세로 화면: 상황 요약을 펼쳤을 때 날씨 띠·OWN 카드가 패널과 위쪽 손잡이(26px)를 가리지 않게 그 위로 올린다 */
 @media (orientation: portrait) {
-  .app:not(.aside-collapsed) .map-hud { bottom: calc(45% + var(--gap) + var(--safe-b) + 30px); }
-  .app:not(.aside-collapsed) { --hud-b: calc(45% + var(--gap) + var(--safe-b) + 54px); }
+  /* 세로 SITREP 높이는 styles.css 의 --aside-pct (기본 60% · 전체 82%) 를 따른다 */
+  .app:not(.aside-collapsed) .map-hud { bottom: calc(var(--aside-pct, 60%) + var(--gap) + var(--safe-b) + 30px); }
+  .app:not(.aside-collapsed) { --hud-b: calc(var(--aside-pct, 60%) + var(--gap) + var(--safe-b) + 34px); }
+  /* 전체(82%) 펼침: OWN 카드·날씨 띠를 접으므로 지도 띠를 그만큼 비울 필요가 없다 */
+  .app.aside-tall:not(.aside-collapsed) .map-hud { bottom: calc(var(--aside-pct, 82%) + var(--gap) + var(--safe-b)); }
+  .app.aside-tall:not(.aside-collapsed) { --hud-b: calc(var(--aside-pct, 82%) + var(--gap) + var(--safe-b) + 24px); }
 }
 
 /* 가로 화면: 아래 띠(SOS · 날씨 · OWN)를 오른쪽으로 조금 옮기고 화면 바닥에 붙인다 */
@@ -725,4 +730,59 @@ a.btn { text-decoration: none; color: var(--text); }
   .comms .page-body { overflow: hidden; grid-template-rows: auto minmax(0, 1fr); grid-auto-rows: auto; }
   .comms .nets-panel { max-height: 30vh; overflow: hidden; }
   .comms .log-panel { overflow: hidden; min-height: 0; }
+}
+
+/* 세로 SITREP 전체(82%) 펼침: 지도에 남는 띠가 좁아 지도 조작 기둥·OWN 카드·날씨 띠·손잡이 탭을 접는다.
+   (알약 줄은 화면 폭을 다 쓰고, 패널 안의 '▼ 기본 높이' 버튼으로 되돌아온다 — 겹침 0) */
+@media (orientation: portrait) {
+  .app.aside-tall:not(.aside-collapsed) .map-controls,
+  .app.aside-tall:not(.aside-collapsed) .map-controls:not(.folded) { display: none !important; }
+  .app.aside-tall:not(.aside-collapsed) .own-card,
+  .app.aside-tall:not(.aside-collapsed) .map-hud .wx-pill,
+  .app.aside-tall:not(.aside-collapsed) .pill-row,
+  .app.aside-tall:not(.aside-collapsed) .measure-pill { display: none !important; }
+  .app.aside-tall .aside-edge-toggle { display: none; }
+  .app.aside-tall .hud-top-pills { max-width: 100% !important; }
+}
+
+/* 4단계 작전 보드가 들어간 현황 화면: 행 구성 (보드 → KPI → 패널) */
+@media (orientation: landscape) and (min-height: 521px) {
+  .status .page-body { grid-template-rows: auto auto minmax(0, 1fr); }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  /* 낮은 가로 화면: 보드 4장이 KPI 역할을 하므로 8개 KPI 띠는 접는다 */
+  .status .page-body { grid-template-rows: auto minmax(0, 1fr); }
+  .status .sit-kpis { display: none; }
+}
+@media (orientation: portrait) {
+  .status .page-body { grid-template-rows: none; }
+}
+
+/* 낮은 가로 화면의 임무 상세: 4단계 진행 바·연결 타임라인이 스크롤 안에 들어오도록 여백을 줄인다 */
+@media (orientation: landscape) and (max-height: 520px) {
+  .tasks .page-body { grid-template-rows: auto minmax(0, 1fr); }
+  .tasks .ops-flow-step { min-height: 26px; padding: 3px 7px; }
+  .tasks .task-detail { padding: 8px 10px; gap: 5px; }
+  .tasks .task-detail .stage-bar { display: none; }
+  .tasks .task-detail .td-head .td-title { font-size: 14px; }
+  .tasks .task-detail .td-sub { margin-top: 1px; font-size: 10px; }
+  .tasks .task-detail .ops-steps li { padding: 2px 5px; font-size: 9.5px; }
+  .tasks .task-detail .step-tabs button { height: 26px; padding: 0 10px; font-size: 11px; }
+  .tasks .task-detail .td-note-in { height: 32px; min-height: 32px; }
+  .tasks .task-detail .actions .btn { height: 34px; font-size: 11px; }
+  .tasks .task-detail .ops-hub-block { padding: 6px; }
+}
+
+/* 낮은 가로 화면(844×390 등)의 상황 요약: 흐름 막대·빠른 액션을 한 줄 콤팩트로 접어 CONTACTS 목록 높이를 지킨다 */
+@media (orientation: landscape) and (max-height: 520px) {
+  .aside .ops-flow-bar.compact .ops-flow-step { padding: 2px 4px; font-size: 9px; min-height: 22px; gap: 2px; }
+  .aside .ops-flow-bar.compact .ops-flow-step .ops-no { width: 12px; height: 12px; font-size: 8px; }
+  .aside .ops-flow-bar.compact .ops-flow-step .ops-count { font-size: 9px; }
+  .aside .quick-ops { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .aside .quick-op { flex: 0 0 auto; min-height: 24px; font-size: 9.5px; padding: 0 5px; }
+  .aside .est-card { padding: 6px; gap: 3px; }
+  .aside .est-card .est-actions .btn { height: 26px; }
+  .aside .est-title { font-size: 11.5px; }
+  .aside .est-sub { font-size: 10px; }
+  .aside-edge-toggle { min-height: 56px; }
 }

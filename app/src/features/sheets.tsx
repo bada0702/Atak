@@ -10,6 +10,7 @@ import { svgUri, symbolDef } from '../map/ntds';
 import { DIRECTIONS, isOwnShip, MOVING_ACTIVITY, SPEED_UNIT_KO, STATUS, statusOf, targetLabel, TYPE_KO, type Geom, type SharedObject, type Target } from '../types';
 import { Field, Seg, Sheet } from '../ui/Sheet';
 import { AffiliationSeg, EchelonSelect, SymbolGlyph, SymbolPicker } from './SymbolPicker';
+import { OPS_STAGE, cffStage, isCffMarker, nextOpsStage, withCffStage } from './opsFlow';
 
 export type DraftKind = 'marker' | 'contact' | 'line' | 'area';
 export interface Draft { kind: DraftKind; geom: Geom; id?: string; data?: SharedObject['data']; scope?: 'all' | 'unit' }
@@ -470,6 +471,23 @@ export function ObjectDetail({ id, onClose, onEdit, onGuide, onFocus, onTask }: 
         <div className="mono"><b>TN {d.tn ? String(d.tn) : '부여 대기'}</b> · {madeTargetName(o)}</div>
       )}
       {st && <div className={`req-state ${st.tone}`}>{st.ko}{d.priority ? ` · ${PRIORITY_KO[String(d.priority)]}` : ''}</div>}
+      {isCffMarker(o) && (() => {
+        const stage = cffStage(o);
+        const s = OPS_STAGE[stage];
+        const next = nextOpsStage(stage);
+        return (
+          <div className="ops-detail-row">
+            <span className="ops-label">요청 단계</span>
+            <span className={`ops-badge ${s.tone}`}>{s.ko}</span>
+            {tac.canEdit(o) && next && (
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => {
+                tac.put('marker', withCffStage(o, next), { id, scope: o.scope, label: `화력요청 ${OPS_STAGE[next].ko}` });
+                tac.toast(`화력요청(CFF) ${OPS_STAGE[next].ko}`, 'ok');
+              }}>다음 단계 · {OPS_STAGE[next].ko}</button>
+            )}
+          </div>
+        );
+      })()}
       {!!d.mission_title && <div className="muted">임무 · {String(d.mission_title)}</div>}
 
       {o.kind === 'contact' && (
