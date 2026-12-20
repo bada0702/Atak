@@ -494,17 +494,25 @@
 .maplibregl-ctrl-bottom-left { left: auto; right: calc(var(--safe-r) + 2px); bottom: 0; }
 .app:not(.aside-collapsed) .maplibregl-ctrl-bottom-left { display: none; }
 
-/* ── 지도 위 배치: 오른쪽 패널(상황 요약) 상태에 따라 비켜 선다 ── */
-.app { --hud-r: calc(var(--aside) + var(--gap) * 2 + var(--safe-r)); --hud-b: calc(var(--gap) + var(--safe-b)); }
-.app.aside-collapsed { --hud-r: calc(var(--gap) + var(--safe-r) + 50px); }
+/* ── 지도 위 배치: 오른쪽 패널(상황 요약) 상태에 따라 비켜 선다 ──
+   --hud-r: 오른쪽 가장자리에서 지도 조작 기둥까지의 거리.
+   사이드바가 열려 있으면 그 왼쪽에 붙은 접기 손잡이(aside-edge-toggle, 28px) 바로 왼쪽 끝,
+   접혀 있거나 세로 화면이면 화면 오른쪽 끝(안전 여백 + 4px)에 바짝 붙인다. */
+.app { --hud-r: calc(var(--aside) + 32px); --hud-b: calc(var(--gap) + var(--safe-b)); --ctl-w: 48px; }
+.app.aside-collapsed { --hud-r: calc(var(--safe-r) + 4px); }
 @media (orientation: portrait) {
-  .app { --hud-r: calc(var(--gap) + var(--safe-r)); --hud-b: calc(45% + var(--gap) + 24px); }
+  .app { --hud-r: calc(var(--safe-r) + 4px); --hud-b: calc(45% + var(--gap) + 24px); }
+  .app:not(.aside-collapsed) { --ctl-w: 80px; } /* 펼쳤을 때는 조작 기둥이 2열 */
   /* 세로 화면 손잡이는 아래 패널 위쪽 가운데라 오른쪽을 비울 필요가 없다 — 지도 조작 버튼을 끝에 붙인다 */
-  .app.aside-collapsed { --hud-r: calc(var(--gap) + var(--safe-r)); --hud-b: calc(var(--gap) + var(--safe-b) + 30px); }
+  .app.aside-collapsed { --hud-r: calc(var(--safe-r) + 4px); --hud-b: calc(var(--gap) + var(--safe-b) + 30px); }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .app:not(.aside-collapsed) { --ctl-w: 80px; } /* 가로 휴대폰 펼침: 2열 */
+  .app.aside-collapsed { --ctl-w: 152px; }      /* 가로 휴대폰 접힘: 4열 */
 }
 
-/* 지도 조작 알약 (ATHENA map-controls): 화면 오른쪽 하단 (own-card 지휘관 정보창 바로 위) */
-.map-controls { position: absolute; z-index: 6; right: var(--hud-r); bottom: calc(var(--hud-b) + 54px);
+/* 지도 조작 알약 (ATHENA map-controls): 화면 오른쪽 끝, OWN 카드 바로 위 */
+.map-controls { position: absolute; z-index: 6; right: var(--hud-r); bottom: calc(var(--hud-b) + 46px);
   display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px 4px; border-radius: 4px !important; transition: right 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), bottom 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .map-controls button { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--dim);
   background: rgba(255,255,255,0.05); border: 0.5px solid var(--line); box-shadow: inset 0 0.5px 0 rgba(255,255,255,0.1); }
@@ -534,7 +542,7 @@
 .sos-btn b { font-size: 14px; letter-spacing: 0.06em; }
 .sos-btn small { font-size: 8px; opacity: 0.8; }
 .sos-edge { position: absolute; inset: 0; z-index: 24; pointer-events: none; box-shadow: inset 0 0 0 4px rgba(255, 59, 59, 0.75), inset 0 0 60px rgba(255, 30, 30, 0.35); animation: pulse 1.2s infinite; }
-.sos-stack { position: absolute; z-index: 26; top: calc(var(--safe-t) + 52px); left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - var(--dial) - 24px)); display: flex; flex-direction: column; gap: 6px; }
+.sos-stack { position: absolute; z-index: 26; top: calc(var(--gap) + var(--safe-t) + 80px); left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - var(--dial) - 24px)); display: flex; flex-direction: column; gap: 6px; }
 .app.on-page .sos-stack { top: calc(var(--safe-t) + 6px); width: min(460px, calc(100% - var(--dial) - 560px)); min-width: 300px; }
 .app.on-page .sos-bar { padding: 3px 6px; min-height: 40px; }
 .app.on-page .sos-bar .btn { min-height: 30px; font-size: 10px; }
@@ -554,8 +562,16 @@
 .btn.hold .hold-fill { background: linear-gradient(90deg, rgba(255, 255, 255, 0.3) calc(var(--hold, 0) * 100%), transparent 0); opacity: 1; }
 .hold-label { position: relative; }
 
-/* ── 모드 막대 · 유도선 막대 ── */
-.mode-bar { position: absolute; z-index: 20; top: calc(var(--safe-t) + 52px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: 4px; white-space: nowrap; max-width: calc(100% - var(--dial) - 16px); }
+/* ── 모드 막대 · 유도선 막대 (좌상단 알약 줄 아래) ── */
+.mode-bar { position: absolute; z-index: 20; top: calc(var(--gap) + var(--safe-t) + 80px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: 4px; white-space: nowrap; max-width: calc(100% - var(--dial) - 16px); }
+@media (orientation: landscape) {
+  /* 가로: 모드 막대를 지도 영역(다이얼과 지도 조작 기둥 사이) 가운데 두어 조작 기둥과 겹치지 않게 */
+  .mode-bar { left: calc((var(--dial) + 100% - var(--hud-r) - var(--ctl-w)) / 2); max-width: calc(100% - var(--dial) - var(--hud-r) - var(--ctl-w) - 12px); }
+}
+@media (orientation: portrait) {
+  /* 세로 + 상황 요약 펼침: 조작 기둥(2열)을 비켜 그 왼쪽까지만 차지한다 */
+  .app:not(.aside-collapsed) .mode-bar { right: calc(var(--safe-r) + 4px + var(--ctl-w) + 6px); }
+}
 .mode-bar > span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .mode-bar b { color: var(--hot); }
 .picking .map-root { cursor: crosshair; }
@@ -737,17 +753,18 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 .ptt-incoming { flex-shrink: 0; font-size: 11px; padding: 4px 8px; border-radius: 4px; background: rgba(255, 159, 26, 0.12); color: #ffcf8a; }
 .ptt-incoming.tx { background: rgba(224, 36, 36, 0.14); color: #ff9a9a; }
 
+/* ── 지도 좌상단 알약 줄: 상단 상태 막대 바로 아래에 FS '화력·유도' + 접이식 미니 PTT ──
+   (map-hud 기준 top 40px = 상태 막대 36px + 4px 간격. 왼쪽은 다이얼 바로 오른쪽.) */
+.hud-top-pills { position: absolute; left: 0; top: 40px; z-index: 9; display: flex; align-items: center; gap: 6px; pointer-events: none; }
+.map-hud > .hud-top-pills { pointer-events: none; }
+.hud-top-pills > * { pointer-events: auto; }
+
 /* ── 지도 위 접이식 미니 PTT ──
-   지도 좌측 FS '화력·유도' 알약 바로 아래에 작은 알약 하나만 둔다. 예전처럼 지도 한복판을
-   큰 원형 버튼과 채널 칩으로 가리지 않는다. 펼친 패널도 이 자리에서 아래로만 열린다.
-   (오른쪽 지도 조작 기둥·OWN 카드·세로 화면 SITREP 알약과 겹치지 않게 폭을 제한한다.) */
-.ptt-dock { position: absolute; z-index: 9; left: calc(var(--dial) + 4px); top: calc(var(--gap) + var(--safe-t) + 158px);
-  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+   FS 알약 옆에 작은 알약 하나만 두고, 펼친 패널은 알약 줄 바로 아래 왼쪽 끝에서 연다.
+   예전처럼 지도 한복판을 큰 원형 버튼과 채널 칩으로 가리지 않는다.
+   (오른쪽 지도 조작 기둥·OWN 카드와 겹치지 않게 폭을 제한한다.) */
+.ptt-dock { position: static; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; flex: none; pointer-events: none; }
 .ptt-dock > * { pointer-events: auto; }
-@media (orientation: portrait) {
-  /* 세로 화면: FS 알약 아래·SITREP 알약(y 148~180) 아래에서 시작해 가로로 겹치지 않는다 */
-  .ptt-dock { top: calc(var(--gap) + var(--safe-t) + 178px); }
-}
 .ptt-pill { display: inline-flex; align-items: center; gap: 5px; max-width: min(220px, calc(100vw - var(--dial) - 20px)); height: 34px; padding: 0 12px; border-radius: 17px;
   font-family: var(--mono); font-size: 11px; line-height: 1; color: #fff; white-space: nowrap;
   background: var(--hud-bg, rgba(10, 13, 16, 0.7)); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
@@ -765,8 +782,9 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 .ptt-pill.rx b { max-width: 110px; }
 .ptt-pill.starting { border-color: #ffd23f; animation: ptt-start-blink 0.5s infinite; }
 
-/* 펼친 메뉴 패널 */
-.ptt-panel { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 8px; border-radius: 14px;
+/* 펼친 메뉴 패널: 알약 줄(.hud-top-pills) 바로 아래 왼쪽 끝에서 내려온다 */
+.ptt-panel { position: absolute; left: 0; top: calc(100% + 6px); z-index: 1;
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 8px; border-radius: 14px;
   width: min(236px, calc(100vw - var(--dial) - 100px)); max-width: calc(100vw - var(--dial) - 20px);
   background: var(--hud-bg, rgba(10, 13, 16, 0.72)); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
   border: 1px solid var(--line-strong); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45); }
@@ -857,6 +875,18 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
   .comms .nets-panel { flex-direction: row; overflow-x: auto; }
   .guide-bar { max-width: calc(100% - var(--dial) - 12px); min-width: 0; left: calc(var(--dial) + 6px); right: 6px; transform: none; }
   .mode-bar { left: calc(var(--dial) + 6px); right: 6px; transform: none; flex-wrap: wrap; white-space: normal; }
+}
+
+/* 좌상단 알약 줄 아래로 열리는 것들(PTT 패널·모드 안내 띠)과 겹치지 않게 선택 표적 범례는 그동안 자리를 비운다 */
+.app:has(.ptt-dock.open) .pill-row,
+.app:has(.mode-bar) .pill-row { display: none; }
+/* 모드 안내 띠가 떠 있으면 화력 경고 배너는 그 아래로 내려간다 (띠 높이 54px + 간격) */
+.app:has(.mode-bar) .fs-map-banner { top: calc(var(--gap) + var(--safe-t) + 140px); }
+@media (orientation: portrait) {
+  /* 세로 화면: 오른쪽 SITREP 알약은 알약 줄 아래 PTT 패널·모드 띠·화력 경고 배너가 차지하는 높이를 비켜 준다 */
+  .app:has(.ptt-dock.open) .sitrep-pill,
+  .app:has(.mode-bar) .sitrep-pill,
+  .app:has(.fs-map-banner) .sitrep-pill { display: none; }
 }
 .composer-form .btn { flex: 0 0 auto; padding: 0 18px; min-height: 44px; }
 
@@ -1266,7 +1296,7 @@ select.fld-input { appearance: none; background-image: linear-gradient(45deg, tr
 
 /* ── 지도 조작 알약 반응형 (높이가 낮은 화면) ── */
 @media (max-height: 560px) {
-  .map-controls { bottom: calc(var(--hud-b) + 54px) !important; gap: 4px !important; padding: 5px 4px !important; }
+  .map-controls { bottom: calc(var(--hud-b) + 46px) !important; gap: 4px !important; padding: 5px 4px !important; }
   .map-controls button { width: 38px !important; height: 38px !important; }
   .map-controls button svg { width: 17px !important; height: 17px !important; }
 }

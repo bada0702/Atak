@@ -121,10 +121,13 @@ export default function MapScreen(p: Props) {
       <div className="map-hud">
         <StatusBar className="sb-map" />
 
-        {/* 화력·유도 도구 진입 (지도 위 왼쪽, 항상 접근 가능) */}
-        <button type="button" className="glass pill fire-open-pill" onClick={p.onOpenFire} aria-label="화력·유도 도구 열기">
-          <span className="fs-tag">FS</span><span>화력·유도</span>
-        </button>
+        {/* 지도 좌상단 알약 줄: 상단 상태 막대 바로 아래에 FS '화력·유도' 와 접이식 미니 PTT 를 나란히 둔다 */}
+        <div className="hud-top-pills">
+          <button type="button" className="glass pill fire-open-pill" onClick={p.onOpenFire} aria-label="화력·유도 도구 열기">
+            <span className="fs-tag">FS</span><span>화력·유도</span>
+          </button>
+          <PttOverlay />
+        </div>
 
         {/* 선택 표적 속력선/최근접 추정 범례 (상단 좌측) */}
         {p.selected && (
@@ -292,7 +295,6 @@ export default function MapScreen(p: Props) {
           </>
         )}
       </aside>
-      <PttOverlay />
     </div>
   );
 }

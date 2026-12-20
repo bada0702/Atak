@@ -648,6 +648,11 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
   .app .map-controls:not(.folded) button { width: 34px !important; height: 34px !important; }
   .app .map-controls:not(.folded) .mc-fold { grid-column: 1 / -1; width: 100% !important; height: 20px !important; }
 }
+/* 가로 + 사이드바 접힘: 기둥을 화면 오른쪽 끝(4px)까지 붙이면 접힌 SITREP 손잡이 탭(y≈49~151)과 겹친다.
+   한 줄 낮은 4열로 접어 손잡이 아래·OWN 카드 위에 앉힌다 (OWN 카드와 폭이 같아 오른쪽 끝에 깔끔히 정렬). */
+@media (orientation: landscape) and (max-height: 560px) {
+  .app.aside-collapsed .map-controls:not(.folded) { grid-template-columns: repeat(4, 34px); }
+}
 
 /* 상단 상태 막대: 왼쪽 항법 다이얼 쪽으로 조금 더 붙인다 */
 .map-hud .statusbar { left: -14px; right: 20px; }
@@ -678,7 +683,7 @@ input.range { width: 100%; height: 28px; accent-color: var(--accent); background
 @media (orientation: landscape) {
   .aside { right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .app:not(.aside-collapsed) .map-hud { right: calc(var(--aside) + var(--gap)); }
-  .app:not(.aside-collapsed) { --hud-r: calc(var(--aside) + var(--gap)); }
+  .app:not(.aside-collapsed) { --hud-r: calc(var(--aside) + 32px); }
 }
 
 /* 세로 화면: 상황 요약을 펼쳤을 때 날씨 띠·OWN 카드가 패널과 위쪽 손잡이(26px)를 가리지 않게 그 위로 올린다 */
