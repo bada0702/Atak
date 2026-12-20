@@ -15,6 +15,11 @@ import {
 } from '../features/TaskSheet';
 import { HoldButton } from '../ui/Sheet';
 import { ReportsPanels, useTodoRequests } from './Shared';
+import { OpsBoard, OpsFlowBar, OpsTimeline } from '../features/OpsFlow';
+import {
+  OPS_STAGE, OPS_STEPS, cffStage, collectOpsItems, nextOpsStage, opsBoardStats, opsCounts, taskProgress, withCffStage,
+  type OpsItem, type OpsStepKey,
+} from '../features/opsFlow';
 import { Empty, Eyebrow } from '../ui/common';
 import StatusBar from '../ui/StatusBar';
 
@@ -132,14 +137,45 @@ function IncidentCard({ p }: { p: PageProps }) {
   );
 }
 
-export interface MissionRequest { mission: { id: string; title: string }; target?: Target | null; initial?: 'isr' }
+export interface MissionRequest {
+  /** 임무 화면에서 연 요청이면 그 임무에 연결한다 */
+  mission?: { id: string; title: string };
+  target?: Target | null;
+  initial?: 'isr';
+}
 
-export function Tasks(p: PageProps & { focusId?: string | null; onOpen(id: string): void; onNewRequest(m?: MissionRequest): void }) {
+export type TasksProps = PageProps & {
+  focusId?: string | null;
+  onOpen(id: string): void;
+  onNewRequest(m?: MissionRequest): void;
+  /** ② 임무 허브에서 바로 화력(CFF)·9-Line 후송 추가 */
+  onNewFire?(m: MissionRequest): void;
+  onNewMedevac?(m: MissionRequest): void;
+  /** 연결된 요청·화력 마커를 지도에서 보기 */
+  onMapObject?(id: string): void;
+  /** 탭 제어 (다른 화면의 4단계 흐름 막대에서 요청·보고 탭으로 바로 오게) */
+  tab?: TaskTab;
+  onTab?(t: TaskTab): void;
+  onGoStep?(k: OpsStepKey): void;
+};
+
+export function Tasks(p: TasksProps) {
   const tac = useTac();
-  const [tab, setTab] = useState<TaskTab>('tasks');
+  const [localTab, setLocalTab] = useState<TaskTab>('tasks');
+  const tab = p.tab ?? localTab;
+  const setTab = p.onTab ?? setLocalTab;
   const [sel, setSel] = useState<Sel>(p.focusId ? { k: 'task', id: p.focusId } : null);
   const [sheet, setSheet] = useState<{ edit: SharedObject | null } | null>(null);
   const todo = useTodoRequests();
+  const flow = useMemo(() => opsCounts(tac.objects), [tac.objects]);
+  const advanceOpsItem = (it: OpsItem) => {
+    const o = tac.objects[it.id];
+    if (!o || !it.canAdvance) return;
+    const next = nextOpsStage(cffStage(o));
+    if (!next) return;
+    tac.put('marker', withCffStage(o, next), { id: o.id, scope: o.scope, label: `화력요청 ${OPS_STAGE[next].ko}` });
+    tac.toast(`화력요청(CFF) ${OPS_STAGE[next].ko}`, 'ok');
+  };
   const { data, error } = useGateway<{ orders: Order[] }>('/api/athena/orders', p.session.token, p.link.profile);
   const orders = useMemo(() => [...(data?.orders || [])].sort((a, b) =>
     (ORDER_STATE[a.status]?.rank ?? 5) - (ORDER_STATE[b.status]?.rank ?? 5) || b.created.localeCompare(a.created)), [data]);
@@ -155,8 +191,17 @@ export function Tasks(p: PageProps & { focusId?: string | null; onOpen(id: strin
 
   return (
     <Page eyebrow="TASKING" title="임무" tabs={tabs} className={`tasks ${tab === 'reports' ? 'reports' : ''}`} onClose={p.onClose}>
+      <div className="ops-flow-wrap">
+        <OpsFlowBar active={tab === 'reports' ? 'execute' : 'mission'} onGo={p.onGoStep}
+          counts={{ missions: flow.missions, ops: flow.pendingOps, done: flow.doneOps }} />
+      </div>
       {tab === 'reports' ? (
-        <ReportsPanels onOpen={p.onOpen} onNewRequest={() => p.onNewRequest()} />
+        <ReportsPanels onOpen={p.onOpen} onNewRequest={() => p.onNewRequest()}
+          onNewFire={p.onNewFire ? () => p.onNewFire!({}) : undefined}
+          onNewMedevac={p.onNewMedevac ? () => p.onNewMedevac!({}) : undefined}
+          onMap={it => p.onMapObject?.(it.id)}
+          onTask={id => { setTab('tasks'); setSel({ k: 'task', id }); }}
+          onAdvance={advanceOpsItem} />
       ) : (
         <>
           <section className="glass panel task-list">
@@ -194,7 +239,8 @@ export function Tasks(p: PageProps & { focusId?: string | null; onOpen(id: strin
 
           <section className="glass panel task-detail">
             {cur?.k === 'task' && tac.objects[cur.id] ? (
-              <TaskDetail key={cur.id} o={tac.objects[cur.id]} p={p} onEdit={o => setSheet({ edit: o })} onOpen={p.onOpen} onNewRequest={p.onNewRequest} />
+              <TaskDetail key={cur.id} o={tac.objects[cur.id]} p={p} onEdit={o => setSheet({ edit: o })} onOpen={p.onOpen} onNewRequest={p.onNewRequest}
+                onNewFire={p.onNewFire} onNewMedevac={p.onNewMedevac} onMapObject={p.onMapObject} />
             ) : cur?.k === 'order' ? (
               <OrderDetail o={orders.find(x => x.id === cur.id)!} p={p} />
             ) : <Empty title="선택한 임무 없음">+ 새 임무로 만들거나 ATHENA 명령이 하달되면 여기에 표시됩니다.</Empty>}
@@ -214,8 +260,9 @@ const planTime = (v?: string) => (v ? `${v.slice(5, 10).replace('-', '/')} ${v.s
 const CANCELLABLE = ['draft', 'review', 'reviewed', 'plan', 'rejected', 'approved', 'assigned', 'accepted'];
 
 /** 모바일에서 만든 임무: 임무 ID 하나로 등록 → 검토 → 편성·협조 → 계획 → 수행 → 결과 보고까지 이어진다 */
-function TaskDetail({ o, p, onEdit, onOpen, onNewRequest }: {
+function TaskDetail({ o, p, onEdit, onOpen, onNewRequest, onNewFire, onNewMedevac, onMapObject }: {
   o: SharedObject; p: PageProps; onEdit(o: SharedObject): void; onOpen(id: string): void; onNewRequest(m: MissionRequest): void;
+  onNewFire?(m: MissionRequest): void; onNewMedevac?(m: MissionRequest): void; onMapObject?(id: string): void;
 }) {
   const tac = useTac();
   const me = p.session.user;
@@ -242,6 +289,18 @@ function TaskDetail({ o, p, onEdit, onOpen, onNewRequest }: {
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
   const hasPlan = PLAN_TIMES.some(t => plan[t.key]);
   const mission = { id: o.id, title: String(d.title) };
+  // 4단계 작전 흐름: 1.상황 → 2.임무 → 3.요청/실행 → 4.보고완료
+  const progress = taskProgress(o);
+  const linkedOps = collectOpsItems(tac.objects, { missionId: o.id });
+
+  const advanceLinked = (it: OpsItem) => {
+    const src = tac.objects[it.id];
+    if (!src || !it.canAdvance) return;
+    const next = nextOpsStage(cffStage(src));
+    if (!next) return;
+    tac.put('marker', withCffStage(src, next), { id: src.id, scope: src.scope, label: `화력요청 ${OPS_STAGE[next].ko}` });
+    tac.toast(`화력요청(CFF) ${OPS_STAGE[next].ko}`, 'ok');
+  };
 
   const go = (next: string) => { tac.setStatus(o.id, next, note.trim()); setNote(''); };
   const wantsNote = (canApprove && ['review', 'plan'].includes(status)) || (canWork && status === 'active');
@@ -255,6 +314,17 @@ function TaskDetail({ o, p, onEdit, onOpen, onNewRequest }: {
         </div>
         <span className={`badge ${st.tone}`}>{st.ko}</span>
       </div>
+      <ol className="ops-steps" aria-label="4단계 작전 진행">
+        {OPS_STEPS.map((s, i) => {
+          const done = progress.done[i];
+          const nowStep = !done && !progress.cancelled && progress.step === s.no;
+          return (
+            <li key={s.key} className={done ? 'done' : nowStep ? 'now' : ''} title={s.long}>
+              <b>{s.no}</b><span>{s.ko}</span>
+            </li>
+          );
+        })}
+      </ol>
       <ol className="stage-bar" aria-label="작전 진행 단계">
         {TASK_STAGES.map((name, i) => (
           <li key={name} className={stage === 0 ? '' : i + 1 < stage ? 'done' : i + 1 === stage ? 'now' : ''}>{name}</li>
@@ -269,6 +339,39 @@ function TaskDetail({ o, p, onEdit, onOpen, onNewRequest }: {
       </span>
 
       <div className="scroll td-body">
+        <div className="ops-hub-block">
+          <div className="ops-hub-head">
+            <span className="eyebrow">③ 연결된 요청 · 화력 · 후송 · 보고</span>
+            {canWork && (
+              <span className="ops-add-row">
+                <button type="button" className="btn btn-sm" onClick={() => onNewRequest({ mission, target, initial: d.uav ? 'isr' : undefined })}>+ 요청</button>
+                {onNewFire && <button type="button" className="btn btn-sm" onClick={() => onNewFire({ mission, target })}>+ 화력(CFF)</button>}
+                {onNewMedevac && <button type="button" className="btn btn-sm btn-danger-action" onClick={() => onNewMedevac({ mission, target })}>+ 9L 후송</button>}
+              </span>
+            )}
+          </div>
+          <OpsTimeline items={linkedOps} compact
+            onOpen={onOpen} onMap={it => onMapObject?.(it.id)} onAdvance={advanceLinked}
+            empty="이 임무에 연결된 요청·화력·후송이 없습니다. 위 버튼으로 바로 추가하세요." />
+          {(debrief || log.length > 0) && (
+            <div className="ops-report-block">
+              <span className="eyebrow">보고</span>
+              {debrief && (
+                <div className="ops-report-card">
+                  <b>{TASK_OUTCOME[debrief.outcome]?.ko || debrief.outcome} · {String(debrief.summary)}</b>
+                  <small className="muted">{debrief.by || ''}{debrief.at ? ` · ${hhmm(debrief.at)}` : ''}{debrief.notes ? ` — ${debrief.notes}` : ''}</small>
+                </div>
+              )}
+              {!debrief && log.length > 0 && (
+                <ul className="log">
+                  {log.slice(-3).reverse().map((l, i) => (
+                    <li key={i}><span className="mono muted">{hhmm(l.at)}</span><span className={`log-state ${TASK_STATE[l.status]?.tone || ''}`}>{TASK_STATE[l.status]?.ko || l.status}</span><span>{l.by}{l.note ? ` — ${l.note}` : ''}</span></li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
         {step === 'mission' && (
           <>
             <div className="cards3">
@@ -458,7 +561,10 @@ type FeedRow = { at: number; tone: 'bad' | 'warn' | 'info' | 'ok'; tag: string; 
 
 /** onOpen: 접촉 보고 상세 시트(확인·고치기·삭제)를 연다. ATHENA 표적은 지도로 간다 (모바일에서 고칠 수 없음). */
 /** 위협 표적을 누르면 표적 상황 페이지(현장 현황 업데이트·임무 부여)를 연다. 양식·임무 시트는 App 이 띄운다. */
-export function Status(p: PageProps & { onEdit(d: Draft): void; onTask(targetId: string): void; onOpenTask(id: string): void; onRelocate(id: string): void }) {
+export function Status(p: PageProps & {
+  onEdit(d: Draft): void; onTask(targetId: string): void; onOpenTask(id: string): void; onRelocate(id: string): void;
+  onGoStep?(k: OpsStepKey): void; onOpenTeam?(): void;
+}) {
   const tac = useTac();
   const me = p.session.user;
   const ord = useGateway<{ orders: Order[] }>('/api/athena/orders', p.session.token, p.link.profile);
@@ -586,6 +692,11 @@ export function Status(p: PageProps & { onEdit(d: Draft): void; onTask(targetId:
     <div className={`sit-kpi ${tone}`}><small>{label}</small><b>{value}</b>{sub != null && <span>{sub}</span>}</div>
   );
   const linkTone = !p.link.online ? 'bad' : p.link.athena ? 'ok' : 'warn';
+  // ④ 현황 → 4단계 작전 보드 (활성 접촉 → 진행 임무 → 미처리 요청·후송 → 가용 인원·장비)
+  const board = opsBoardStats({
+    targets: p.targets, objects: tac.objects, positions: pos,
+    from: from ? { lat: from.lat, lon: from.lon } : null, now: p.now,
+  });
 
   if (focus) {
     return (
@@ -600,6 +711,7 @@ export function Status(p: PageProps & { onEdit(d: Draft): void; onTask(targetId:
     <Page eyebrow="SITUATION" title="전투 현황" className="status"
       sub={incident ? `· ${incident.title} · ${STAGE_KO[incident.stage] || incident.stage} 단계` : (from ? `· 작전구역 · ${fix ? '내 위치' : '자함'} 가까운 순` : '· 작전구역 · 위치 없음')}
       onClose={p.onClose}>
+      <OpsBoard stats={board} onGo={k => p.onGoStep?.(k)} onShowTarget={id => p.onShowTarget(id)} onOpenTeam={p.onOpenTeam} />
       <section className="sit-kpis">
         {kpi('적·위험', enemies, enemies ? 'bad' : '')}
         {kpi('미식별', unknowns, unknowns ? 'warn' : '')}

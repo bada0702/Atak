@@ -2,14 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { shortTime, useGateway, type Channel, type ChannelMessage } from '../athena';
 import { api, ApiError, useFileUrl } from '../core/api';
 import { staleness, STALE_KO, useTac } from '../core/tactical';
-import { age, mgrs, rangeText } from '../geo';
+import { age, rangeText } from '../geo';
 import { symbolDef } from '../map/ntds';
-import { REQ_KO, REQ_STATE, PRIORITY_KO, geomCenter, hhmm } from '../features/sheets';
+import { geomCenter, hhmm } from '../features/sheets';
 import { SymbolGlyph, SymbolPicker } from '../features/SymbolPicker';
 import { ROLE_KO, STATUS, type Role, type SharedObject, type TeamMember } from '../types';
 import { Empty, Eyebrow } from '../ui/common';
 import { Field, HoldButton, Seg, Sheet } from '../ui/Sheet';
 import { Page, PageTabs } from './Pages';
+import { OpsTimeline } from '../features/OpsFlow';
+import { collectOpsItems, type OpsItem } from '../features/opsFlow';
 
 /* ───────────── 팀 ───────────── */
 type TeamTab = 'roster' | 'members' | 'units';
@@ -902,41 +904,46 @@ export function useTodoRequests() {
  * 요청 목록과 접촉 보고 목록. 새 요청은 버튼 하나로 시트를 열고 종류는 시트에서 고른다
  * (지도·표적에서 연 요청은 그 위치·표적이 채워진다).
  */
-export function ReportsPanels({ onOpen, onNewRequest }: { onOpen(id: string): void; onNewRequest(): void }) {
+export function ReportsPanels({ onOpen, onNewRequest, onNewFire, onNewMedevac, onMap, onTask, onAdvance }: {
+  onOpen(id: string): void;
+  onNewRequest(): void;
+  /** ③ 요청·실행 통합 타임라인에서 바로 추가 */
+  onNewFire?(): void;
+  onNewMedevac?(): void;
+  onMap?(item: OpsItem): void;
+  onTask?(id: string): void;
+  onAdvance?(item: OpsItem): void;
+}) {
   const tac = useTac();
   const me = tac.session.user;
   const [filter, setFilter] = useState<'all' | 'mine' | 'todo'>('all');
   const fix = tac.geo.fix ? { lat: tac.geo.fix.lat, lon: tac.geo.fix.lon } : null;
-  const reqs = useMemo(() => Object.values(tac.objects).filter(o => o.kind === 'request')
-    .filter(o => filter === 'all' || (filter === 'mine' ? o.author_id === me.id : o.author_id !== me.id && tac.canCommand(o.unit_id) && ['sent', 'ack'].includes(String(o.data.status))))
-    .sort((a, b) => {
-      const open = (o: SharedObject) => (['done', 'cancelled', 'denied'].includes(String(o.data.status)) ? 1 : 0);
-      return open(a) - open(b) || (a.data.priority === 'urgent' ? -1 : 0) - (b.data.priority === 'urgent' ? -1 : 0) || b.created_at.localeCompare(a.created_at);
-    }), [tac.objects, filter, me.id, tac]);
+  const allItems = useMemo(() => collectOpsItems(tac.objects), [tac.objects]);
+  const reqs = useMemo(() => allItems.filter(it => {
+    const o = tac.objects[it.id];
+    if (filter === 'all') return true;
+    if (filter === 'mine') return !!o && o.author_id === me.id;
+    // 처리할 것: 다른 사람이 올린 대기 요청(지휘 권한), 또는 지휘 권한이 있는 대기·진행 CFF
+    if (!o) return false;
+    const waiting = it.stage === 'wait' || (it.source === 'cff' && it.stage === 'active');
+    return waiting && o.author_id !== me.id && tac.canCommand(o.unit_id);
+  }), [allItems, filter, me.id, tac]);
   const contacts = useMemo(() => Object.values(tac.objects).filter(o => o.kind === 'contact')
     .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 40), [tac.objects]);
   const todo = useTodoRequests();
 
   return (
     <>
-      <section className="lg panel">
-        <Eyebrow right={<Seg<"all" | "mine" | "todo"> value={filter} onChange={setFilter} options={[{ v: 'all', label: '전체' }, { v: 'mine', label: '내 요청' }, { v: 'todo', label: `처리할 것${todo ? ` ${todo}` : ''}` }]} />}>REQUESTS</Eyebrow>
-        <div className="new-req">
-          <button type="button" className="btn btn-primary" onClick={onNewRequest}>+ 새 요청</button>
+      <section className="lg panel ops-timeline-panel">
+        <Eyebrow right={<Seg<"all" | "mine" | "todo"> value={filter} onChange={setFilter} options={[{ v: 'all', label: '전체' }, { v: 'mine', label: '내 것' }, { v: 'todo', label: `처리할 것${todo ? ` ${todo}` : ''}` }]} />}>REQUESTS · 요청·보고 타임라인</Eyebrow>
+        <div className="new-req ops-new-row">
+          <button type="button" className="btn btn-primary" onClick={onNewRequest}>+ 요청</button>
+          {onNewFire && <button type="button" className="btn" onClick={onNewFire} title="화력요청(CFF) — 화력·유도 도구">+ 화력(CFF)</button>}
+          {onNewMedevac && <button type="button" className="btn btn-danger-action" onClick={onNewMedevac} title="9-Line 의무후송">+ 9L 후송</button>}
         </div>
         <div className="scroll">
-          {reqs.map(o => {
-            const st = REQ_STATE[String(o.data.status)] || { ko: String(o.data.status), tone: '' };
-            const c = o.data.geom ? geomCenter(o.data.geom) : null;
-            return (
-              <button key={o.id} type="button" className={`req-card ${st.tone} ${o.data.priority === 'urgent' ? 'urgent' : ''}`} onClick={() => onOpen(o.id)}>
-                <span className="rc-top"><b>{REQ_KO[o.data.type as keyof typeof REQ_KO] || '요청'}</b><span className={`req-state ${st.tone}`}>{st.ko}</span></span>
-                <span className="rc-mid">{PRIORITY_KO[String(o.data.priority)] || ''} · {o.callsign || o.author_name} · {hhmm(o.created_at)}{o.pending ? ' · 전송 대기' : ''}</span>
-                <span className="rc-bot mono">{c ? `${mgrs(c[1], c[0])} ${rangeText(c[1], c[0], fix)}` : ''}{o.data.log?.length ? ` · ${o.data.log[o.data.log.length - 1].by}` : ''}</span>
-              </button>
-            );
-          })}
-          {!reqs.length && <Empty title="요청 없음">지도를 길게 누르거나 표적 상세에서 요청하면 그 위치로 채워집니다. 상위 지휘자가 접수·승인합니다.</Empty>}
+          <OpsTimeline items={reqs} onOpen={onOpen} onMap={onMap} onTask={onTask} onAdvance={onAdvance}
+            empty="요청·화력·후송이 없습니다. 위 버튼이나 지도를 길게 눌러 요청하면 임무·표적과 함께 여기에 모입니다." />
         </div>
       </section>
 
