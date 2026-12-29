@@ -4,6 +4,8 @@ import type { LinkState, Position, Profile, SharedObject, Target, UavSortie } fr
 import { EMBED_ADMIN } from './session';
 import { isNative, postPosNative } from './native';
 import { emitPttEvent, isPttOp, type PttServerMsg } from './features/ptt';
+import { LinkRouter, PING_INTERVAL_MS } from './core/meshcore/linkRouter';
+import { meshService } from './core/meshcore/meshService';
 
 type Targets = Record<string, Target>;
 type Objects = Record<string, SharedObject>;
@@ -70,10 +72,59 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
   const [objects, setObjects] = useState<Objects>({});
   const [positions, setPositions] = useState<Positions>({});
   const [uavs, setUavs] = useState<UavSortie[]>([]);
+  // linkRouter: LTE 헬스체크·LoRa 폴백 상태기계 (MeshCore 미설정이면 LTE 동작 그대로, 단절 시 OFF 표시)
+  const routerRef = useRef<LinkRouter | null>(null);
+  if (!routerRef.current) {
+    let storage: Storage | null = null;
+    try { storage = window.sessionStorage; } catch { storage = null; }
+    routerRef.current = new LinkRouter({ storage });
+  }
+  const router = routerRef.current;
   const [link, setLink] = useState<LinkState>({
     online: false, athena: null, alertLevel: null, lastMessageAt: 0, bytes: 0, profile: savedProfile(),
+    mode: router.currentMode, linkMode: router.currentMode, meshConnected: false, meshBandOk: null, meshQueueLen: 0,
+    mesh: {
+      configured: false, connecting: false, connected: false, ready: false, deviceName: null, channelIdx: 1, channelName: null,
+      bandOk: null, bandWarning: null, batteryPct: null, snrDb: null, hops: null, autoReconnect: true, reconnectAttempts: 0, lastError: null,
+    },
+    lastPongAt: 0, lteUnstable: false, flapHold: false,
   });
   const wsRef = useRef<WebSocket | null>(null);
+
+  // linkRouter 상태 → link
+  useEffect(() => {
+    const apply = () => {
+      const rs = router.getState();
+      setLink(l => (l.mode === rs.mode && l.linkMode === rs.mode && l.meshConnected === rs.meshConnected
+        && l.meshBandOk === rs.meshBandOk && l.lteUnstable === rs.unstable && l.flapHold === rs.flapHold
+        && l.lastPongAt === rs.lastPongAt) ? l : ({
+        ...l, mode: rs.mode, linkMode: rs.mode, meshConnected: rs.meshConnected, meshBandOk: rs.meshBandOk,
+        lastPongAt: rs.lastPongAt, lteUnstable: rs.unstable, flapHold: rs.flapHold,
+      }));
+    };
+    apply();
+    return router.subscribe(apply);
+  }, [router]);
+
+  // MeshCore 상태 → link.mesh (기본값: 미설정·미연결)
+  useEffect(() => {
+    meshService.attachRouter(router);
+    const apply = () => {
+      const s = meshService.getSnapshot().status;
+      setLink(l => ({
+        ...l, meshConnected: s.ready, meshBandOk: s.bandOk, meshQueueLen: s.queueLen,
+        mesh: {
+          configured: s.configured, connecting: s.connecting, connected: s.connected, ready: s.ready,
+          deviceName: s.deviceName, channelIdx: s.channelIdx, channelName: s.channelName,
+          bandOk: s.bandOk, bandWarning: s.bandWarning, batteryPct: s.batteryPct, snrDb: s.snrDb, hops: s.hops,
+          autoReconnect: s.autoReconnect, reconnectAttempts: s.reconnectAttempts, lastError: s.lastError,
+        },
+      }));
+    };
+    apply();
+    const unsub = meshService.subscribe(apply);
+    return () => { unsub(); meshService.attachRouter(null); };
+  }, [router]);
   const profileRef = useRef<Profile>(link.profile);
   const seqRef = useRef(0);
   const objectsRef = useRef<Objects>({});
@@ -127,13 +178,19 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
     let stopped = false;
     let retry = 0;
     let timer: number | undefined;
+    let lastPingAt = 0;
 
     const connect = () => {
       if (stopped) return;
       const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
       wsRef.current = ws;
       // 관리자 대시보드 안에서는 작전구역과 상관없이 ATHENA 표적 전부를 받는다 (서버가 관리자 계정만 허용)
-      ws.onopen = () => ws.send(JSON.stringify({ op: 'auth', token, profile: profileRef.current, ...(EMBED_ADMIN ? { all: true } : {}) }));
+      ws.onopen = () => {
+        retry = 0;
+        lastPingAt = 0;
+        router.noteLteOpen();
+        ws.send(JSON.stringify({ op: 'auth', token, profile: profileRef.current, ...(EMBED_ADMIN ? { all: true } : {}) }));
+      };
       ws.onmessage = ev => {
         const size = typeof ev.data === 'string' ? ev.data.length : 0;
         let msg: { op?: string; [k: string]: unknown };
@@ -143,6 +200,9 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
           return;
         }
         retry = 0;
+        // pong 이든 다른 메시지든 WS 수신이 있으면 LTE 살아 있음 (설계 4.1)
+        router.notePong();
+        lastPingAt = 0;
         setLink(l => ({ ...l, online: true, lastMessageAt: Date.now(), bytes: l.bytes + size }));
         if (isPttOp(msg.op)) { emitPttEvent(msg as unknown as PttServerMsg); return; }
         switch (msg.op) {
@@ -205,10 +265,16 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
         emitPttEvent({ op: 'ptt_disconnected' });
         if (stopped) return;
         if (ev.code === 4401) {
+          // 토큰 만료·폐기는 링크 단절이 아니다 (재로그인 경로)
           unauthorized.current();
           return;
         }
-        const delay = Math.min(30_000, 1000 * 2 ** retry++);
+        // WS 종료 = 즉시 LTE 단절 → LoRa(연결돼 있으면) / OFF
+        router.noteLteDown(Date.now(), `ws-close:${ev.code}`);
+        const base = Math.min(30_000, 1000 * 2 ** retry++);
+        // 핑퐁 방지 구간에서는 재시도 간격을 60초로 고정 (설계 4.2)
+        const rs = router.getState();
+        const delay = rs.flapWindowCount >= 3 ? Math.max(base, rs.retryIntervalMs) : base;
         timer = window.setTimeout(connect, delay);
       };
     };
@@ -221,17 +287,33 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
       connect();
     };
     const onVisible = () => document.visibilityState === 'visible' && reconnectNow();
+    const onOffline = () => router.noteLteDown(Date.now(), 'navigator-offline');
     window.addEventListener('online', reconnectNow);
+    window.addEventListener('offline', onOffline);
     document.addEventListener('visibilitychange', onVisible);
     connect();
+
+    // LTE 헬스체크: 5초마다 {"op":"ping"} — 지난 ping 이후 아무 수신이 없으면 1회 무응답
+    // (화면 꺼짐 + 네이티브 HTTP 모드에서는 WS 핑을 건너뛴다 — postPosNative 결과가 헬스 신호)
+    const pingTimer = window.setInterval(() => {
+      const ws = wsRef.current;
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      if (isNative && document.hidden) return;
+      if (lastPingAt !== 0 && router.getState().lastPongAt < lastPingAt) router.noteLteMiss();
+      lastPingAt = Date.now();
+      ws.send(JSON.stringify({ op: 'ping', t: lastPingAt }));
+    }, PING_INTERVAL_MS);
+
     return () => {
       stopped = true;
       window.clearTimeout(timer);
+      window.clearInterval(pingTimer);
       window.removeEventListener('online', reconnectNow);
+      window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisible);
       wsRef.current?.close();
     };
-  }, [token, setObjs]);
+  }, [token, setObjs, router]);
 
   const setProfile = useCallback((profile: Profile) => {
     profileRef.current = profile;
@@ -245,6 +327,10 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
    * 앱 백그라운드 전송은 결과를 나중에 알 수 있으므로 Promise 로 돌려준다.
    */
   const sendPos = useCallback((p: PosReport): boolean | Promise<boolean> => {
+    // LTE 가 끊긴 상태(linkRouter: lora/bridge/offline)면 MeshCore 0x01 위치 보고로 보낸다
+    if (router.currentMode !== 'lte') {
+      return meshService.sendPosition(p);
+    }
     // 앱이 뒤로 가 있으면 WebSocket 이 묶이므로 네이티브 HTTP 로 보낸다
     if (isNative && document.hidden) {
       return postPosNative(token, p).then(status => {
@@ -257,7 +343,7 @@ export function useLink(token: string, userId: string, onUnauthorized: () => voi
       return true;
     }
     return false;
-  }, [token]);
+  }, [token, router]);
 
   /** 내 변경을 서버 응답 전에 먼저 화면에 반영 (보낼 함이 보내면 서버 판으로 바뀐다) */
   const applyLocal = useCallback((obj: SharedObject | { id: string; deleted: true }) => {

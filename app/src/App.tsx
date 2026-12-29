@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useGateway, type Environment } from './athena';
 import { useOutbox } from './core/outbox';
+import { meshService } from './core/meshcore/meshService';
+import { PositionThrottle } from './core/meshcore/linkRouter';
+import type { OutboxFallbackBridge } from './core/meshcore/meshcoreTransport';
 import { clock, trailLengthKm, useTrails, type TrailPt } from './core/trail';
 import { activeSos, TacProvider, useTac, type Ctl, type Tac, type Theme } from './core/tactical';
 import type { Reference } from './estimate';
@@ -228,6 +231,8 @@ type Radial = { x: number; y: number; items: RadialItem[]; title: string; subtit
 const DIAL_W = 72;
 const GAP = 6;
 const POS_INTERVAL = { lte: 3000, sat: 12000 };
+/** 메시 모드 하트비트 주기 (이동 60초 / 정지 300초 설계 4.7 — 정지 시에는 스로틀이 60초 간격만 허용) */
+const MESH_HB_MS = 60_000;
 const RENEW_BEFORE_MS = 2 * 3_600_000; // 토큰 만료 2시간 전부터 갱신
 const RENEW_RETRY_MS = 5 * 60_000; // 갱신 실패 시 다시 시도하는 간격
 const POS_HEARTBEAT_MS = 20_000;
@@ -269,10 +274,17 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
   const toast = useToast();
   const user = session.user;
   const { targets, objects, positions, uavs, link, setProfile, sendPos, applyLocal, resync, syncing, sendPtt } = useLink(session.token, user.id, onLogout);
+  // outbox 폴백: LTE 가 끊긴 동안(linkRouter mode ≠ lte) 허용 항목만 MeshCore 로 보낸다
+  const modeRef = useRef(link.mode);
+  modeRef.current = link.mode;
+  const outboxFallback = useMemo<OutboxFallbackBridge>(() => ({
+    active: () => modeRef.current !== 'lte',
+    send: e => meshService.sendEntry(e),
+  }), []);
   const outbox = useOutbox(session.token, user.id, (e, reason) => toast(`${e.label} 거절됨: ${reason}`, 'bad', 6000), (res) => {
     // 객체를 돌려준 응답만 반영한다 (삭제 응답 {success, id} 는 객체가 아니다)
     if (res && res.id && res.data && typeof res.data === 'object') applyLocal(res);
-  });
+  }, outboxFallback);
   const now = useNow();
   const vp = useViewport();
   const map = useRef<MapHandle>(null);
@@ -547,11 +559,18 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
   // ── 내 위치 보고 (팀 공유 · ATHENA 에는 올리지 않는다) ──
   const lastPos = useRef(0);
+  const meshThrottle = useRef(new PositionThrottle());
   const [lastSent, setLastSent] = useState<number | null>(null); // 경로추적 화면의 '마지막 전송' 표시
   const report = useCallback((force = false) => {
     if (!sharing || !geo.fix) return;
     const t = Date.now();
-    if (!force && t - lastPos.current < POS_INTERVAL[link.profile]) return;
+    const inMesh = link.mode !== 'lte';
+    if (inMesh) {
+      // 메시 모드: 이동 15초 / 정지 60초. force(SOS·부호 변경)는 즉시
+      const thr = meshThrottle.current;
+      if (!force && !thr.shouldSend(t, geo.fix.lat, geo.fix.lon, geo.fix.speed ?? null)) return;
+      thr.markSent(t, geo.fix.lat, geo.fix.lon);
+    } else if (!force && t - lastPos.current < POS_INTERVAL[link.profile]) return;
     const sent = sendPos({
       lat: geo.fix.lat, lon: geo.fix.lon, accuracy: geo.fix.accuracy, heading: geo.fix.heading, speed: geo.fix.speed, alt: geo.fix.alt,
       symbol: mySymbol, state: mySos ? 'sos' : null,
@@ -562,15 +581,23 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
       lastPos.current = t;
       void sent.then(ok => { if (ok) setLastSent(t); else if (lastPos.current === t) lastPos.current = 0; });
     }
-  }, [sharing, geo.fix, link.profile, sendPos, mySymbol, mySos]);
+  }, [sharing, geo.fix, link.profile, link.mode, sendPos, mySymbol, mySos]);
   useEffect(() => { report(); }, [report]);
   useEffect(() => { report(true); }, [mySos, mySymbol, link.online]); // eslint-disable-line react-hooks/exhaustive-deps
-  // 게이트웨이에 다시 붙으면 보낼 함을 바로 비운다
-  useEffect(() => { if (link.online) outbox.flush(); }, [link.online]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 게이트웨이에 다시 붙거나 LTE 모드로 복귀하면 보낼 함을 바로 비운다 (meshSent 항목도 같은 ID 로 멱등 재PUT)
+  useEffect(() => { if (link.online || link.mode === 'lte') outbox.flush(); }, [link.online, link.mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 메시 ACK 재전송을 모두 소진한 항목은 outbox 에 meshFailed 로 표시 (LTE 복귀 시 PUT)
   useEffect(() => {
-    const id = window.setInterval(() => report(true), POS_HEARTBEAT_MS);
+    meshService.setAckFailedHandler((entry) => {
+      void outbox.patch(entry.key, { meshFailed: true, error: '메시 ACK 없음 — LTE 복귀 시 재전송' });
+    });
+    return () => meshService.setAckFailedHandler(null);
+  }, [outbox.patch]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const hb = link.mode === 'lte' ? POS_HEARTBEAT_MS : MESH_HB_MS;
+    const id = window.setInterval(() => report(link.mode === 'lte'), hb);
     return () => window.clearInterval(id);
-  }, [report]);
+  }, [report, link.mode]);
 
   const envRes = useGateway<Environment>('/api/weather', session.token, link.profile, 60_000);
   // ATHENA 표적 부호 정의(사용자 정의 포함) — 지도·목록 심볼을 ATHENA 와 같게 그린다
@@ -1517,7 +1544,13 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
 
         {!link.online && (
           <div className="offline-banner" role="status">
-            통신 두절 · 재연결 중{link.lastMessageAt ? ` · ${age(link.lastMessageAt, now)} 전 정보 표시 중` : ''}{outbox.pending.length ? ` · 보낼 함 ${outbox.pending.length}건` : ''}
+            {link.mode === 'lora'
+              ? `LTE 두절 · LoRa 메시 경유 중${link.mesh.snrDb != null ? ` · SNR ${link.mesh.snrDb.toFixed(1)}dB` : ''}${link.meshQueueLen ? ` · ACK 대기 ${link.meshQueueLen}건` : ''}`
+              : link.mode === 'bridge'
+                ? `LTE 두절 · 브리지 경유(팀 전달 확인)${link.meshQueueLen ? ` · ACK 대기 ${link.meshQueueLen}건` : ''}`
+                : '통신 두절 · 재연결 중'}
+            {link.lastMessageAt ? ` · ${age(link.lastMessageAt, now)} 전 정보 표시 중` : ''}
+            {outbox.pending.length ? ` · 보낼 함 ${outbox.pending.length}건${outbox.pending.some(e => e.meshSent) ? ` (메시 전송 ${outbox.pending.filter(e => e.meshSent).length})` : ''}` : ''}
           </div>
         )}
       </div>

@@ -49,6 +49,29 @@ export interface SessionInfo {
 
 export type Profile = 'lte' | 'sat';
 
+/** 이중화 링크 모드 (linkRouter): LTE 정상 · LoRa 메시 전용 · 브리지 경유 · 통신 두절 */
+export type LinkMode = 'lte' | 'lora' | 'bridge' | 'offline';
+
+export interface MeshLinkInfo {
+  /** 기기 선택·연결 이력이 있음 (기본 false = 설정 안 함) */
+  configured: boolean;
+  connecting: boolean;
+  connected: boolean;
+  ready: boolean;
+  deviceName: string | null;
+  channelIdx: number;
+  channelName: string | null;
+  /** KR920(920~923 MHz) 대역 정상 여부 (null = 확인 전) */
+  bandOk: boolean | null;
+  bandWarning: string | null;
+  batteryPct: number | null;
+  snrDb: number | null;
+  hops: number | null;
+  autoReconnect: boolean;
+  reconnectAttempts: number;
+  lastError: string | null;
+}
+
 export interface LinkState {
   /** 게이트웨이 WebSocket */
   online: boolean;
@@ -58,6 +81,19 @@ export interface LinkState {
   lastMessageAt: number;
   bytes: number;
   profile: Profile;
+  /** linkRouter 모드 — LTE 정상이면 'lte' (기본값) */
+  mode: LinkMode;
+  /** linkRouter 상태 (HUD·설정 표시용) */
+  linkMode: LinkMode;
+  meshConnected: boolean;
+  meshBandOk: boolean | null;
+  meshQueueLen: number;
+  mesh: MeshLinkInfo;
+  lastPongAt: number;
+  /** ping 무응답 2회 — LTE 불안정 경고 */
+  lteUnstable: boolean;
+  /** 5분 내 3회 전환 → 60초 고정 중 */
+  flapHold: boolean;
 }
 
 // ATHENA 와 같은 NTDS 관례 색 (src/types.ts STATUS_MAP)
@@ -203,6 +239,8 @@ export interface SharedObject {
     target_id?: string;
     /** 접촉 보고 재관측 이력: 옮기기 전 위치들 (오래된 것부터, 서버가 최근 50개만 둔다) */
     track?: { lon: number; lat: number; at: string }[];
+    /** MeshCore 메시 경유로 들어온 객체 (선택) */
+    source?: 'mesh';
     acks?: Ack[];
     log?: StatusLog[];
     [k: string]: unknown;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useGateway } from '../athena';
 import { api, ApiError } from '../core/api';
 import { useTac, type Theme } from '../core/tactical';
@@ -11,6 +11,8 @@ import { Page, PageTabs } from './Pages';
 import { refreshToken, tokenExpiry } from '../session';
 import ServerPanel from './ServerPanel';
 import { changeGatewayAddress, gatewayAddress, isNative } from '../native';
+import { meshService } from '../core/meshcore/meshService';
+import { LINK_MODE_KO } from '../core/meshcore/linkRouter';
 
 /**
  * 설정: 탭으로 나눈다 — 계정(개인 정보·비밀번호·로그아웃) · 소속·보직 · 화면·통신 · 오프라인 지도 · ATHENA 연동(멀티캐스트).
@@ -190,7 +192,7 @@ export default function Settings({ onClose, mapBounds }: { onClose?: () => void;
       </section>
       )}
 
-      {tab === 'display' && (
+      {tab === 'display' && (<>
       <section className="lg panel">
         <Eyebrow>DISPLAY · 화면·통신</Eyebrow>
         <div className="scroll">
@@ -206,10 +208,136 @@ export default function Settings({ onClose, mapBounds }: { onClose?: () => void;
           {isNative ? <GatewayField /> : <ApkField />}
         </div>
       </section>
-      )}
+      <MeshCorePanel />
+      </>)}
 
       {tab === 'map' && <OfflineMaps mapBounds={mapBounds} />}
     </Page>
+  );
+}
+
+/**
+ * MeshCore(LoRa 메시) — BLE Companion 연결·채널 주입·노드 상태. 기본값은 꺼짐(미연결)이라
+ * 연결하지 않으면 앱은 지금처럼 LTE 로만 동작한다. 채널 secret 은 노드에 주고 나면 저장하지 않는다.
+ */
+function MeshCorePanel() {
+  const tac = useTac();
+  const snap = useSyncExternalStore(meshService.subscribe, meshService.getSnapshot);
+  const st = snap.status;
+  const [busy, setBusy] = useState(false);
+  const [chanIdx, setChanIdx] = useState(String(st.channelIdx));
+  const [chanName, setChanName] = useState(st.channelName ?? '');
+  const [secret, setSecret] = useState('');
+  useEffect(() => { if (st.channelName && !chanName) setChanName(st.channelName); }, [st.channelName]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setChanIdx(String(st.channelIdx)); }, [st.channelIdx]);
+
+  const doConnect = async () => {
+    setBusy(true);
+    try {
+      const dev = await meshService.pickDevice();
+      if (!dev) return;
+      const r = await meshService.connect(dev);
+      const after = meshService.getSnapshot().status;
+      if (r.ok) tac.toast(after.bandOk === false ? 'MeshCore 연결됨 · KR920 대역 밖이라 송신 차단' : 'MeshCore 연결됨', after.bandOk === false ? 'warn' : 'ok', 5000);
+      else tac.toast(`MeshCore 연결 실패: ${r.reason}`, 'bad', 6000);
+    } catch (e) {
+      tac.toast(`BLE를 열 수 없습니다: ${e instanceof Error ? e.message : String(e)}`, 'bad', 6000);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const doDisconnect = async () => {
+    setBusy(true);
+    try { await meshService.disconnect(); tac.toast('MeshCore 연결 해제', 'ok'); }
+    finally { setBusy(false); }
+  };
+  const doRetry = async () => {
+    setBusy(true);
+    try {
+      const r = await meshService.reconnectNow();
+      tac.toast(r.ok ? 'MeshCore 재연결됨' : `재연결 실패: ${r.reason || '알 수 없음'}`, r.ok ? 'ok' : 'bad', 6000);
+    } finally { setBusy(false); }
+  };
+  const doApplyChannel = async () => {
+    const idx = Number(chanIdx);
+    if (!Number.isInteger(idx) || idx < 1) return tac.toast('채널 인덱스는 1부터입니다 (0 = 공개 채널, 사용 금지)', 'warn', 5000);
+    if (st.maxChannels != null && idx >= st.maxChannels) return tac.toast(`이 기기의 채널 수는 ${st.maxChannels}개 — 1~${st.maxChannels - 1}만 쓸 수 있습니다`, 'warn', 5000);
+    if (!secret.trim()) return tac.toast('16바이트 Secret(32자리 16진수)을 넣으세요', 'warn', 5000);
+    setBusy(true);
+    try {
+      const r = await meshService.applyChannel(idx, chanName, secret);
+      if (r.ok) { setSecret(''); tac.toast(`채널 ${idx} 적용됨`, 'ok'); }
+      else tac.toast(`채널 적용 실패: ${r.reason}`, 'bad', 6000);
+    } finally { setBusy(false); }
+  };
+
+  const stateKo = st.ready ? (st.bandOk === false ? '대역 오류' : '연결됨') : st.connecting ? '연결 중' : st.connected ? '초기화 중' : st.configured ? '끊김' : '꺼짐';
+  const badge = st.ready && st.bandOk !== false ? 'live' : st.ready ? 'order' : 'off';
+  const maxIdx = st.maxChannels != null ? st.maxChannels - 1 : null;
+  return (
+    <section className="lg panel">
+      <Eyebrow right={<span className={`badge ${badge}`}>{stateKo}</span>}>MESHCORE · LoRa 메시 (음영 지역 대체 경로)</Eyebrow>
+      <div className="scroll">
+        <p className="small muted">
+          LTE 가 끊긴 음영 지역에서만 위치·SOS·표적/마커·9-Line MEDEVAC·단문 텍스트를 BLE Companion 노드를 거쳐 LoRa 메시로 보냅니다.
+          사진·파일·PTT·삭제는 메시로 보낼 수 없고 LTE 복귀 시 전송됩니다.
+        </p>
+        <dl className="kv">
+          <dt>링크 모드</dt><dd>{LINK_MODE_KO[st.mode]}</dd>
+          <dt>노드</dt><dd>{st.deviceName || (st.configured ? '기억된 기기' : '없음')}</dd>
+          {st.connected && (
+            <>
+              <dt>모델·펌웨어</dt><dd className="mono">{[st.model, st.fwVersion || (st.fwVer != null ? `fw ${st.fwVer}` : null)].filter(Boolean).join(' · ') || '-'}</dd>
+              <dt>채널</dt><dd className="mono">{st.channelIdx}{st.channelName ? ` · ${st.channelName}` : ' · 이름 없음'}</dd>
+              <dt>주파수</dt><dd className="mono">{st.radioFreqMhz != null ? `${st.radioFreqMhz} MHz${st.radioBwKhz ? ` · BW ${st.radioBwKhz}k` : ''}${st.radioSf ? ` · SF${st.radioSf}` : ''}${st.radioCr ? ` · CR4/${st.radioCr}` : ''}` : '-'}</dd>
+              <dt>배터리</dt><dd className="mono">{st.batteryPct != null ? `${st.batteryPct}% (${st.batteryMv} mV)` : '-'}</dd>
+              <dt>수신 품질</dt><dd className="mono">{st.snrDb != null ? `SNR ${st.snrDb.toFixed(1)} dB` : 'SNR -'}{st.hops != null ? ` · ${st.hops}홉` : ''}</dd>
+              <dt>MTU</dt><dd className={`mono ${st.mtuOk === false ? 'warn' : ''}`}>{st.mtu ?? '-'}{st.mtuOk === false ? ` (≥171 필요)` : ''}</dd>
+            </>
+          )}
+          <dt>자동 재연결</dt><dd className={st.autoReconnect ? 'ok' : 'warn'}>
+            {st.autoReconnect ? `켜짐 (1·2·4·8·16·32·60초 백오프${st.reconnectAttempts ? ` · 재시도 ${st.reconnectAttempts}/${st.maxReconnectAttempts}` : ''})` : '꺼짐'}
+          </dd>
+          {st.queueLen > 0 && <><dt>메시 ACK 대기</dt><dd className="mono">{st.queueLen}건</dd></>}
+        </dl>
+        {st.bandWarning && <p className="small" style={{ color: 'var(--warn)' }}>⚠ {st.bandWarning}</p>}
+        {st.bandOk === true && st.radioFreqMhz != null && <p className="small muted mono">KR920 ✓ {st.radioFreqMhz} MHz (920~923 MHz)</p>}
+        {st.lastError && !st.bandWarning && <p className="small" style={{ color: 'var(--warn)' }}>{st.lastError}</p>}
+        {st.needsManualRetry && <p className="small" style={{ color: 'var(--warn)' }}>자동 재연결 횟수를 넘겼습니다 — '다시 연결'을 누르세요.</p>}
+      </div>
+      <div className="actions">
+        {st.connected || st.connecting ?
+          <button type="button" className="btn" disabled={busy} onClick={() => void doDisconnect()}>연결 해제</button>
+          : <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void doConnect()}>{busy ? '연결 중…' : 'MeshCore 기기 선택·연결'}</button>}
+        {(st.configured || st.connected) && !st.connecting && (
+          <button type="button" className="btn" disabled={busy} onClick={() => void doRetry()}>다시 연결</button>
+        )}
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => meshService.setAutoReconnect(!st.autoReconnect)}>
+          자동 재연결 {st.autoReconnect ? '끄기' : '켜기'}
+        </button>
+      </div>
+      <div className="pop-sub">작전 채널 (1~{maxIdx != null ? maxIdx : 'max-1'}, 0번 공개 채널은 사용 금지)</div>
+      <div className="scroll">
+        <div className="fld-grid">
+          <Field label="채널 인덱스" hint={maxIdx != null ? `1~${maxIdx}` : '기기 연결 후 max_channels 로 확인'}>
+            <input className="fld-input mono" inputMode="numeric" value={chanIdx} disabled={!st.connected}
+              onChange={e => setChanIdx(e.target.value.replace(/\D/g, ''))} placeholder="1" />
+          </Field>
+          <Field label="채널 이름" hint="'#이름' 해시태그 채널 금지">
+            <input className="fld-input mono" value={chanName} disabled={!st.connected} maxLength={32}
+              onChange={e => setChanName(e.target.value)} placeholder="ATAK-OP-7B" />
+          </Field>
+        </div>
+        <Field label="채널 Secret (16바이트 · 32자리 hex)" hint="노드에 주입한 뒤 저장하지 않습니다. 전부 0·공개 기본키는 거부됩니다">
+          <input className="fld-input mono" type="password" autoComplete="off" value={secret} disabled={!st.connected}
+            onChange={e => setSecret(e.target.value)} placeholder="예: 3f9a… (32 hex)" />
+        </Field>
+        <p className="small muted">Secret 은 CSPRNG 16바이트를 쓰고 지휘소·팀과 같은 값을 노드에 넣습니다. 이 단말에는 남기지 않습니다. 주파수는 920~923 MHz(KR920, 권장 922.1 MHz)로 맞춰야 하며 밖이면 송신이 차단됩니다.</p>
+      </div>
+      <div className="actions">
+        <button type="button" className="btn btn-primary" disabled={busy || !st.connected || !secret.trim()} onClick={() => void doApplyChannel()}>채널 적용</button>
+      </div>
+    </section>
   );
 }
 
