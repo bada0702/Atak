@@ -1339,6 +1339,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                             'profiles': profiles})
         session_id = uuid.uuid4().hex
         session['ptt_q'] = deque()
+        session['pong_q'] = deque()  # {"op":"ping"} 헬스체크 응답 (송신 루프만 쓴다)
         ptt.bind(session_id, session, session['ptt_q'], session['wake'])
         reader = asyncio.create_task(_read_loop(ws, session, profiles, positions, hub, ptt, session_id))
         sent: dict = {}
@@ -1354,6 +1355,8 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
                 ptt.tick()
                 while session['ptt_q']:
                     await ws.send_json(session['ptt_q'].popleft())
+                while session['pong_q']:
+                    await ws.send_json(session['pong_q'].popleft())
                 now = time.monotonic()
                 # 표적은 프로파일 간격으로 묶어 보낸다 (팀 공유 알림에 깨어나도 표적은 간격을 지킨다)
                 if session['resync']:
@@ -1428,6 +1431,10 @@ async def _read_loop(ws: WebSocket, session: dict, profiles: dict, positions: Po
             op = msg.get('op')
             if op == 'profile' and msg.get('value') in profiles:
                 session['profile'] = msg['value']
+                session['wake'].set()
+            elif op == 'ping':
+                # LTE 헬스체크 (설계 4.1): {"op":"ping","t":...} → {"op":"pong","t":...}
+                session['pong_q'].append({'op': 'pong', 't': msg.get('t')})
                 session['wake'].set()
             elif op == 'resync':
                 session['resync'] = True

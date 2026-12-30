@@ -138,6 +138,33 @@ def test_websocket_sends_snapshot_then_only_changes(env):
         assert ws.receive_json()['rm'] == ['NEW']
 
 
+def test_websocket_ping_pong_health_check(env):
+    """LTE 헬스체크(설계 4.1): {"op":"ping","t":...} → {"op":"pong","t":...} (송신 루프가 보낸다)"""
+    token = login(env).json()['token']
+    with env.websocket_connect('/ws') as ws:
+        ws.send_json({'op': 'auth', 'token': token, 'profile': 'sat'})
+        assert ws.receive_json()['op'] == 'hello'
+        assert ws.receive_json()['op'] == 'snapshot'
+        assert ws.receive_json()['op'] == 'status'
+        ws.send_json({'op': 'ping', 't': 12345})
+        got = None
+        for _ in range(5):
+            msg = ws.receive_json()
+            if msg.get('op') == 'pong':
+                got = msg
+                break
+        assert got == {'op': 'pong', 't': 12345}
+        # ping 에 t 가 없어도 응답한다
+        ws.send_json({'op': 'ping'})
+        got = None
+        for _ in range(5):
+            msg = ws.receive_json()
+            if msg.get('op') == 'pong':
+                got = msg
+                break
+        assert got == {'op': 'pong', 't': None}
+
+
 def test_websocket_rejects_missing_or_bad_token(env):
     with env.websocket_connect('/ws') as ws:
         ws.send_json({'op': 'auth', 'token': 'junk'})

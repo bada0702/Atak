@@ -4,6 +4,7 @@ import { dm, dms, mgrs, pad3 } from '../geo';
 import type { Profile } from '../types';
 import { ROLE_KO } from '../types';
 import { Seg } from './Sheet';
+import { LINK_MODE_KO, LINK_MODE_LABEL } from '../core/meshcore/linkRouter';
 
 const ALERT: Record<string, { ko: string; tone: string }> = {
   RED: { ko: '긴급', tone: 'bad' }, CRITICAL: { ko: '긴급', tone: 'bad' },
@@ -48,8 +49,17 @@ export default function StatusBar({
   const date = `${d.getFullYear()}/${p2(d.getMonth() + 1)}/${p2(d.getDate())} `;
   const clock = `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
   const alert = link.alertLevel ? ALERT[link.alertLevel] : null;
-  const tone = !link.online ? 'bad' : link.athena === false ? 'warn' : 'ok';
+  // 링크 배지: LTE(또는 위성 SAT) / LoRa / BRG / OFF — linkRouter 모드
+  const modeLabel = link.mode === 'lte' ? (link.profile === 'sat' ? 'SAT' : 'LTE') : LINK_MODE_LABEL[link.mode];
+  const tone = link.mode === 'offline' ? 'bad'
+    : link.mode === 'lora' ? 'warn'
+      : link.mode === 'bridge' ? 'ok'
+        : !link.online ? 'bad' : link.athena === false ? 'warn' : 'ok';
   const pending = outbox.pending.length;
+  const mesh = link.mesh;
+  const meshKo = mesh.ready ? (mesh.bandOk === false ? '연결됨 · 대역 오류(송신 차단)' : '연결됨')
+    : mesh.connecting ? '연결 중' : mesh.connected ? '초기화 중' : mesh.configured ? '끊김' : '미설정';
+  const modeTitle = `${LINK_MODE_KO[link.mode]}${link.mode !== 'lte' && link.flapHold ? ' · 통신 불안정(60초 안정 후 복귀)' : ''}${link.lteUnstable && link.mode === 'lte' ? ' · LTE 신호 불안정' : ''}`;
 
   const coord = !fix ? (geo.error || '위치 확인 중')
     : coordFmt === 'mgrs' ? mgrs(fix.lat, fix.lon)
@@ -93,8 +103,9 @@ export default function StatusBar({
       )}
 
       <div className="link-wrap">
-        <button type="button" className={`link-chip ${tone}`} onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label="통신·설정">
-          <i />{link.profile === 'sat' ? 'SAT' : 'LTE'}
+        <button type="button" className={`link-chip ${tone}`} onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label="통신·설정" title={modeTitle}>
+          <i />{modeLabel}
+          {link.mode === 'lte' && link.lteUnstable && <b className="alert warn">불안정</b>}
           {alert && <b className={`alert ${alert.tone}`}>{alert.ko}</b>}
         </button>
         {open && (
@@ -107,9 +118,25 @@ export default function StatusBar({
             <Seg value={ctl.theme} onChange={(t: Theme) => ctl.setTheme(t)}
               options={[{ v: 'day', label: '주간' }, { v: 'dusk', label: '기본' }, { v: 'night', label: '야간(적색)' }]} />
             <dl className="kv">
+              <dt>링크 모드</dt><dd className={tone}>{modeLabel} · {LINK_MODE_KO[link.mode]}</dd>
+              {link.flapHold && <><dt>링크 안정화</dt><dd className="warn">통신 불안정 — 60초 안정 후 복귀</dd></>}
               <dt>게이트웨이</dt><dd className={link.online ? 'ok' : 'bad'}>{link.online ? '연결됨' : '끊김 · 재연결 중'}</dd>
               <dt>ATHENA 본체</dt><dd className={link.athena ? 'ok' : link.athena === false ? 'warn' : ''}>{link.athena == null ? '-' : link.athena ? '연결됨' : '끊김'}</dd>
               <dt>ATHENA 경보</dt><dd className={alert?.tone}>{alert ? `${alert.ko} (${link.alertLevel})` : '-'}</dd>
+              <dt>MeshCore (LoRa)</dt><dd className={mesh.ready ? 'ok' : mesh.configured ? 'warn' : 'muted'}>{meshKo}</dd>
+              {(mesh.ready || mesh.connected) && (
+                <>
+                  <dt>메시 노드</dt>
+                  <dd className="mono">
+                    {mesh.deviceName || 'Companion'}
+                    {mesh.batteryPct != null ? ` · 배터리 ${mesh.batteryPct}%` : ''}
+                    {mesh.snrDb != null ? ` · SNR ${mesh.snrDb.toFixed(1)}dB` : ''}
+                    {mesh.hops != null ? ` · ${mesh.hops}홉` : ''}
+                  </dd>
+                  {link.meshQueueLen > 0 && <><dt>메시 ACK 대기</dt><dd className="mono">{link.meshQueueLen}건</dd></>}
+                </>
+              )}
+              {mesh.bandWarning && <><dt>⚠ 대역</dt><dd className="warn">{mesh.bandWarning}</dd></>}
               <dt>이번 접속 수신량</dt><dd className="mono">≈ {formatBytes(link.bytes)}</dd>
             </dl>
             {pending > 0 && (
@@ -119,7 +146,8 @@ export default function StatusBar({
                   {outbox.pending.map(e => (
                     <li key={e.key}>
                       <span>{e.label}</span>
-                      <span className="muted mono">{e.tries ? `재시도 ${e.tries}` : '대기'}</span>
+                      <span className="muted mono">{e.meshSent ? (e.meshFailed ? '메시 ACK 없음' : '메시 전송됨 · 복귀 시 재전송')
+                        : e.meshBlocked ? 'LTE 대기(메시 불가)' : e.tries ? `재시도 ${e.tries}` : '대기'}</span>
                       <button type="button" className="btn btn-ghost" onClick={() => outbox.discard(e.key)}>버리기</button>
                     </li>
                   ))}
