@@ -607,7 +607,7 @@ export function Comms({ onClose }: { onClose?: () => void } = {}) {
   const remove = (n: UserNet) => call(() => api(tac.token, `/api/nets/${n.id}`, { method: 'DELETE' }), `${n.name} 삭제`)
     .then(ok => ok && setSel(base[0].id));
 
-  // ── 음성 (누르고 말하기 → 녹음해서 보낸다. 실시간 PTT 는 위성망을 고려해 다음 단계) ──
+  // ── 음성 (누르고 말하기 → 녹음해서 보낸다. 실시간 PTT 는 MeshCore(LoRa) 링크를 고려해 다음 단계) ──
   const [rec, setRec] = useState<{ started: number } | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);

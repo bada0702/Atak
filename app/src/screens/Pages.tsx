@@ -720,7 +720,7 @@ export function Status(p: PageProps & {
         {kpi('팀원 위치', `${stale('live')}/${pos.length}`, stale('lost') ? 'warn' : pos.length ? 'ok' : '', stale('lost') ? `두절 ${stale('lost')}` : stale('late') ? `지연 ${stale('late')}` : '정상')}
         {kpi('비상 SOS', sos.length, sos.length ? 'bad pulse' : '')}
         {kpi('대기 요청', waiting, waiting ? 'warn' : '', `임무 ${tasks.length}건 진행`)}
-        {kpi('통신', p.link.online ? (p.link.athena ? 'ATHENA' : 'GW') : '두절', linkTone, tac.outbox.pending.length ? `보낼 함 ${tac.outbox.pending.length}` : p.link.profile === 'sat' ? '위성' : 'LTE')}
+        {kpi('통신', p.link.online ? (p.link.athena ? 'ATHENA' : 'GW') : '두절', linkTone, tac.outbox.pending.length ? `보낼 함 ${tac.outbox.pending.length}` : p.link.profile === 'sat' ? 'MeshCore' : 'LTE')}
       </section>
 
       <section className="glass panel">

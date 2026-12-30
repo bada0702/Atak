@@ -202,9 +202,9 @@ export default function Settings({ onClose, mapBounds }: { onClose?: () => void;
           </Field>
           <Field label="통신 프로파일">
             <Seg value={link.profile} onChange={(p: Profile) => ctl.setProfile(p)}
-              options={[{ v: 'lte', label: 'LTE · 1초' }, { v: 'sat', label: '위성 · 5초' }]} />
+              options={[{ v: 'lte', label: 'LTE · 1초' }, { v: 'sat', label: 'MeshCore · 5초' }]} />
           </Field>
-          <p className="small muted">위성은 표적 갱신을 5초씩 묶어 보내고, 원형 메뉴의 경로 미리 계산을 하지 않아 데이터를 아낍니다.</p>
+          <p className="small muted">MeshCore(LoRa) 모드는 표적 갱신을 5초씩 묶어 보내고, 원형 메뉴의 경로 미리 계산을 하지 않아 대역폭을 아낍니다.</p>
           {isNative ? <GatewayField /> : <ApkField />}
         </div>
       </section>

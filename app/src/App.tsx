@@ -850,7 +850,7 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
     const key = `${to[0].toFixed(5)},${to[1].toFixed(5)}:${Date.now()}`;
     const patch = (label: (m: 'walk' | 'drive') => string) => (r: Radial) =>
       r && r.routeKey === key ? { ...r, items: r.items.map(it => (it.key === 'route' ? routeItem(g, to, label) : it)) } : r;
-    // 위성망이거나 60km 넘게 멀면 미리 계산하지 않는다 (타일 데이터 절약) — 고르면 그때 계산한다
+    // MeshCore 프로파일이거나 60km 넘게 멀면 미리 계산하지 않는다 (타일 데이터 절약) — 고르면 그때 계산한다
     const far = reference ? distanceNm(reference.lat, reference.lon, to[1], to[0]) * 1.852 > 60 : true;
     const skip = !reference || link.profile === 'sat' || far;
     const plain = (m: 'walk' | 'drive') => (!reference ? routeLabels(null, null)(m) : m === 'walk' ? '도보 경로' : '차량 경로');
