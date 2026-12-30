@@ -31,6 +31,7 @@ from .direct import DirectProvider
 from .store import ECHELON_KO, ROLES, Forbidden, Store, StoreError, public_unit, public_user
 from .cot import Cot
 from .multicast import ConfigError, Multicast
+from .meshcore_bridge import MeshCoreBridge, MeshCoreConfigError, MeshCoreUnavailable
 from .ptt import PttManager
 from .geo import NM_M, distance_nm
 from .targets import TargetBook, apply, diff
@@ -334,15 +335,20 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
               contacts=lambda: store.live_objects('contact', 'all') + store.live_objects('marker', 'all'),
               positions=lambda: list(positions.items.values()), removed=store.removed_mobile_targets,
               athena=lambda: list(book.view(None).values()))
+    # 지휘소 MeshCore 브리지 — 기본 비활성(enabled=False). 꺼져 있으면 start() 가 아무 것도 하지 않는다
+    meshcore = MeshCoreBridge(settings.data_dir / 'meshcore.json', store=store, positions=positions, hub=hub,
+                              settings=settings)
 
     def object_changed(obj: dict) -> None:
-        """공유 객체가 바뀌면 ATHENA 멀티캐스트와 ATAK CoT 양쪽에 알린다."""
+        """공유 객체가 바뀌면 ATHENA 멀티캐스트와 ATAK CoT, (켜져 있으면) MeshCore 음영 단말에 알린다."""
         mcast.object_changed(obj)
         cot.object_changed(obj)
+        meshcore.object_changed(obj)
 
     def position_changed(pos: dict) -> None:
         mcast.position_changed(pos)
         cot.position_changed(pos)
+        meshcore.position_changed(pos)
     positions.on_update = position_changed
     files_dir = settings.data_dir / 'files'
     files_dir.mkdir(parents=True, exist_ok=True)
@@ -411,11 +417,13 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
         apollo_task = asyncio.create_task(apollo.run(apollo_changed)) if start_upstream and settings.apollo_ws_url else None
         await mcast.start()
         await cot.start()
+        await meshcore.start()
         try:
             yield
         finally:
             mcast.stop()
             cot.stop()
+            meshcore.stop()
             if task:
                 task.cancel()
             uav_task.cancel()
@@ -427,6 +435,7 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
     app.state.store, app.state.book, app.state.upstream, app.state.signer = store, book, upstream, signer
     app.state.hub, app.state.positions, app.state.mcast, app.state.uav = hub, positions, mcast, uav
     app.state.cot = cot
+    app.state.meshcore = meshcore
     app.state.ptt = ptt
     app.add_middleware(GZipMiddleware, minimum_size=512)
 
@@ -607,6 +616,33 @@ def create_app(settings: Settings, store: Store | None = None, start_upstream: b
             return await cot.configure(body)
         except ConfigError as e:
             raise HTTPException(400, str(e)) from e
+
+    # ── MeshCore 지휘소 브리지 (상태는 로그인 사용자, 설정·송신은 관리자) ──
+    @app.get('/api/meshcore')
+    async def meshcore_status(user: dict = Depends(current_user)):
+        """브리지 상태·통계. 채널 secret·BLE PIN 은 절대 싣지 않는다(`has_secret`/`has_ble_pin` 만)."""
+        return meshcore.status()
+
+    @app.put('/api/meshcore')
+    async def meshcore_configure(body: dict, user: dict = Depends(current_user)):
+        if user['role'] != 'admin':
+            raise HTTPException(403, 'MeshCore 설정은 관리자만 바꿀 수 있습니다')
+        try:
+            return await meshcore.configure(body)
+        except MeshCoreConfigError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post('/api/meshcore/send')
+    async def meshcore_send(body: dict, user: dict = Depends(current_user)):
+        """단문 전술 텍스트(0x05)를 작전 채널로 내보낸다 (관리자·벤치 시험용)."""
+        if user['role'] != 'admin':
+            raise HTTPException(403, 'MeshCore 송신은 관리자만 할 수 있습니다')
+        try:
+            return meshcore.send_text(str((body or {}).get('text') or ''))
+        except MeshCoreConfigError as e:
+            raise HTTPException(400, str(e)) from e
+        except MeshCoreUnavailable as e:
+            raise HTTPException(409, str(e)) from e
 
     # ── ATHENA 서버 설정 (관리자 대시보드) — 저장하면 재시작 없이 바로 적용 ──
     def athena_settings_view() -> dict:

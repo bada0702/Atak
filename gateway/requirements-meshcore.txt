@@ -1,0 +1,5 @@
+# MeshCore 지휘소 브리지 (gateway/gateway/meshcore_bridge.py) 를 켤 때만 설치한다 (선택).
+#   pip install -r requirements-meshcore.txt
+# 설치하지 않아도 게이트웨이·테스트는 그대로 동작하고, 브리지는 상태에 '패키지 없음' 오류만 남긴다.
+# meshcore_py 2.3.x: 0x3E send_channel_data / 0x1B CHANNEL_DATA_RECV / create_serial·create_ble·create_tcp 제공.
+meshcore>=2.3,<3
