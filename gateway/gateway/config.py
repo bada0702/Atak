@@ -34,6 +34,22 @@ class Settings:
     its_api_key: str = ''
     # 외부 인터넷 API(Open-Meteo 기상, ITS CCTV) 호출 허용. 기본 0(폐쇄망/OPSEC 우선)
     allow_external_apis: bool = False
+    # MeshCore 지휘소 브리지 (gateway/gateway/meshcore_bridge.py). 기본은 꺼져 있다 — 켜지 않으면 기존 동작 그대로.
+    # secret(MESHCORE_SECRET_HEX)은 하드코딩하지 않고 data/meshcore_secret.hex(0600) 또는 환경변수로만 받는다.
+    meshcore_enabled: bool = False
+    meshcore_transport: str = 'serial'          # serial | ble | tcp
+    meshcore_port: str = ''                     # USB 시리얼 포트 (COM3, /dev/ttyUSB0)
+    meshcore_baud: int = 115200
+    meshcore_ble_address: str = ''
+    meshcore_ble_pin: str = ''
+    meshcore_host: str = ''                     # tcp 전송 호스트
+    meshcore_tcp_port: int = 5000
+    meshcore_channel: int = 1                   # 0(공개 채널)은 쓰지 않는다
+    meshcore_channel_name: str = 'ATAK-OP-7B'
+    meshcore_data_type: int = 0xFFFF            # 개발용 (배포 전 number_allocations 등록값)
+    meshcore_min_gap_s: float = 3.0             # 송신 간 최소 간격(초)
+    meshcore_node_name: str = 'ATK-HQ'
+    meshcore_secret_hex: str = ''               # 32자 16진수. 비우면 data/meshcore_secret.hex 를 쓴다
 
     @property
     def tile_cache_dir(self) -> Path:
@@ -79,4 +95,18 @@ def load() -> Settings:
         apollo_ws_url=os.environ.get('APOLLO_WS_URL', 'wss://127.0.0.1:8443/ws/hud').strip(),
         its_api_key=os.environ.get('ITS_API_KEY', '').strip(),
         allow_external_apis=os.environ.get('MOBILE_ALLOW_EXTERNAL_APIS', '0').strip() == '1',
+        meshcore_enabled=os.environ.get('MESHCORE_ENABLED', '0').strip().lower() in ('1', 'true', 'yes', 'on'),
+        meshcore_transport=(os.environ.get('MESHCORE_TRANSPORT', 'serial').strip().lower() or 'serial'),
+        meshcore_port=os.environ.get('MESHCORE_PORT', '').strip(),
+        meshcore_baud=int(float(os.environ.get('MESHCORE_BAUD', '115200'))),
+        meshcore_ble_address=os.environ.get('MESHCORE_BLE_ADDRESS', '').strip(),
+        meshcore_ble_pin=os.environ.get('MESHCORE_BLE_PIN', '').strip(),
+        meshcore_host=os.environ.get('MESHCORE_HOST', '').strip(),
+        meshcore_tcp_port=int(float(os.environ.get('MESHCORE_TCP_PORT', '5000'))),
+        meshcore_channel=int(float(os.environ.get('MESHCORE_CHANNEL', '1'))),
+        meshcore_channel_name=os.environ.get('MESHCORE_CHANNEL_NAME', 'ATAK-OP-7B').strip() or 'ATAK-OP-7B',
+        meshcore_data_type=int(os.environ.get('MESHCORE_DATA_TYPE') or '0xFFFF', 0),
+        meshcore_min_gap_s=float(os.environ.get('MESHCORE_MIN_GAP_S', '3')),
+        meshcore_node_name=os.environ.get('MESHCORE_NODE_NAME', 'ATK-HQ').strip() or 'ATK-HQ',
+        meshcore_secret_hex=os.environ.get('MESHCORE_SECRET_HEX', '').strip(),
     )
