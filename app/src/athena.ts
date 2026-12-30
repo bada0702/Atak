@@ -60,7 +60,7 @@ export interface Units { chain: UnitInfo[]; children: UnitInfo[]; siblings: Unit
 
 interface State<T> { data: T | null; error: string | null; loading: boolean; at: number }
 
-/** 게이트웨이 GET 을 주기적으로 읽는다. 위성망이면 간격을 늘린다. 실패해도 마지막 값은 유지한다. */
+/** 게이트웨이 GET 을 주기적으로 읽는다. MeshCore 프로파일이면 간격을 늘린다. 실패해도 마지막 값은 유지한다. */
 export function useGateway<T>(path: string | null, token: string, profile: Profile, lteMs = 20_000): State<T> {
   const [state, setState] = useState<State<T>>({ data: null, error: null, loading: !!path, at: 0 });
   useEffect(() => {

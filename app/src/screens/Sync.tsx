@@ -6,7 +6,7 @@ import { Page } from './Pages';
 
 /**
  * 송수신: 표적(마커·접촉 보고·선·구역)을 주고받는다.
- *  - 게이트웨이에 붙어 있으면(LTE·위성) 보낼 함을 지금 올리고, 서버에서 최신 상황을 다시 받는다.
+ *  - 게이트웨이에 붙어 있으면(LTE·MeshCore) 보낼 함을 지금 올리고, 서버에서 최신 상황을 다시 받는다.
  *  - 끊겨 있으면 팀원에게 파일로 넘긴다. 브라우저는 폰↔폰 블루투스를 직접 열 수 없으므로
  *    OS 공유 시트(블루투스·Quick Share 등)로 보내고, 받은 쪽은 그 파일을 가져온다.
  *    받은 표적은 보낼 함에 중계로 넣어 두었다가 망이 돌아오면 서버에 올린다(서버에 이미 있으면 덮지 않는다).
@@ -44,7 +44,7 @@ export default function Sync({ onClose }: { onClose?: () => void }) {
   const tac = useTac();
   const { link, outbox, ctl } = tac;
   const online = link.online;
-  const net = link.profile === 'sat' ? '위성' : 'LTE';
+  const net = link.profile === 'sat' ? 'MeshCore' : 'LTE';
 
   const list = useMemo(() => Object.values(tac.objects)
     .filter(o => (KINDS as readonly string[]).includes(o.kind))

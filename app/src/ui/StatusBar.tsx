@@ -49,8 +49,8 @@ export default function StatusBar({
   const date = `${d.getFullYear()}/${p2(d.getMonth() + 1)}/${p2(d.getDate())} `;
   const clock = `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
   const alert = link.alertLevel ? ALERT[link.alertLevel] : null;
-  // 링크 배지: LTE(또는 위성 SAT) / LoRa / BRG / OFF — linkRouter 모드
-  const modeLabel = link.mode === 'lte' ? (link.profile === 'sat' ? 'SAT' : 'LTE') : LINK_MODE_LABEL[link.mode];
+  // 링크 배지: LTE(또는 MeshCore 프로파일 MESH) / LoRa / BRG / OFF — linkRouter 모드
+  const modeLabel = link.mode === 'lte' ? (link.profile === 'sat' ? 'MESH' : 'LTE') : LINK_MODE_LABEL[link.mode];
   const tone = link.mode === 'offline' ? 'bad'
     : link.mode === 'lora' ? 'warn'
       : link.mode === 'bridge' ? 'ok'
@@ -113,7 +113,7 @@ export default function StatusBar({
             <div className="pop-title">{tac.session.user.callsign || tac.session.user.display_name} · {ROLE_KO[tac.session.user.role] || tac.session.user.role} · {tac.session.unit?.name}</div>
             <div className="pop-sub">통신 프로파일</div>
             <Seg value={link.profile} onChange={(p: Profile) => ctl.setProfile(p)}
-              options={[{ v: 'lte', label: 'LTE · 1초' }, { v: 'sat', label: '위성 · 5초' }]} />
+              options={[{ v: 'lte', label: 'LTE · 1초' }, { v: 'sat', label: 'MeshCore · 5초' }]} />
             <div className="pop-sub">화면</div>
             <Seg value={ctl.theme} onChange={(t: Theme) => ctl.setTheme(t)}
               options={[{ v: 'day', label: '주간' }, { v: 'dusk', label: '기본' }, { v: 'night', label: '야간(적색)' }]} />
