@@ -1308,18 +1308,6 @@ function Tactical({ session, onLogout, onSession }: { session: SessionInfo; onLo
                 aria-pressed={cctv} aria-label="공공 CCTV" title={cctv ? 'CCTV 끄기' : '공공 CCTV: 고속도로·국도 (확대 단계 9부터, 인터넷 필요)'}>
                 <span>CCTV</span>
               </button>
-              <button type="button" className={`mc-3d ${fireOpen ? 'on' : ''}`} onClick={() => openFire('cff', selected ? fireTargetOf(selected) : centerTarget())}
-                aria-pressed={fireOpen} aria-label="화력·유도" title="화력·유도: CFF·수정사격·유도(IP/Lead)·LOS·NFA/RFA">
-                <span>화력</span>
-              </button>
-              <button type="button" className={`mc-3d ${fieldKitOpen ? 'on' : ''}`} onClick={() => openFieldKit(fieldKitTab)}
-                aria-pressed={fieldKitOpen} aria-label="야전키트" title="야전키트: HLZ 경사도·Bloodhound 추적·Geofence 경계">
-                <span>야전</span>
-              </button>
-              <button type="button" className="mc-3d" onClick={() => openMedevac(selfLL)}
-                aria-label="9-Line 의무후송" title="9-Line MEDEVAC 의무후송 전문">
-                <span>9L</span>
-              </button>
               <button
                 type="button"
                 className={`mc-base-btn ${base !== 'vector' ? 'on' : ''}`}
